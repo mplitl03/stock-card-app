@@ -7,11 +7,17 @@
                  또는 MA20 괴리율 -5% ~ +2% 이면서 RSI14가 35 ~ 58(과열 해소)
   ③ 반등 확인  : 최신 거래일 상승 마감(양봉) 또는 5일선 회복 또는 하락 빗각 상향 돌파
 
-세 조건을 모두 채운 종목(3/3)을 먼저, 그다음 2/3을 보여 준다.
-국내·미국·ETF 풀은 ThreadPoolExecutor로 병렬 조회한다.
+세 조건을 모두 채운 종목(3/3)을 먼저, 그다음 2/3을 보여 준다. 여기에 판단을 돕는
+보조 지표 세 가지를 배지로 함께 보여 준다(점수에는 넣지 않는다).
 
-CLI 점검:  python screener.py            # 세 풀 모두
-          python screener.py kr us etf   # 원하는 풀만
+  ④ 거래량 동반 : 최신 거래일 거래량 / 20일 평균 >= 1.2배 (거래량이 0인 지수는 N/A)
+  ⑤ 장기 추세   : 종가 > MA200 (일봉 200봉 이상일 때만 계산)
+  ⑥ 손익비 참고 : (20일 저항 - 현재가) / (현재가 - 20일 지지)
+
+국내·미국·ETF·지수·선물 풀은 ThreadPoolExecutor로 병렬 조회한다.
+
+CLI 점검:  python screener.py            # 네 풀 모두
+          python screener.py kr us etf idx  # 원하는 풀만
 """
 
 from __future__ import annotations
@@ -25,7 +31,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from data_fetcher import Bar, DataError, fetch_kr_daily, fetch_yahoo_daily
+from data_fetcher import Bar, DataError, fetch_index_daily, fetch_kr_daily, fetch_yahoo_daily
 
 # --------------------------------------------------------------------------
 # 조건 임계값 (여기만 고치면 검색 기준이 바뀐다)
@@ -38,8 +44,10 @@ RSI_MIN = 35.0               # 과열 해소 구간 하한
 RSI_MAX = 58.0               # 과열 해소 구간 상한
 SLOPE_BARS = 5               # MA60 기울기를 재는 구간(거래일)
 MIN_BARS = 65                # MA60 + 60거래일 수익률을 계산할 최소 일봉 수
-BAR_COUNT_KR = 150
-BAR_COUNT_US = "1y"
+MA200_BARS = 200             # MA200을 계산할 최소 일봉 수(이보다 적으면 N/A)
+VOL_RATIO_MIN = 1.2          # ④ 거래량 동반 기준(20일 평균 대비 배수)
+BAR_COUNT_KR = 300           # 국내 일봉 요청 개수(MA200까지 계산하려면 200봉 이상 필요)
+BAR_COUNT_US = "2y"          # 해외 일봉 요청 범위
 
 CONDITION_HELP: List[Tuple[str, str]] = [
     (
@@ -60,7 +68,26 @@ CONDITION_HELP: List[Tuple[str, str]] = [
         "최근 20거래일 하락 빗각(두 고점 연결선)을 상향 돌파했으면 통과. "
         "눌린 자리에서 방향이 실제로 돌아섰는지 봅니다.",
     ),
+    (
+        "④ 거래량 동반 (보조)",
+        f"최신 거래일 거래량이 20일 평균의 {VOL_RATIO_MIN}배 이상이면 배지가 켜집니다. "
+        "눌린 자리에서 반등이 거래량을 동반하는지 보는 지표입니다. "
+        "거래량이 0으로 오는 현물 지수(^SOX 등)는 0배로 오판하지 않고 N/A로 표시하며, "
+        "검색에서는 걸러 내지 않습니다.",
+    ),
+    (
+        "⑤ 장기 추세 (보조)",
+        f"종가가 200일선(MA200) 위면 배지가 켜집니다. 일봉이 {MA200_BARS}봉 이상일 때만 계산하고, "
+        "그보다 짧으면 N/A로 둡니다. 중기 눌림이 장기 상승 추세 안에서 나온 것인지 보는 기준입니다.",
+    ),
+    (
+        "⑥ 손익비 참고 (보조)",
+        "(20거래일 저항선 - 현재가) / (현재가 - 20거래일 지지선). 1보다 크면 남은 상단 여지가 "
+        "하단 위험보다 크다는 뜻입니다. 현재가가 저항 위이거나 지지 아래면 계산이 성립하지 않아 N/A입니다. "
+        "손익비는 진입가·손절가를 정하는 값이 아니라 자리만 보는 참고 수치입니다.",
+    ),
 ]
+
 
 DISCLAIMER = (
     "일봉 종가 기준 기계적 조건 검색입니다. 데이터가 지연되거나 휴장일 수 있고, "
@@ -79,6 +106,7 @@ class Candidate:
     symbol: str          # 국내 6자리 코드 또는 Yahoo 티커
     market: str          # "KR" | "US"
     tag: str = ""        # 화면에 같이 보여 줄 짧은 분류
+    kind: str = "stock"  # "stock" | "index" (지수·선물은 단위 없이 표시)
 
 
 @dataclass(frozen=True)
@@ -165,10 +193,26 @@ _ETF_ISA: Tuple[Candidate, ...] = (
     Candidate("KODEX 200", "069500", "KR", "코스피200"),
 )
 
+# Yahoo Finance 티커 기준. 선물은 '=F' 표기를 그대로 쓴다.
+_INDEX_FUTURES: Tuple[Candidate, ...] = (
+    Candidate("S&P 500", "^GSPC", "US", "지수", "index"),
+    Candidate("나스닥 100", "^NDX", "US", "지수", "index"),
+    Candidate("나스닥 종합", "^IXIC", "US", "지수", "index"),
+    Candidate("다우존스 30", "^DJI", "US", "지수", "index"),
+    Candidate("E-mini S&P 500 선물", "ES=F", "US", "선물", "index"),
+    Candidate("E-mini 나스닥 100 선물", "NQ=F", "US", "선물", "index"),
+    Candidate("E-mini 다우 선물", "YM=F", "US", "선물", "index"),
+    Candidate("필라델피아 반도체", "^SOX", "US", "지수", "index"),
+    Candidate("러셀 2000", "^RUT", "US", "지수", "index"),
+    Candidate("코스피", "^KS11", "KR", "지수", "index"),
+    Candidate("코스피 200", "^KS200", "KR", "지수", "index"),
+)
+
 POOLS: Dict[str, Pool] = {
     "kr": Pool("kr", "국내 주요 종목", "코스피·코스닥 시총 상위와 대표 유동성 종목", _KR_MAIN),
     "us": Pool("us", "미국 주요 종목", "S&P500·나스닥 대표 대형주", _US_MAIN),
     "etf": Pool("etf", "내 관심 ETF (ISA·연금용)", "ISA·연금 계좌에서 보는 미국 지수·테마 ETF", _ETF_ISA),
+    "idx": Pool("idx", "주요 지수·선물", "미국·국내 대표 지수와 E-mini 선물", _INDEX_FUTURES),
 }
 
 DEFAULT_POOL = "kr"
@@ -262,6 +306,25 @@ class Metrics:
     bullish: bool
     up: bool
     volume_ratio: float
+    # ---- 보조 지표(④⑤⑥) ----
+    volume_ratio_valid: bool = False   # False면 거래량 1.2배 판정 불가(N/A)
+    ma200: Optional[float] = None      # 일봉 200봉 미만이면 None
+    low20: float = 0.0                 # 20거래일 장중 저점(지지선)
+    risk_reward: Optional[float] = None  # (저항 - 종가) / (종가 - 지지)
+
+    @property
+    def above_ma200(self) -> Optional[bool]:
+        """200일선 위인지. 200봉이 안 되면 None(N/A)."""
+        if self.ma200 is None or not self.ma200:
+            return None
+        return self.close > self.ma200
+
+    @property
+    def volume_ok(self) -> Optional[bool]:
+        """④ 거래량 동반. 거래량이 0으로 오는 지수는 None(N/A)."""
+        if not self.volume_ratio_valid:
+            return None
+        return self.volume_ratio >= VOL_RATIO_MIN
 
 
 def analyze_bars(bars: Sequence[Bar]) -> Metrics:
@@ -272,12 +335,12 @@ def analyze_bars(bars: Sequence[Bar]) -> Metrics:
     closes = np.array([b.close for b in bars], dtype=float)
     opens = np.array([b.open for b in bars], dtype=float)
     highs = np.array([b.high for b in bars], dtype=float)
+    lows = np.array([b.low for b in bars], dtype=float)
     volumes = np.array([b.volume for b in bars], dtype=float)
 
     ma5_series = _sma(closes, 5)
     ma20_series = _sma(closes, 20)
     ma60_series = _sma(closes, 60)
-
     close = float(closes[-1])
     prev_close = float(closes[-2])
     change_pct = (close / prev_close - 1.0) * 100.0 if prev_close else 0.0
@@ -324,7 +387,19 @@ def analyze_bars(bars: Sequence[Bar]) -> Metrics:
                         break
 
     avg_volume20 = float(volumes[-20:].mean()) if len(volumes) >= 20 else float(volumes.mean())
-    volume_ratio = float(volumes[-1] / avg_volume20) if avg_volume20 else 0.0
+    volume_ratio_valid = bool(avg_volume20 > 0 and float(volumes[-1]) > 0)
+    volume_ratio = float(volumes[-1] / avg_volume20) if volume_ratio_valid else 0.0
+
+    # ④⑤⑥ 보조 지표
+    low20 = float(lows[-20:].min())
+    ma200: Optional[float] = None
+    if len(closes) >= MA200_BARS:
+        value = float(_sma(closes, MA200_BARS)[-1])
+        if not math.isnan(value):
+            ma200 = value
+    risk_reward: Optional[float] = None
+    if close > low20 and high20 > close:
+        risk_reward = (high20 - close) / (close - low20)
 
     return Metrics(
         last_date=bars[-1].date,
@@ -348,6 +423,10 @@ def analyze_bars(bars: Sequence[Bar]) -> Metrics:
         bullish=bool(opens[-1] < close),
         up=bool(close > prev_close),
         volume_ratio=volume_ratio,
+        volume_ratio_valid=volume_ratio_valid,
+        ma200=ma200,
+        low20=low20,
+        risk_reward=risk_reward,
     )
 
 
@@ -383,6 +462,7 @@ class ScreenResult:
     query: str
     market: str
     tag: str
+    kind: str = "stock"
     metrics: Optional[Metrics] = None
     conditions: Tuple[bool, bool, bool] = (False, False, False)
     passed: int = 0
@@ -398,6 +478,8 @@ class ScreenResult:
     def price_text(self) -> str:
         if not self.metrics:
             return "-"
+        if self.kind == "index":
+            return f"{self.metrics.close:,.2f}"
         if self.market == "KR":
             return f"{self.metrics.close:,.0f}원"
         return f"${self.metrics.close:,.2f}"
@@ -459,7 +541,53 @@ class ScreenResult:
             rebounds.append("하락 빗각 돌파")
         reb = " · ".join(rebounds) or "반등 신호 없음"
         marks = "".join("✅" if ok else "❌" for ok in self.conditions)
-        return f"{marks}  {strong} | {pull} | {reb} (거래량 {m.volume_ratio:.2f}배)"
+        vol = f"거래량 {m.volume_ratio:.2f}배" if m.volume_ratio_valid else "거래량 N/A"
+        ma200 = "-" if m.ma200 is None else f"MA200 {m.ma200:,.2f}"
+        rr = "-" if m.risk_reward is None else f"손익비 {m.risk_reward:.2f}"
+        return f"{marks}  {strong} | {pull} | {reb} ({vol} · {ma200} · {rr})"
+
+    # --- 보조 지표 배지 (④⑤⑥) ---
+    @property
+    def volume_badge(self) -> Tuple[str, str]:
+        """('거래량 1.3x', 'on'|'off'|'na')"""
+        m = self.metrics
+        if not m:
+            return ("거래량 -", "na")
+        if not m.volume_ratio_valid:
+            return ("거래량 N/A", "na")
+        return (f"거래량 {m.volume_ratio:.1f}x", "on" if m.volume_ok else "off")
+
+    @property
+    def ma200_badge(self) -> Tuple[str, str]:
+        """('200일선↑', 'on'|'off'|'na')"""
+        m = self.metrics
+        if not m or m.above_ma200 is None:
+            return ("200일선 -", "na")
+        return ("200일선↑", "on") if m.above_ma200 else ("200일선↓", "off")
+
+    @property
+    def risk_reward_badge(self) -> Tuple[str, str]:
+        """('손익비 2.1', 'on'|'off'|'na'). 1 이상을 이긴 자리로 본다."""
+        m = self.metrics
+        if not m or m.risk_reward is None:
+            return ("손익비 -", "na")
+        return (f"손익비 {m.risk_reward:.1f}", "on" if m.risk_reward >= 1.0 else "off")
+
+    @property
+    def aux_badges(self) -> List[Tuple[str, str]]:
+        return [self.volume_badge, self.ma200_badge, self.risk_reward_badge]
+
+    def passes_filters(self, only_volume: bool = False, only_ma200: bool = False) -> bool:
+        """선택형 필터. 판정 불가(N/A)는 필터를 켜면 제외한다."""
+        if not self.ok:
+            return False
+        m = self.metrics
+        assert m is not None
+        if only_volume and m.volume_ok is not True:
+            return False
+        if only_ma200 and m.above_ma200 is not True:
+            return False
+        return True
 
 
 # --------------------------------------------------------------------------
@@ -470,6 +598,12 @@ def _load_bars(cand: Candidate, retries: int = 1) -> Tuple[List[Bar], str]:
     last_error: Optional[Exception] = None
     for attempt in range(retries + 1):
         try:
+            if cand.symbol.startswith("^") or cand.symbol.endswith("=F"):
+                # 지수·선물: Yahoo 우선, ^KS200 같은 심볼은 네이버 지수로 대체
+                bars, source = fetch_index_daily(cand.symbol, BAR_COUNT_US, BAR_COUNT_KR)
+                if len(bars) >= MIN_BARS:
+                    return bars, source
+                raise DataError(f"일봉이 {len(bars)}개뿐입니다.")
             if cand.market == "KR":
                 bars = fetch_kr_daily(cand.symbol, count=BAR_COUNT_KR)
                 if len(bars) >= MIN_BARS:
@@ -496,7 +630,8 @@ def _load_bars(cand: Candidate, retries: int = 1) -> Tuple[List[Bar], str]:
 def screen_candidate(cand: Candidate) -> ScreenResult:
     """종목 한 개를 조회·판정한다. 오류도 결과로 돌려준다(검색은 계속)."""
     result = ScreenResult(
-        name=cand.name, code=cand.symbol, query=cand.symbol, market=cand.market, tag=cand.tag
+        name=cand.name, code=cand.symbol, query=cand.symbol, market=cand.market,
+        tag=cand.tag, kind=cand.kind,
     )
     try:
         bars, _source = _load_bars(cand)
@@ -536,7 +671,7 @@ def screen(
                 cand = futures[future]
                 results.append(ScreenResult(
                     name=cand.name, code=cand.symbol, query=cand.symbol,
-                    market=cand.market, tag=cand.tag,
+                    market=cand.market, tag=cand.tag, kind=cand.kind,
                     error=f"{exc.__class__.__name__}: {exc}",
                 ))
             done += 1
@@ -580,7 +715,8 @@ def _cli(keys: Sequence[str]) -> int:
             assert m is not None
             print(f"  [{r.passed}/3] {r.name:<22} {r.price_text:>12} {r.change_text:>8} "
                   f"고점대비 {r.drawdown_text:>7} RSI {r.rsi_text:>5}  {r.ma_text}")
-            print(f"          {r.detail_text}")
+            badges = " ".join(f"{text}{'✓' if state == 'on' else ''}" for text, state in r.aux_badges)
+            print(f"          {r.detail_text}  | {badges}")
         if errors:
             failed_total += len(errors)
             print("  조회 실패:", ", ".join(f"{r.name}({r.error[:40]})" for r in errors))

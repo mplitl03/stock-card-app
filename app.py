@@ -4,7 +4,8 @@
 
 탭 1(📊 종목 결론 카드): 종목명·티커를 넣으면 결론 카드 PNG를 만든다.
 탭 2(🎯 눌림목 반등 검색기): 강한 종목 / 눌린 자리 / 반등 확인 세 조건으로
-                       국내·미국·ETF 풀을 지금 훑어 후보를 찾는다.
+                       국내·미국·ETF·지수·선물 풀을 지금 훑어 후보를 찾고,
+                       거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from screener import (
     CONDITION_HELP,
     DISCLAIMER,
     POOLS,
+    VOL_RATIO_MIN,
     get_pool,
     pool_labels,
     screen,
@@ -168,6 +170,17 @@ hr.sep { border: none; border-top: 1px solid #1E2530; margin: 1.1rem 0 1rem 0; }
 .up { color: #E8504B; } .down { color: #4A8FE7; } .flat { color: #8A94A6; }
 .scr-head { color: #8A94A6; font-size: .82rem; line-height: 1.6; margin: .2rem 0 .5rem 0; }
 .scr-head b { color: #DCE2EC; }
+/* 보조 지표 배지 (④⑤⑥) */
+.scr-badges { line-height: 1.9; margin-top: .18rem; }
+.badge {
+  display: inline-block; margin-right: .28rem; padding: .08rem .42rem;
+  border: 1px solid #2A3242; border-radius: 6px;
+  font-size: .7rem; font-weight: 700; color: #5C6577; white-space: nowrap;
+}
+.badge.on { background: rgba(229, 184, 75, .15); border-color: #8A6E27; color: #F0D07A; }
+.badge.off { color: #6E7787; }
+.badge.na { color: #4C5666; border-style: dashed; }
+[data-testid="stCheckbox"] label { font-size: .84rem !important; color: #C8D0DE !important; }
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -222,6 +235,9 @@ def _row_html(row) -> str:
         f'<span class="chip{" on" if ok else ""}">{label}</span>'
         for ok, label in zip(on, ("① 강한", "② 눌림", "③ 반등"))
     )
+    badges = "".join(
+        f'<span class="badge {state}">{text}</span>' for text, state in row.aux_badges
+    )
     code_line = f'{row.code} · {row.tag}' if row.tag else row.code
     metrics = (
         f'<span class="scr-price">{row.price_text}</span>'
@@ -234,6 +250,7 @@ def _row_html(row) -> str:
         f'<div class="scr-name">{row.name}<span class="scr-code">{code_line}</span></div>'
         f'<div class="scr-metrics">{metrics}</div>'
         f'<div class="scr-sub">{row.ma_text}</div>'
+        f'<div class="scr-badges">{badges}</div>'
     )
 
 
@@ -409,7 +426,8 @@ def render_screener_tab() -> None:
     st.markdown(
         '<div class="app-sub">세 가지 원칙을 <b>지금 일봉 지표</b>로 검사해 후보를 골라 냅니다. '
         '① 강한 종목인지 ② 눌린 자리인지 ③ 반등을 확인했는지 — 셋을 모두 채운 종목을 위에, '
-        '둘을 채운 종목을 그 아래에 보여 줍니다.</div>',
+        '둘을 채운 종목을 그 아래에 보여 줍니다. 각 줄에는 보조 지표 배지 '
+        '<b>④ 거래량 동반 · ⑤ 200일선 위 · ⑥ 손익비</b>도 함께 붙습니다.</div>',
         unsafe_allow_html=True,
     )
 
@@ -424,6 +442,23 @@ def render_screener_tab() -> None:
     )
     pool = get_pool(pool_key)
     st.caption(f"{pool.note} · 병렬 조회로 보통 몇 초 안에 끝납니다.")
+
+    # 선택형 보조 필터
+    filter_col1, filter_col2 = st.columns(2)
+    with filter_col1:
+        only_volume = st.checkbox(
+            "거래량 동반만 보기",
+            key="scr_only_volume",
+            help=f"최신 거래일 거래량이 20일 평균의 {VOL_RATIO_MIN}배 이상인 종목만 봅니다. "
+                 "거래량이 0으로 오는 지수(N/A)는 이 필터를 켜면 빠집니다.",
+        )
+    with filter_col2:
+        only_ma200 = st.checkbox(
+            "200일선 위만 보기",
+            key="scr_only_ma200",
+            help="종가가 200일선(MA200) 위인 종목만 봅니다. "
+                 "일봉 200봉이 안 되는 종목(N/A)은 이 필터를 켜면 빠집니다.",
+        )
 
     clicked = st.button("🔍 지금 조건 검색하기", type="primary", width="stretch", key="screen_search")
 
@@ -462,32 +497,51 @@ def render_screener_tab() -> None:
         return
 
     results = state["results"]
-    ok = [r for r in results if r.ok]
+    ok_all = [r for r in results if r.ok]
     bad = [r for r in results if not r.ok]
+
+    # 보조 필터 적용 (N/A는 필터를 켜면 제외)
+    filters_on = bool(only_volume or only_ma200)
+    ok = [r for r in ok_all if r.passes_filters(only_volume, only_ma200)]
+    hidden = len(ok_all) - len(ok)
+
     full = [r for r in ok if r.passed == 3]
     two = [r for r in ok if r.passed == 2]
     one = [r for r in ok if r.passed == 1]
     zero = [r for r in ok if r.passed == 0]
-    last_date = max((r.metrics.last_date for r in ok), default=None)
+    full_all = [r for r in ok_all if r.passed == 3]
+    two_all = [r for r in ok_all if r.passed == 2]
+    last_date = max((r.metrics.last_date for r in ok_all), default=None)
     basis = f" · 기준일 {last_date.isoformat()} 종가" if last_date else ""
 
     st.markdown(
         f'<div class="scr-head"><b>{labels.get(state["pool"], state["pool"])}</b> '
-        f'{len(ok)}종목 검사 · <b>{state["at"]}</b> 검색{basis} · {state["elapsed"]:.1f}초 · '
-        f'🎯 3/3 <b>{len(full)}</b> · 2/3 <b>{len(two)}</b> · 1/3 {len(one)} · 0/3 {len(zero)}</div>',
+        f'{len(ok_all)}종목 검사 · <b>{state["at"]}</b> 검색{basis} · {state["elapsed"]:.1f}초 · '
+        f'🎯 3/3 <b>{len(full_all)}</b> · 2/3 <b>{len(two_all)}</b> · '
+        f'1/3 {len([r for r in ok_all if r.passed == 1])} · '
+        f'0/3 {len([r for r in ok_all if r.passed == 0])}</div>',
         unsafe_allow_html=True,
     )
     st.caption(
         f"같은 풀을 {SCREEN_CACHE_SECONDS // 60}분 안에 다시 누르면 저장된 결과를 바로 보여 줍니다."
     )
+    if filters_on:
+        names = [n for n, on in (("거래량 동반", only_volume), ("200일선 위", only_ma200)) if on]
+        st.caption(
+            f"🔎 필터({' · '.join(names)} 적용) — 조건 충족 {len(ok_all)}종목 중 "
+            f"**{len(ok)}종목**만 보여 주고 {hidden}종목은 숨겼습니다. "
+            "N/A인 지수·종목도 필터를 켜면 함께 빠집니다."
+        )
 
     if full:
         st.markdown("##### 🎯 세 조건 모두 충족 (3/3)")
         _render_rows(full, f"full_{state['pool']}")
     else:
         st.info(
-            "지금은 세 조건을 모두 채운 종목이 없습니다. 조건이 겹치는 순간을 기다리는 게 이 검색기의 "
-            "정상 상태입니다 — 아래 2/3 후보에서 눌림 폭과 반등 강도를 보세요."
+            ("필터를 켠 상태에서 세 조건을 모두 채운 종목이 없습니다. 필터를 풀면 "
+             f"{len(full_all)}종목이 3/3입니다." if hidden else
+             "지금은 세 조건을 모두 채운 종목이 없습니다. 조건이 겹치는 순간을 기다리는 게 이 검색기의 "
+             "정상 상태입니다 — 아래 2/3 후보에서 눌림 폭과 반등 강도를 보세요.")
         )
 
     if two:
@@ -518,6 +572,11 @@ def _render_condition_help() -> None:
         st.markdown(
             "**정렬**  \n3/3을 먼저, 같은 개수 안에서는 20일 고점 대비 조정 폭이 -9%에 가깝고 "
             "60일 추세가 강하며 반등 신호가 겹친 종목을 위로 올립니다."
+        )
+        st.markdown(
+            "**보조 지표(④⑤⑥)**  \n점수(3/3)에는 넣지 않고 판단을 돕는 배지로만 붙입니다. "
+            "배지가 켜진 항목은 금색, 꺼진 항목은 회색, 판정할 수 없는 경우(거래량 0인 지수, "
+            "200봉 미만)는 점선 **N/A**로 표시합니다."
         )
         st.caption(DISCLAIMER)
 

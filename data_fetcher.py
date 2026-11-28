@@ -151,6 +151,29 @@ INDEX_ALIASES: Dict[str, tuple] = {
     "nikkei": ("^N225", "니케이 225", "N225", "US"),
     "필라델피아반도체": ("^SOX", "필라델피아 반도체", "SOX", "US"),
     "sox": ("^SOX", "필라델피아 반도체", "SOX", "US"),
+    "코스피200": ("^KS200", "코스피 200", "KOSPI200", "KR"),
+    "kospi200": ("^KS200", "코스피 200", "KOSPI200", "KR"),
+    "ks200": ("^KS200", "코스피 200", "KOSPI200", "KR"),
+    # ---- 선물 (Yahoo 티커의 '=' 표기 그대로) ----
+    "es=f": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "es선물": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "s&p500선물": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "에미니s&p500선물": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "nq=f": ("NQ=F", "E-mini 나스닥 100 선물", "NQ=F", "US"),
+    "nq선물": ("NQ=F", "E-mini 나스닥 100 선물", "NQ=F", "US"),
+    "나스닥100선물": ("NQ=F", "E-mini 나스닥 100 선물", "NQ=F", "US"),
+    "나스닥선물": ("NQ=F", "E-mini 나스닥 100 선물", "NQ=F", "US"),
+    "ym=f": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
+    "ym선물": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
+    "다우선물": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
+    "다우존스선물": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
+}
+
+# 국내 지수는 Yahoo가 일봉을 거의 주지 않는 경우가 있어(^KS200은 1봉) 네이버 지수로 대체한다.
+NAVER_INDEX_SYMBOLS: Dict[str, str] = {
+    "^KS11": "KOSPI",
+    "^KQ11": "KOSDAQ",
+    "^KS200": "KPI200",
 }
 
 _HANGUL = re.compile(r"[가-힣]")
@@ -287,6 +310,38 @@ def fetch_yahoo_daily(symbol: str, range_: str = "1y") -> List[Bar]:
         bars.append(Bar(d, float(o), float(h), float(l), float(c), float(v or 0)))
     bars.sort(key=lambda b: b.date)
     return bars
+
+
+def fetch_index_daily(symbol: str, yahoo_range: str = "2y",
+                      naver_count: int = 300) -> Tuple[List[Bar], str]:
+    """지수·선물 일봉. Yahoo를 먼저 보고, 국내 지수는 네이버 지수로 대체한다.
+
+    ^KS200처럼 Yahoo가 1봉만 주는 심볼이 있어 두 경로를 모두 쓴다.
+    반환: (일봉, 출처). 어느 경로로도 부족하면 DataError.
+    """
+    attempts: List[str] = []
+    try:
+        bars = fetch_yahoo_daily(symbol, yahoo_range)
+        if len(bars) >= MIN_BARS:
+            return bars, "Yahoo Finance"
+        attempts.append(f"Yahoo 일봉 {len(bars)}개")
+    except Exception as exc:  # noqa: BLE001
+        attempts.append(f"Yahoo 실패({exc.__class__.__name__})")
+
+    naver_code = NAVER_INDEX_SYMBOLS.get(symbol)
+    if naver_code:
+        try:
+            bars = fetch_kr_daily(naver_code, count=naver_count)
+            if len(bars) >= MIN_BARS:
+                return bars, "네이버 금융"
+            attempts.append(f"네이버 일봉 {len(bars)}개")
+        except Exception as exc:  # noqa: BLE001
+            attempts.append(f"네이버 실패({exc.__class__.__name__})")
+
+    raise DataError(
+        "일봉 데이터를 충분히 가져오지 못했습니다. "
+        f"시도: {', '.join(attempts) if attempts else '없음'}. 잠시 뒤 다시 시도해 주세요."
+    )
 
 
 def fetch_naver_integration(code: str) -> Dict[str, str]:
@@ -696,10 +751,11 @@ def resolve(query: str) -> Resolution:
             matched_by="naver",
         )
 
-    # 마지막 시도: 입력값을 그대로 Yahoo 심볼로
+    # 마지막 시도: 입력값을 그대로 Yahoo 심볼로 (선물의 '=' 표기 포함)
     sym = raw.upper()
-    if re.fullmatch(r"[A-Z0-9\.\-\^]{1,12}", sym):
-        return Resolution(name=sym, code=sym, market="US", kind="stock",
+    if re.fullmatch(r"[A-Z0-9\.\-\^=]{1,14}", sym):
+        return Resolution(name=sym, code=sym, market="US",
+                          kind="index" if sym.startswith("^") else "stock",
                           symbol=sym, yahoo_symbol=sym, matched_by="yahoo-direct")
 
     raise DataError(f"'{raw}'에 해당하는 종목을 찾지 못했습니다. 종목명이나 티커를 다시 확인해 주세요.")
@@ -726,6 +782,9 @@ def _fetch_bars(res: Resolution) -> tuple:
             attempts.append(f"Yahoo {res.symbol + suffix}")
 
     ysym = res.yahoo_symbol or res.symbol
+    if res.kind == "index":  # 지수·선물은 Yahoo 우선 + 국내 지수는 네이버 대체
+        return fetch_index_daily(ysym)
+
     try:
         bars = fetch_yahoo_daily(ysym)
         if len(bars) >= MIN_BARS:
