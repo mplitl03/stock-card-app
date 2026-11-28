@@ -5,7 +5,7 @@
 확인 항목
   1) 앱 첫 로드: 예외 없음, 세 탭(카드·검색기·마이크로 선물 양방향), 검색기는 안내 문구만(자동 검색 없음)
   2) 종목 결론 카드 탭: 종목 입력 -> 카드 PNG + 다운로드 버튼 생성
-  3) 눌림목 반등 검색기 탭: 풀 선택 -> 검색 -> 결과 목록(3/3·2/3) 렌더링
+  3) 눌림목 반등 검색기 탭: 풀 선택 -> 검색 -> 결과 목록(⭐·3/3·2/3) 렌더링
   4) 결과의 '카드 보기' 버튼 -> 해당 종목 카드 PNG + 다운로드 버튼 생성
   5) 보조 필터(거래량 동반·200일선 위) 체크 시 목록이 걸러지는지
   6) 주요 지수·선물 풀 실제 검색 + ES=F/NQ=F '카드 보기' PNG 생성
@@ -13,12 +13,17 @@
   8) 마이크로 선물 양방향 탭: 계산 버튼 -> 차트 2장 + 비율·판정 렌더링, 계약 입력기 동작
   9) 마이크로 선물 별칭(MNQ=F·마이크로나스닥) 해석 + 그 별칭으로 카드 생성
  10) 네 풀(국내·미국·ETF·지수·선물) 실제 조회: 오류 0종목
+ 11) 신규 데이터(⑧ 수급·⑨ 흑자) 조회 + ETF·지수는 N/A 처리
+ 12) ⭐ 핵심 조건 모두 충족: 실제 검색 결과 검증 + 0개일 때 안내 문구
+ 13) ⭐ 섹션 레이아웃(가짜 데이터): 3/3 목록보다 위, 중복 없음, 카드 보기 버튼
+ 14) 핵심 조건 판정 기준 일관성(실제 결과 전수)
 """
 
 from __future__ import annotations
 
 import sys
 import traceback
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +31,26 @@ sys.path.insert(0, str(ROOT))
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from screener import POOLS, screen  # noqa: E402
+from data_fetcher import (  # noqa: E402
+    InvestorTrend,
+    Valuation,
+    clear_cache,
+    fetch_investor_trend,
+    fetch_naver_valuation,
+    fetch_yahoo_valuation,
+)
+from screener import (  # noqa: E402
+    CHANGE_PCT_MAX,
+    CHANGE_PCT_MIN,
+    CORE_EMPTY_MESSAGE,
+    CORE_RR_MIN,
+    CORE_TITLE,
+    POOLS,
+    Metrics,
+    ScreenResult,
+    core_candidates,
+    screen,
+)
 
 APP = str(ROOT / "app.py")
 TAB_LABELS = ["📊 종목 결론 카드", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향"]
@@ -92,6 +116,13 @@ def test_screener_tab() -> None:
     assert "3/3" in body and "고점대비" in body, "결과 카드 목록이 렌더링되지 않았습니다"
 
 
+def _pick_prefix(row) -> str:
+    """검색 결과 한 줄의 '카드 보기' 버튼 key 앞부분."""
+    if row.core_ok:
+        return "core"
+    return "full" if row.passed >= 3 else "two"
+
+
 def test_card_from_screener() -> None:
     at = AppTest.from_file(APP, default_timeout=240)
     at.run()
@@ -101,7 +132,7 @@ def test_card_from_screener() -> None:
     results = at.session_state["screen_state"]["results"]
     pick = max((r for r in results if r.ok), key=lambda r: (r.passed, r.quality))
 
-    key = f"{'full' if pick.passed >= 3 else 'two'}_kr_{pick.code}"
+    key = f"{_pick_prefix(pick)}_kr_{pick.code}"
     at.button(key=key).click().run()
     _no_exception(at)
     assert at.session_state["scr_card_query"] == pick.code
@@ -141,6 +172,162 @@ def test_screener_filters() -> None:
     assert body.count('class="scr-name"') == base, "필터 해제 후 목록이 복원되지 않았습니다"
 
 
+def _make_result(name: str, code: str, passed: int, **over) -> ScreenResult:
+    """⭐ 섹션 렌더링 점검용 가짜 결과(실데이터 대신)."""
+    base = dict(
+        last_date=date(2026, 11, 27), close=100.0, prev_close=97.0, change_pct=3.1,
+        high20=110.0, drawdown20=-9.0, ma20=99.0, disparity20=1.0, ma60=95.0,
+        ma60_slope_pct=0.8, ret60_pct=8.0, rsi=52.0, ma5=98.0, ma5_gap=2.0,
+        ma5_reclaim=True, wedge_dir="하락", wedge_gap=1.0, wedge_breakout=True,
+        bullish=True, up=True, volume_ratio=1.5, volume_ratio_valid=True,
+        ma200=90.0, low20=92.0, risk_reward=2.0,
+    )
+    base.update(over)
+    return ScreenResult(
+        name=name, code=code, query=code, market="KR", tag="가짜",
+        metrics=Metrics(**base),
+        conditions=(passed >= 1, passed >= 2, passed >= 3),
+        passed=passed, quality=0.5,
+        supply=InvestorTrend(days=5, foreign=1000.0, organ=2000.0),
+        valuation=Valuation(per=12.4, eps=1000.0),
+    )
+
+
+def _run_with_results(results) -> AppTest:
+    """가짜 검색 결과를 session_state에 넣고 앱을 한 번 그린다."""
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.session_state["screen_state"] = {
+        "pool": "kr", "at": "12:00", "results": results, "elapsed": 1.2,
+    }
+    at.run()
+    _no_exception(at)
+    return at
+
+
+def test_aux_sources() -> None:
+    """⑧ 수급·⑨ 흑자 조회: 국내·미국 개별주는 값이 오고 ETF·지수는 N/A."""
+    trend = fetch_investor_trend("005930", 5)
+    assert trend.days >= 3, f"수급 일수 {trend.days}"
+    assert isinstance(trend.total, float)
+    assert trend.foreign or trend.organ, "외국인·기관 합계가 모두 0입니다"
+
+    val = fetch_naver_valuation("005930")
+    assert val.per is not None and val.per > 0, f"삼성전자 PER {val}"
+    loss = fetch_naver_valuation("051910")      # LG화학: 적자(PER N/A + EPS 마이너스)
+    assert loss.per is None and loss.eps is not None and loss.eps < 0, f"LG화학 {loss}"
+    assert loss.profitable is False
+
+    us = fetch_yahoo_valuation("AAPL")
+    assert us.per is not None and us.per > 0, f"AAPL {us}"
+    spy = fetch_yahoo_valuation("SPY")
+    assert spy.per is None and spy.profitable is None, f"ETF는 N/A여야 합니다: {spy}"
+
+    etf, _ = screen("etf")
+    assert all(r.supply is None and r.valuation is None for r in etf if r.ok), \
+        "ETF에 수급·PER이 붙었습니다"
+    idx, _ = screen("idx")
+    assert all(r.supply is None and r.valuation is None for r in idx if r.ok), \
+        "지수·선물에 수급·PER이 붙었습니다"
+
+
+def test_core_section_real() -> None:
+    """실제 국내 풀 검색: ⭐ 섹션·신규 배지·카드 버튼이 데이터와 맞는지."""
+    at = AppTest.from_file(APP, default_timeout=240)
+    at.run()
+    at.selectbox(key="screen_pool").set_value("kr").run()
+    at.button(key="screen_search").click().run()
+    _no_exception(at)
+
+    results = at.session_state["screen_state"]["results"]
+    ok = [r for r in results if r.ok]
+    core = core_candidates(ok)
+    body = " ".join(str(m.value) for m in at.markdown)
+    infos = [str(i.value) for i in at.info]
+
+    assert CORE_TITLE in body, "⭐ 섹션이 없습니다"
+    assert "추격 방지" in body and "N/A는 결격 아님" in body, "⭐ 기준 요약이 없습니다"
+    for token in ("반등폭", "외인·기관", "흑자(", "적자("):
+        assert token in body, f"신규 배지 '{token}' 없음"
+
+    if core:
+        assert f'scr-core-count">{len(core)}종목' in body, "⭐ 종목 수가 맞지 않습니다"
+        for row in core:
+            assert row.name in body, f"⭐ {row.name} 행이 없습니다"
+    else:
+        assert CORE_EMPTY_MESSAGE in infos, "⭐ 0개 안내 문구가 없습니다"
+
+    core_btns = [b for b in at.button if b.key and b.key.startswith("core_kr_")]
+    assert len(core_btns) == len(core), f"⭐ 카드 버튼 {len(core_btns)}개 (기대 {len(core)}개)"
+    full_btns = [b for b in at.button if b.key and b.key.startswith("full_kr_")]
+    assert len(full_btns) == len([r for r in ok if r.passed == 3 and not r.core_ok]), \
+        "3/3 목록에 ⭐ 종목이 섞였거나 빠졌습니다"
+    print(f"     · 국내 풀: {len(ok)}종목 / ⭐ {len(core)}종목 / 3·2·1·0 = "
+          f"{sum(1 for r in ok if r.passed == 3)}·{sum(1 for r in ok if r.passed == 2)}·"
+          f"{sum(1 for r in ok if r.passed == 1)}·{sum(1 for r in ok if r.passed == 0)}")
+
+
+def test_core_section_layout() -> None:
+    """가짜 데이터로 ⭐ 섹션 위치·중복 제거·카드 보기 버튼을 확인한다."""
+    core = _make_result("가짜코어", "900001", 3)
+    plain = _make_result("가짜삼삼", "900002", 3, risk_reward=0.8)
+    two = _make_result("가짜이삼", "900003", 2, volume_ratio=0.5)
+    at = _run_with_results([core, plain, two])
+    body = " ".join(str(m.value) for m in at.markdown)
+
+    assert CORE_TITLE in body
+    assert 'scr-core-count">1종목' in body, body[:400]
+    assert "scr-score s3 core" in body and "⭐ 3/3" in body, "⭐ 행 강조가 없습니다"
+
+    # 위치: ⭐ 섹션 → 3/3 목록 순서
+    assert body.index("가짜코어") < body.index("🎯 세 조건 모두 충족 (3/3)") < body.index("가짜삼삼")
+    # 중복 없음: 핵심 종목은 3/3 목록에서 뺀다
+    assert body.count("가짜코어") == 1, f"⭐ 종목이 {body.count('가짜코어')}번 그려졌습니다"
+    assert body.count("가짜삼삼") == 1
+    assert body.count("가짜이삼") == 1
+
+    assert at.button(key="core_kr_900001") is not None, "⭐ 행의 카드 보기 버튼 없음"
+    assert at.button(key="full_kr_900002") is not None
+    for token in ("반등폭 +3.1%", "외인·기관 순매수", "흑자(PER 12.4)"):
+        assert token in body, f"배지 '{token}' 없음"
+    assert CORE_EMPTY_MESSAGE not in [str(i.value) for i in at.info]
+
+
+def test_core_section_empty() -> None:
+    """핵심 통과 0개일 때 요청한 안내 문구가 그대로 보이는지."""
+    plain = _make_result("가짜삼삼", "900002", 3, risk_reward=0.8)
+    two = _make_result("가짜이삼", "900003", 2)
+    at = _run_with_results([plain, two])
+    body = " ".join(str(m.value) for m in at.markdown)
+
+    assert CORE_TITLE in body
+    assert CORE_EMPTY_MESSAGE in [str(i.value) for i in at.info], \
+        "⭐ 0개 안내 문구가 그대로 나오지 않았습니다"
+    assert not [b for b in at.button if b.key and b.key.startswith("core_kr_")]
+
+
+def test_core_rule_consistency() -> None:
+    """실제 결과 전수로 핵심 조건 판정이 기준과 같은지 확인한다."""
+    for key in ("kr", "us", "idx"):
+        results, _ = screen(key)
+        for r in results:
+            if not r.ok or r.metrics is None:
+                continue
+            m = r.metrics
+            expected = (
+                r.passed == 3
+                and m.volume_ok is True
+                and m.above_ma200 is True
+                and m.risk_reward is not None and m.risk_reward >= CORE_RR_MIN
+                and CHANGE_PCT_MIN <= m.change_pct <= CHANGE_PCT_MAX
+                and r.supply_ok is not False
+                and r.per_ok is not False
+            )
+            assert r.core_ok == expected, f"{r.name}: core_ok {r.core_ok} 기대 {expected}"
+            if r.core_ok:
+                assert r.passed == 3
+                assert r.core_misses == []
+
+
 def test_index_pool_card() -> None:
     """주요 지수·선물 풀 검색 + 선물(ES=F/NQ=F) 카드 PNG 생성."""
     at = AppTest.from_file(APP, default_timeout=300)
@@ -157,8 +344,7 @@ def test_index_pool_card() -> None:
 
     candidates = [r for r in results if r.ok and r.passed >= 2 and r.code in ("ES=F", "NQ=F")]
     pick = candidates[0] if candidates else max((r for r in results if r.ok), key=lambda r: r.passed)
-    prefix = "full" if pick.passed >= 3 else "two"
-    at.button(key=f"{prefix}_idx_{pick.code}").click().run()
+    at.button(key=f"{_pick_prefix(pick)}_idx_{pick.code}").click().run()
     _no_exception(at)
     assert at.session_state["scr_card_query"] == pick.code
     assert len(at.image) == 1, f"{pick.code} 카드 이미지가 없습니다"
@@ -275,6 +461,18 @@ def test_card_from_micro_alias() -> None:
         "마이크로 별칭 카드 메타 정보가 없습니다"
 
 
+def test_cold_speed() -> None:
+    """캐시를 비운 상태에서도 네 풀 전수 조회가 5초 안팠인지(여유 8초)."""
+    for key, pool in POOLS.items():
+        clear_cache()
+        results, elapsed = screen(key)
+        errors = [r for r in results if not r.ok]
+        assert not errors, f"{pool.label} 조회 실패 {len(errors)}"
+        assert elapsed < 8, f"{pool.label} 조회가 {elapsed:.1f}초로 느립니다"
+        core = core_candidates([r for r in results if r.ok])
+        print(f"     · {pool.label}: 캐시 없이 {elapsed:.1f}초 / {len(results)}종목 / ⭐ {len(core)}")
+
+
 def test_all_pools_fetch() -> None:
     for key, pool in POOLS.items():
         results, elapsed = screen(key)
@@ -282,10 +480,12 @@ def test_all_pools_fetch() -> None:
         assert not errors, f"{pool.label} 조회 실패 {len(errors)}: " + ", ".join(
             f"{r.name}({r.error})" for r in errors[:3]
         )
+        assert elapsed < 12, f"{pool.label} 조회가 {elapsed:.1f}초로 너무 오래 걸립니다"
+        core = core_candidates([r for r in results if r.ok])
         best = sorted((r for r in results if r.ok), key=lambda r: -r.passed)
         counts = {n: sum(1 for r in best if r.passed == n) for n in (3, 2, 1, 0)}
         print(f"     · {pool.label}: {len(results)}종목 / {elapsed:.1f}초 / "
-              f"3·2·1·0 = {counts[3]}·{counts[2]}·{counts[1]}·{counts[0]} / "
+              f"⭐ {len(core)} / 3·2·1·0 = {counts[3]}·{counts[2]}·{counts[1]}·{counts[0]} / "
               f"최고 {best[0].name} {best[0].passed}/3")
 
 
@@ -296,12 +496,18 @@ def main() -> int:
     check("눌림목 반등 검색기 탭", test_screener_tab)
     check("검색기 → 카드 보기", test_card_from_screener)
     check("보조 필터(거래량·200일선)", test_screener_filters)
+    check("신규 데이터(⑧ 수급·⑨ 흑자) 조회·N/A 처리", test_aux_sources)
+    check("⭐ 핵심 조건 섹션(실데이터)", test_core_section_real)
+    check("⭐ 섹션 레이아웃(가짜 데이터)", test_core_section_layout)
+    check("⭐ 0개 안내 문구", test_core_section_empty)
+    check("핵심 조건 판정 일관성", test_core_rule_consistency)
     check("지수·선물 풀 + 선물 카드 PNG", test_index_pool_card)
     check("마이크로 선물 페어 계산(futures_pair)", test_futures_pair_module)
     check("마이크로 선물 양방향 탭 + 계약 입력기", test_futures_pair_tab)
     check("마이크로 선물 별칭 해석", test_micro_aliases)
     check("마이크로 별칭으로 카드 생성", test_card_from_micro_alias)
     check("네 풀 실제 조회", test_all_pools_fetch)
+    check("캐시 없이 네 풀 속도", test_cold_speed)
     print()
     if failures:
         print(f"실패 {len(failures)}건")

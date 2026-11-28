@@ -21,10 +21,16 @@ from card_generator import generate_card, pick_quote_news, suggest_filename
 from data_fetcher import DataError, get_stock, search_suggestions
 from futures_pair import SESSION_NOTE, SPREAD_NOTE, compute_pair_snapshot
 from screener import (
+    CHANGE_PCT_MAX,
+    CHANGE_PCT_MIN,
     CONDITION_HELP,
+    CORE_EMPTY_MESSAGE,
+    CORE_RR_MIN,
+    CORE_TITLE,
     DISCLAIMER,
     POOLS,
     VOL_RATIO_MIN,
+    core_candidates,
     get_pool,
     pool_labels,
     screen,
@@ -174,7 +180,7 @@ hr.sep { border: none; border-top: 1px solid #1E2530; margin: 1.1rem 0 1rem 0; }
 .up { color: #E8504B; } .down { color: #4A8FE7; } .flat { color: #8A94A6; }
 .scr-head { color: #8A94A6; font-size: .82rem; line-height: 1.6; margin: .2rem 0 .5rem 0; }
 .scr-head b { color: #DCE2EC; }
-/* 보조 지표 배지 (④⑤⑥) */
+/* 보조 지표 배지 (④⑤⑥⑦⑧⑨) */
 .scr-badges { line-height: 1.9; margin-top: .18rem; }
 .badge {
   display: inline-block; margin-right: .28rem; padding: .08rem .42rem;
@@ -184,6 +190,30 @@ hr.sep { border: none; border-top: 1px solid #1E2530; margin: 1.1rem 0 1rem 0; }
 .badge.on { background: rgba(229, 184, 75, .15); border-color: #8A6E27; color: #F0D07A; }
 .badge.off { color: #6E7787; }
 .badge.na { color: #4C5666; border-style: dashed; }
+.scr-score.core {
+  background: linear-gradient(180deg, #F5D98A, #E5B84B); color: #1A1206;
+  box-shadow: 0 0 0 1px #F5D98A;
+}
+
+/* ⭐ 핵심 조건 모두 충족 박스 */
+.st-key-scr_core_box {
+  border: 1px solid #8A6E27;
+  background: linear-gradient(180deg, rgba(229, 184, 75, .12), rgba(229, 184, 75, .04));
+  border-radius: 14px;
+  padding: .6rem .55rem .25rem .55rem;
+  margin: .3rem 0 .7rem 0;
+}
+.st-key-scr_core_box [data-testid="stVerticalBlockBorderWrapper"] {
+  border-color: #6B5A22;
+  background: rgba(14, 17, 23, .55);
+}
+.scr-core-head { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; margin: .1rem 0 .15rem 0; }
+.scr-core-title { font-size: 1.02rem; font-weight: 800; color: #F5D98A; letter-spacing: -0.01em; }
+.scr-core-count {
+  padding: .08rem .5rem; border-radius: 999px; font-size: .74rem; font-weight: 800;
+  background: linear-gradient(180deg, #E9C463, #D9A93A); color: #1A1206;
+}
+.scr-core-note { color: #9C8A5C; font-size: .74rem; line-height: 1.5; margin-bottom: .45rem; }
 [data-testid="stCheckbox"] label { font-size: .84rem !important; color: #C8D0DE !important; }
 
 /* ---- 마이크로 선물 양방향 ---- */
@@ -275,16 +305,18 @@ def _pct_class(value: float) -> str:
     return "flat"
 
 
-def _row_html(row) -> str:
+def _row_html(row, core: bool = False) -> str:
     """검색 결과 한 줄의 카드형 HTML(버튼은 별도 열)."""
     on = row.conditions
     score_class = "scr-score s3" if row.passed >= 3 else "scr-score"
+    if core:
+        score_class += " core"
     chips = "".join(
         f'<span class="chip{" on" if ok else ""}">{label}</span>'
         for ok, label in zip(on, ("① 강한", "② 눌림", "③ 반등"))
     )
     badges = "".join(
-        f'<span class="badge {state}">{text}</span>' for text, state in row.aux_badges
+        f'<span class="badge {state}">{text}</span>' for text, state in row.all_badges
     )
     code_line = f'{row.code} · {row.tag}' if row.tag else row.code
     metrics = (
@@ -293,8 +325,9 @@ def _row_html(row) -> str:
         f'{row.change_text}</span>'
         f'<span class="scr-dim">고점대비 {row.drawdown_text} · RSI14 {row.rsi_text}</span>'
     )
+    mark = "⭐ " if core else ""
     return (
-        f'<div class="scr-chips">{chips}<span class="{score_class}">{row.passed}/3</span></div>'
+        f'<div class="scr-chips">{chips}<span class="{score_class}">{mark}{row.passed}/3</span></div>'
         f'<div class="scr-name">{row.name}<span class="scr-code">{code_line}</span></div>'
         f'<div class="scr-metrics">{metrics}</div>'
         f'<div class="scr-sub">{row.ma_text}</div>'
@@ -302,18 +335,54 @@ def _row_html(row) -> str:
     )
 
 
-def _render_rows(rows, key_prefix: str) -> None:
+def _render_rows(rows, key_prefix: str, core: bool = False) -> None:
     """검색 결과 카드 목록 + 각 행의 '카드 보기' 버튼."""
     for row in rows:
         with st.container(border=True):
             info_col, btn_col = st.columns([3.1, 1.15], vertical_alignment="center")
             with info_col:
-                st.markdown(_row_html(row), unsafe_allow_html=True)
+                st.markdown(_row_html(row, core=core), unsafe_allow_html=True)
                 st.caption(row.detail_text)
             with btn_col:
                 if st.button("카드 보기", key=f"{key_prefix}_{row.code}", width="stretch"):
                     st.session_state["scr_card_query"] = row.query
                     st.session_state["scr_card_name"] = f"{row.name} ({row.code})"
+
+
+def _core_head_html(count: int) -> str:
+    """⭐ 섹션 머리(제목 + 종목 수 + 기준 요약)."""
+    note = (
+        f"3/3 + 거래량 1.2x↑ + 200일선 위 + 손익비 {CORE_RR_MIN:.1f}↑ + "
+        f"추격 방지({CHANGE_PCT_MIN:+.1f}~{CHANGE_PCT_MAX:+.1f}%) + 확인된 수급·흑자 모두 통과 "
+        "(N/A는 결격 아님)"
+    )
+    count_html = f'<span class="scr-core-count">{count}종목</span>' if count else ""
+    return (
+        f'<div class="scr-core-head"><span class="scr-core-title">{CORE_TITLE}</span>'
+        f'{count_html}</div>'
+        f'<div class="scr-core-note">{note}</div>'
+    )
+
+
+def _render_core_section(core, pool_key: str, near=None) -> None:
+    """검색 결과 최상단의 ⭐ 핵심 조건 모두 충족 섹션."""
+    with st.container(key="scr_core_box"):
+        st.markdown(_core_head_html(len(core)), unsafe_allow_html=True)
+        if core:
+            _render_rows(core, f"core_{pool_key}", core=True)
+        else:
+            st.info(CORE_EMPTY_MESSAGE)
+            if near is not None:
+                misses = ", ".join(near.core_misses)
+                st.caption(f"3/3 중 가장 가까운 후보는 {near.name}({near.code}) — 걸린 항목: {misses}")
+
+
+def _nearest_core(rows):
+    """3/3 중 핵심 조건에서 가장 적게 걸린 종목(0개일 때만 안내용)."""
+    cands = [r for r in rows if r.ok and r.passed == 3 and not r.core_ok]
+    if not cands:
+        return None
+    return min(cands, key=lambda r: len(r.core_misses))
 
 
 def _render_selected_card() -> None:
@@ -474,8 +543,9 @@ def render_screener_tab() -> None:
     st.markdown(
         '<div class="app-sub">세 가지 원칙을 <b>지금 일봉 지표</b>로 검사해 후보를 골라 냅니다. '
         '① 강한 종목인지 ② 눌린 자리인지 ③ 반등을 확인했는지 — 셋을 모두 채운 종목을 위에, '
-        '둘을 채운 종목을 그 아래에 보여 줍니다. 각 줄에는 보조 지표 배지 '
-        '<b>④ 거래량 동반 · ⑤ 200일선 위 · ⑥ 손익비</b>도 함께 붙습니다.</div>',
+        '둘을 채운 종목을 그 아래에 보여 줍니다. 맨 위 <b>⭐ 핵심 조건 모두 충족</b>에는 '
+        '여기에 <b>④ 거래량 · ⑤ 200일선 · ⑥ 손익비 · ⑦ 추격 방지 · ⑧ 수급 · ⑨ 흑자</b>까지 '
+        '모두 걸리지 않고 통과한 종목만 따로 모읍니다.</div>',
         unsafe_allow_html=True,
     )
 
@@ -553,10 +623,11 @@ def render_screener_tab() -> None:
     ok = [r for r in ok_all if r.passes_filters(only_volume, only_ma200)]
     hidden = len(ok_all) - len(ok)
 
-    full = [r for r in ok if r.passed == 3]
+    full = [r for r in ok if r.passed == 3 and not r.core_ok]
     two = [r for r in ok if r.passed == 2]
     one = [r for r in ok if r.passed == 1]
     zero = [r for r in ok if r.passed == 0]
+    core = core_candidates(ok)
     full_all = [r for r in ok_all if r.passed == 3]
     two_all = [r for r in ok_all if r.passed == 2]
     last_date = max((r.metrics.last_date for r in ok_all), default=None)
@@ -565,9 +636,10 @@ def render_screener_tab() -> None:
     st.markdown(
         f'<div class="scr-head"><b>{labels.get(state["pool"], state["pool"])}</b> '
         f'{len(ok_all)}종목 검사 · <b>{state["at"]}</b> 검색{basis} · {state["elapsed"]:.1f}초 · '
-        f'🎯 3/3 <b>{len(full_all)}</b> · 2/3 <b>{len(two_all)}</b> · '
-        f'1/3 {len([r for r in ok_all if r.passed == 1])} · '
-        f'0/3 {len([r for r in ok_all if r.passed == 0])}</div>',
+        f'⭐ 핵심 <b>{len(core)}</b> · 🎯 3/3 <b>{len([r for r in ok if r.passed == 3])}</b> · '
+        f'2/3 <b>{len(two)}</b> · '
+        f'1/3 {len(one)} · '
+        f'0/3 {len(zero)}</div>',
         unsafe_allow_html=True,
     )
     st.caption(
@@ -581,9 +653,19 @@ def render_screener_tab() -> None:
             "N/A인 지수·종목도 필터를 켜면 함께 빠집니다."
         )
 
+    # ⭐ 핵심 조건 모두 충족 — 검색 결과 최상단
+    _render_core_section(core, state["pool"], near=_nearest_core(ok))
+
     if full:
         st.markdown("##### 🎯 세 조건 모두 충족 (3/3)")
+        if core:
+            st.caption("위 ⭐ 핵심 조건까지 함께 통과한 종목은 이 목록에서 뺐습니다.")
         _render_rows(full, f"full_{state['pool']}")
+    elif core:
+        st.caption(
+            "🎯 3/3 후보는 모두 위 ⭐ 핵심 조건까지 함께 통과한 종목입니다."
+            + (" 필터로 빠진 3/3 종목은 필터를 풀면 보입니다." if hidden else "")
+        )
     else:
         st.info(
             ("필터를 켠 상태에서 세 조건을 모두 채운 종목이 없습니다. 필터를 풀면 "
@@ -622,9 +704,17 @@ def _render_condition_help() -> None:
             "60일 추세가 강하며 반등 신호가 겹친 종목을 위로 올립니다."
         )
         st.markdown(
-            "**보조 지표(④⑤⑥)**  \n점수(3/3)에는 넣지 않고 판단을 돕는 배지로만 붙입니다. "
+            "**⭐ 핵심 조건 모두 충족**  \n"
+            "3/3이면서 ④ 거래량 1.2배 이상 · ⑤ 200일선 위 · ⑥ 손익비 "
+            f"{CORE_RR_MIN:.1f} 이상 · ⑦ 추격 방지({CHANGE_PCT_MIN:+.1f}~{CHANGE_PCT_MAX:+.1f}%)를 "
+            "모두 통과하고, 확인된 ⑧ 수급 우위·⑨ 흑자도 통과한 종목만 검색 결과 맨 위에 따로 모읍니다. "
+            "N/A인 항목(ETF·지수의 PER, 미국 주식의 수급 등)은 결격 사유로 삼지 않지만, "
+            "값이 확인된 항목은 하나도 빠짐없이 통과해야 합니다."
+        )
+        st.markdown(
+            "**보조·실전 조건(④~⑨)**  \n점수(3/3)에는 넣지 않고 판단을 돕는 배지로만 붙입니다. "
             "배지가 켜진 항목은 금색, 꺼진 항목은 회색, 판정할 수 없는 경우(거래량 0인 지수, "
-            "200봉 미만)는 점선 **N/A**로 표시합니다."
+            "200봉 미만, ETF·지수의 PER 등)는 점선 **N/A**로 표시합니다."
         )
         st.caption(DISCLAIMER)
 
@@ -838,7 +928,8 @@ with tab_pair:
 
 st.markdown(
     '<div class="foot">국내 주식·ETF는 네이버 금융, 해외 주식·지수는 Yahoo Finance 일봉을 사용하고, '
-    '뉴스는 Google News·네이버 금융·Yahoo Finance에서 가져옵니다. '
+    '수급(외국인·기관 순매수)은 네이버 금융 투자자별 매매 동향, PER·EPS는 네이버 금융·Yahoo Finance에서 '
+    '가져옵니다. 뉴스는 Google News·네이버 금융·Yahoo Finance에서 가져옵니다. '
     '데이터가 지연되거나 휴장일 수 있으며, 이 카드와 검색 결과는 투자 판단을 돕기 위한 참고 자료일 뿐 '
     '매수·매도 권유가 아닙니다.</div>',
     unsafe_allow_html=True,

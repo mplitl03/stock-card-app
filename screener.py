@@ -13,6 +13,12 @@
   ④ 거래량 동반 : 최신 거래일 거래량 / 20일 평균 >= 1.2배 (거래량이 0인 지수는 N/A)
   ⑤ 장기 추세   : 종가 > MA200 (일봉 200봉 이상일 때만 계산)
   ⑥ 손익비 참고 : (20일 저항 - 현재가) / (현재가 - 20일 지지)
+  ⑦ 추격 방지   : 최신 거래일 등락률 +0.5% ~ +6.0% (이미 급등한 자리는 제외)
+  ⑧ 수급 동반   : 국내 개별주 최근 5거래일 외국인+기관 순매수 합계 > 0 (그 외 N/A)
+  ⑨ 흑자 확인   : PER > 0 (국내는 네이버, 해외는 Yahoo / ETF·지수는 N/A)
+
+이 중 ①~③과 ④⑤⑥⑦, 그리고 확인된 ⑧⑨를 모두 통과한 종목을 '⭐ 핵심 조건 모두 충족'
+최상위 후보로 따로 모은다. N/A인 항목은 결격 사유로 삼지 않는다.
 
 국내·미국·ETF·지수·선물 풀은 ThreadPoolExecutor로 병렬 조회한다.
 
@@ -31,7 +37,18 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from data_fetcher import Bar, DataError, fetch_index_daily, fetch_kr_daily, fetch_yahoo_daily
+from data_fetcher import (
+    Bar,
+    DataError,
+    InvestorTrend,
+    Valuation,
+    fetch_index_daily,
+    fetch_investor_trend,
+    fetch_kr_daily,
+    fetch_naver_valuation,
+    fetch_yahoo_daily,
+    fetch_yahoo_valuation,
+)
 
 # --------------------------------------------------------------------------
 # 조건 임계값 (여기만 고치면 검색 기준이 바뀐다)
@@ -46,6 +63,11 @@ SLOPE_BARS = 5               # MA60 기울기를 재는 구간(거래일)
 MIN_BARS = 65                # MA60 + 60거래일 수익률을 계산할 최소 일봉 수
 MA200_BARS = 200             # MA200을 계산할 최소 일봉 수(이보다 적으면 N/A)
 VOL_RATIO_MIN = 1.2          # ④ 거래량 동반 기준(20일 평균 대비 배수)
+CHANGE_PCT_MIN = 0.5         # ⑦ 추격 방지: 최신 거래일 등락률 하한(%)
+CHANGE_PCT_MAX = 6.0         # ⑦ 추격 방지: 상한(%). 이미 +7% 이상 급등한 자리는 제외
+SUPPLY_DAYS = 5              # ⑧ 수급: 최근 몇 거래일 합계를 볼지
+CORE_RR_MIN = 1.5            # ⭐ 핵심 조건의 손익비 기준
+DEFAULT_WORKERS = 10         # 병렬 조회 스레드 수(수급·PER 추가 조회까지 감당)
 BAR_COUNT_KR = 300           # 국내 일봉 요청 개수(MA200까지 계산하려면 200봉 이상 필요)
 BAR_COUNT_US = "2y"          # 해외 일봉 요청 범위
 
@@ -86,7 +108,32 @@ CONDITION_HELP: List[Tuple[str, str]] = [
         "하단 위험보다 크다는 뜻입니다. 현재가가 저항 위이거나 지지 아래면 계산이 성립하지 않아 N/A입니다. "
         "손익비는 진입가·손절가를 정하는 값이 아니라 자리만 보는 참고 수치입니다.",
     ),
+    (
+        "⑦ 추격 매수 방지 (보조)",
+        f"최신 거래일 등락률이 {CHANGE_PCT_MIN:+.1f}% ~ {CHANGE_PCT_MAX:+.1f}% 안이면 배지가 켜집니다. "
+        "눌린 자리에서 깔끔하게 반등을 시작한 폭만 보고, 이미 +7% 이상 급등해 추격이 되는 자리는 "
+        "배지를 끕니다. 하루에 크게 오른 종목을 뒤늦게 쫓는 것을 막는 장치입니다.",
+    ),
+    (
+        "⑧ 수급 동반 (보조·국내 개별주)",
+        f"네이버 증권의 투자자별 순매수에서 최근 {SUPPLY_DAYS}거래일 외국인 + 기관 순매수 합계가 "
+        "플러스면 배지가 켜집니다. 국내 개별주만 계산하고, 미국 주식·ETF·지수는 N/A로 둡니다. "
+        "조회가 늦거나 실패해도 예외 없이 N/A로 표시하며 결격 사유로 삼지 않습니다.",
+    ),
+    (
+        "⑨ 부실주 제외 (보조)",
+        "PER이 0보다 크면(이익을 내면) 배지가 켜집니다. 국내는 네이버 증권, 미국 개별주는 Yahoo의 "
+        "최근 trailing PER을 봅니다. 적자면 배지를 끄고, ETF·지수처럼 PER 개념이 없거나 확인할 수 "
+        "없는 경우는 N/A로 둡니다.",
+    ),
 ]
+
+
+CORE_TITLE = "⭐ 핵심 조건 모두 충족"
+CORE_EMPTY_MESSAGE = (
+    "현재 장세에서 핵심 조건을 모두 동시에 통과한 종목은 없습니다. "
+    "무리한 진입 대신 아래 3/3·2/3 후보를 참고하세요."
+)
 
 
 DISCLAIMER = (
@@ -115,6 +162,7 @@ class Pool:
     label: str
     note: str
     members: Tuple[Candidate, ...]
+    asset: str = "stock"   # "stock" | "etf" | "index" (수급·PER 적용 범위를 가른다)
 
     @property
     def size(self) -> int:
@@ -211,8 +259,10 @@ _INDEX_FUTURES: Tuple[Candidate, ...] = (
 POOLS: Dict[str, Pool] = {
     "kr": Pool("kr", "국내 주요 종목", "코스피·코스닥 시총 상위와 대표 유동성 종목", _KR_MAIN),
     "us": Pool("us", "미국 주요 종목", "S&P500·나스닥 대표 대형주", _US_MAIN),
-    "etf": Pool("etf", "내 관심 ETF (ISA·연금용)", "ISA·연금 계좌에서 보는 미국 지수·테마 ETF", _ETF_ISA),
-    "idx": Pool("idx", "주요 지수·선물", "미국·국내 대표 지수와 E-mini 선물", _INDEX_FUTURES),
+    "etf": Pool("etf", "내 관심 ETF (ISA·연금용)", "ISA·연금 계좌에서 보는 미국 지수·테마 ETF",
+                _ETF_ISA, asset="etf"),
+    "idx": Pool("idx", "주요 지수·선물", "미국·국내 대표 지수와 E-mini 선물",
+                _INDEX_FUTURES, asset="index"),
 }
 
 DEFAULT_POOL = "kr"
@@ -453,6 +503,54 @@ def _quality(m: Metrics) -> float:
     return round(0.35 * trend_q + 0.35 * pull_q + 0.30 * reb_q, 4)
 
 
+def _qty_text(value: float) -> str:
+    """주식을 '만주' 단위로 줄여 쓴다(수급 배지·상세 문구용)."""
+    if abs(value) >= 10000:
+        return f"{value / 10000:+,.1f}만주"
+    return f"{value:+,.0f}주"
+
+
+def core_misses(result: "ScreenResult") -> List[str]:
+    """⭐ 핵심 조건에서 빠진 항목 목록. 통과면 빈 리스트.
+
+    N/A인 항목(미국 주식의 수급, ETF·지수의 PER/수급 등)은 결격 사유로 삼지 않는다.
+    """
+    if not result.ok or result.metrics is None:
+        return ["지표 없음"]
+    m = result.metrics
+    misses: List[str] = []
+    if result.passed < 3:
+        misses.append(f"3/3 미달({result.passed}/3)")
+    if m.volume_ok is not True:
+        misses.append("거래량")
+    if m.above_ma200 is not True:
+        misses.append("200일선")
+    if m.risk_reward is None or m.risk_reward < CORE_RR_MIN:
+        misses.append(f"손익비 {CORE_RR_MIN}")
+    if not (CHANGE_PCT_MIN <= m.change_pct <= CHANGE_PCT_MAX):
+        misses.append("추격 방지")
+    supply_ok = result.supply_ok
+    if supply_ok is False:
+        misses.append("수급")
+    per_ok = result.per_ok
+    if per_ok is False:
+        misses.append("흑자")
+    return misses
+
+
+def core_pass(result: "ScreenResult") -> bool:
+    """⭐ 핵심 조건 모두 충족 판정."""
+    return not core_misses(result)
+
+
+def core_candidates(results: Sequence["ScreenResult"]) -> List["ScreenResult"]:
+    """핵심 조건을 모두 통과한 종목만 품질순으로."""
+    picked = [r for r in results if core_pass(r)]
+    picked.sort(key=lambda r: (-(r.metrics.risk_reward if r.metrics and r.metrics.risk_reward else 0.0),
+                               -r.quality))
+    return picked
+
+
 @dataclass
 class ScreenResult:
     """검색 결과 한 줄."""
@@ -468,6 +566,9 @@ class ScreenResult:
     passed: int = 0
     quality: float = 0.0
     error: str = ""
+    asset: str = "stock"                      # "stock" | "etf" | "index"
+    supply: Optional[InvestorTrend] = None    # ⑧ 국내 개별주만(그 외 None=N/A)
+    valuation: Optional[Valuation] = None     # ⑨ 확인된 경우만(None=N/A)
 
     # --- 화면 표시용 ---
     @property
@@ -544,7 +645,17 @@ class ScreenResult:
         vol = f"거래량 {m.volume_ratio:.2f}배" if m.volume_ratio_valid else "거래량 N/A"
         ma200 = "-" if m.ma200 is None else f"MA200 {m.ma200:,.2f}"
         rr = "-" if m.risk_reward is None else f"손익비 {m.risk_reward:.2f}"
-        return f"{marks}  {strong} | {pull} | {reb} ({vol} · {ma200} · {rr})"
+        supply = "수급 N/A" if self.supply is None else f"수급 {_qty_text(self.supply.total)}"
+        if self.per is not None:
+            per = f"PER {self.per:.1f}"
+        elif self.valuation is not None and self.valuation.eps is not None:
+            per = f"EPS {self.valuation.eps:+,.1f}"
+        else:
+            per = "PER N/A"
+        return (
+            f"{marks}  {strong} | {pull} | {reb} "
+            f"({vol} · {ma200} · {rr} · {supply} · {per})"
+        )
 
     # --- 보조 지표 배지 (④⑤⑥) ---
     @property
@@ -573,9 +684,87 @@ class ScreenResult:
             return ("손익비 -", "na")
         return (f"손익비 {m.risk_reward:.1f}", "on" if m.risk_reward >= 1.0 else "off")
 
+    # --- 실전 조건 배지 (⑦⑧⑨) ---
+    @property
+    def change_in_range(self) -> bool:
+        """⑦ 적정 반등폭(추격 매수 방지) 안에 있는지."""
+        m = self.metrics
+        if not m:
+            return False
+        return CHANGE_PCT_MIN <= m.change_pct <= CHANGE_PCT_MAX
+
+    @property
+    def chase_badge(self) -> Tuple[str, str]:
+        """('반등폭 +3.1%', 'on'|'off'|'na')"""
+        m = self.metrics
+        if not m:
+            return ("반등폭 -", "na")
+        return (f"반등폭 {m.change_pct:+.1f}%", "on" if self.change_in_range else "off")
+
+    @property
+    def supply_ok(self) -> Optional[bool]:
+        """⑧ 외국인·기관 순매수 우위. 확인할 수 없으면 None(N/A)."""
+        if self.supply is None:
+            return None
+        return self.supply.total > 0
+
+    @property
+    def supply_badge(self) -> Tuple[str, str]:
+        """('외인·기관 순매수', 'on'|'off'|'na')"""
+        ok = self.supply_ok
+        if ok is None:
+            return ("수급 N/A", "na")
+        return ("외인·기관 순매수", "on") if ok else ("외인·기관 순매도", "off")
+
+    @property
+    def per(self) -> Optional[float]:
+        """⑨ 확인된 PER(배). 없으면 None."""
+        return self.valuation.per if self.valuation is not None else None
+
+    @property
+    def per_ok(self) -> Optional[bool]:
+        """⑨ 흑자(PER > 0, PER이 없으면 EPS > 0). 확인할 수 없으면 None(N/A)."""
+        if self.valuation is None:
+            return None
+        return self.valuation.profitable
+
+    @property
+    def per_badge(self) -> Tuple[str, str]:
+        """('흑자(PER 12.4)', 'on'|'off'|'na')"""
+        ok = self.per_ok
+        if ok is None or self.valuation is None:
+            return ("흑자 N/A", "na")
+        val = self.valuation
+        if ok:
+            if val.per is not None:
+                return (f"흑자(PER {val.per:.1f})", "on")
+            return ("흑자(EPS 플러스)", "on")
+        if val.per is not None:
+            return (f"적자(PER {val.per:.1f})", "off")
+        if val.eps is not None:
+            money = f"{val.eps:+,.0f}원" if self.market == "KR" else f"${val.eps:+,.2f}"
+            return (f"적자(EPS {money})", "off")
+        return ("적자", "off")
+
     @property
     def aux_badges(self) -> List[Tuple[str, str]]:
         return [self.volume_badge, self.ma200_badge, self.risk_reward_badge]
+
+    @property
+    def all_badges(self) -> List[Tuple[str, str]]:
+        """화면에 붙는 배지 전부(④⑤⑥⑦⑧⑨)."""
+        return self.aux_badges + [self.chase_badge, self.supply_badge, self.per_badge]
+
+    # --- ⭐ 핵심 조건 모두 충족 ---
+    @property
+    def core_ok(self) -> bool:
+        """3/3 + 거래량 + 200일선 + 손익비 1.5 + 추격 방지 + (확인된) 수급·흑자."""
+        return core_pass(self)
+
+    @property
+    def core_misses(self) -> List[str]:
+        """핵심 조건에서 걸린 항목 이름(통과면 빈 리스트)."""
+        return core_misses(self)
 
     def passes_filters(self, only_volume: bool = False, only_ma200: bool = False) -> bool:
         """선택형 필터. 판정 불가(N/A)는 필터를 켜면 제외한다."""
@@ -627,11 +816,33 @@ def _load_bars(cand: Candidate, retries: int = 1) -> Tuple[List[Bar], str]:
     raise DataError(str(last_error) if last_error else "일봉을 가져오지 못했습니다.")
 
 
-def screen_candidate(cand: Candidate) -> ScreenResult:
+def _attach_extras(result: ScreenResult, cand: Candidate) -> None:
+    """⑧ 수급·⑨ PER를 결과에 붙인다.
+
+    국내 개별주만 수급을 보고, PER은 국내·미국 개별주 모두 본다. ETF·지수는 조회하지 않고
+    N/A(None)로 둔다. 어떤 실패든 예외를 올리지 않는다.
+    """
+    if not result.ok or result.asset != "stock":
+        return
+    try:
+        if cand.market == "KR":
+            try:
+                result.supply = fetch_investor_trend(cand.symbol, SUPPLY_DAYS)
+            except Exception:  # noqa: BLE001  수급은 N/A로 둔다
+                result.supply = None
+            result.valuation = fetch_naver_valuation(cand.symbol)
+        else:
+            result.valuation = fetch_yahoo_valuation(cand.symbol)
+    except Exception:  # noqa: BLE001
+        result.valuation = None
+
+
+def screen_candidate(cand: Candidate, asset: str = "") -> ScreenResult:
     """종목 한 개를 조회·판정한다. 오류도 결과로 돌려준다(검색은 계속)."""
     result = ScreenResult(
         name=cand.name, code=cand.symbol, query=cand.symbol, market=cand.market,
         tag=cand.tag, kind=cand.kind,
+        asset=asset or ("index" if cand.kind == "index" else "stock"),
     )
     try:
         bars, _source = _load_bars(cand)
@@ -648,12 +859,13 @@ def screen_candidate(cand: Candidate) -> ScreenResult:
     result.conditions = conditions
     result.passed = sum(1 for ok in conditions if ok)
     result.quality = _quality(metrics)
+    _attach_extras(result, cand)
     return result
 
 
 def screen(
     pool_key: str,
-    workers: int = 8,
+    workers: int = DEFAULT_WORKERS,
     on_progress: Optional[Callable[[int, int], None]] = None,
 ) -> Tuple[List[ScreenResult], float]:
     """풀 하나를 병렬로 검색한다. (정렬된 결과, 걸린 초)"""
@@ -663,7 +875,7 @@ def screen(
     total = pool.size
     done = 0
     with ThreadPoolExecutor(max_workers=max(1, min(workers, total))) as ex:
-        futures = {ex.submit(screen_candidate, cand): cand for cand in pool.members}
+        futures = {ex.submit(screen_candidate, cand, pool.asset): cand for cand in pool.members}
         for future in as_completed(futures):
             try:
                 results.append(future.result())
@@ -703,19 +915,19 @@ def _cli(keys: Sequence[str]) -> int:
         results, elapsed = screen(key)
         ok = [r for r in results if r.ok]
         errors = [r for r in results if not r.ok]
+        core = core_candidates(ok)
         counts = {n: len([r for r in ok if r.passed == n]) for n in (3, 2, 1, 0)}
         print(f"조회 {len(ok)}/{len(results)}종목 · {elapsed:.1f}초 · "
-              f"3/3 {counts[3]} · 2/3 {counts[2]} · 1/3 {counts[1]} · 0/3 {counts[0]}")
+              f"{CORE_TITLE} {len(core)} · 3/3 {counts[3]} · 2/3 {counts[2]} · "
+              f"1/3 {counts[1]} · 0/3 {counts[0]}")
+        for r in core:
+            print(f"  ⭐ {r.name:<22} {r.price_text:>12} {r.change_text:>8}  {r.supply_badge[0]} · {r.per_badge[0]}")
         for r in results:
-            if not r.ok:
+            if not r.ok or r.passed < 2 or r.core_ok:
                 continue
-            if r.passed < 2:
-                continue
-            m = r.metrics
-            assert m is not None
             print(f"  [{r.passed}/3] {r.name:<22} {r.price_text:>12} {r.change_text:>8} "
                   f"고점대비 {r.drawdown_text:>7} RSI {r.rsi_text:>5}  {r.ma_text}")
-            badges = " ".join(f"{text}{'✓' if state == 'on' else ''}" for text, state in r.aux_badges)
+            badges = " ".join(f"{text}{'✓' if state == 'on' else ''}" for text, state in r.all_badges)
             print(f"          {r.detail_text}  | {badges}")
         if errors:
             failed_total += len(errors)

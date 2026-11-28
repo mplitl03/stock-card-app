@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import html
 import re
+import threading
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -19,6 +21,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import requests
 
 TIMEOUT = 15
+AUX_TIMEOUT = 8      # 수급·PER 같은 보조 조회는 짧게 끊어 전체 검색이 늘어지지 않게 한다
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -197,8 +200,50 @@ def _normalize(text: str) -> str:
     return re.sub(r"[\s\.\^_\-]+", "", text.strip().lower())
 
 
-def _get(url: str, params: Optional[dict] = None) -> requests.Response:
-    resp = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
+# --------------------------------------------------------------------------
+# 조회 도우미: 스레드별 세션(연결 재사용) + 짧은 TTL 캐시
+# --------------------------------------------------------------------------
+_LOCAL = threading.local()
+_CACHE: Dict[str, Tuple[float, Any]] = {}
+_CACHE_LOCK = threading.Lock()
+CACHE_TTL = 120          # 일봉·수급·PER 공통 재사용 시간(초)
+
+
+def _session() -> requests.Session:
+    """스레드마다 하나씩 두고 연결을 재사용한다(병렬 조회에서 체감 속도 차가 크다)."""
+    sess = getattr(_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        sess.headers.update(HEADERS)
+        _LOCAL.session = sess
+    return sess
+
+
+def _cache_get(key: str) -> Any:
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+    if hit is None:
+        return None
+    stamp, value = hit
+    if time.time() - stamp > CACHE_TTL:
+        return None
+    return value
+
+
+def _cache_put(key: str, value: Any) -> None:
+    with _CACHE_LOCK:
+        _CACHE[key] = (time.time(), value)
+
+
+def clear_cache() -> None:
+    """캐시를 비운다(점검·수동 확인용)."""
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+def _get(url: str, params: Optional[dict] = None,
+         timeout: Optional[float] = None) -> requests.Response:
+    resp = _session().get(url, params=params, timeout=timeout or TIMEOUT)
     resp.raise_for_status()
     return resp
 
@@ -269,6 +314,10 @@ def _yahoo_symbol_from_naver(item: dict) -> str:
 # --------------------------------------------------------------------------
 def fetch_kr_daily(code: str, count: int = 140) -> List[Bar]:
     """네이버 금융 차트 API(fchart)로 국내 일봉을 가져온다."""
+    cache_key = f"kr-daily:{code}:{count}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return list(cached)
     url = "https://fchart.stock.naver.com/sise.nhn"
     resp = _get(url, {"symbol": code, "timeframe": "day", "count": count, "requestType": 0})
     text = resp.content.decode("euc-kr", errors="ignore")
@@ -285,11 +334,17 @@ def fetch_kr_daily(code: str, count: int = 140) -> List[Bar]:
             continue
         bars.append(Bar(d, o, h, l, c, v))
     bars.sort(key=lambda b: b.date)
+    if bars:
+        _cache_put(cache_key, list(bars))
     return bars
 
 
 def fetch_yahoo_daily(symbol: str, range_: str = "1y") -> List[Bar]:
     """Yahoo Finance chart API로 일봉을 가져온다."""
+    cache_key = f"yahoo-daily:{symbol}:{range_}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return list(cached)
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(symbol)}"
     resp = _get(url, {"range": range_, "interval": "1d", "includePrePost": "false"})
     payload = resp.json()
@@ -323,6 +378,8 @@ def fetch_yahoo_daily(symbol: str, range_: str = "1y") -> List[Bar]:
         d = datetime.fromtimestamp(int(ts), tz=timezone.utc).date()
         bars.append(Bar(d, float(o), float(h), float(l), float(c), float(v or 0)))
     bars.sort(key=lambda b: b.date)
+    if bars:
+        _cache_put(cache_key, list(bars))
     return bars
 
 
@@ -360,6 +417,10 @@ def fetch_index_daily(symbol: str, yahoo_range: str = "2y",
 
 def fetch_naver_integration(code: str) -> Dict[str, str]:
     """네이버 증권 종목 통합 정보(시총·PER 등)를 best-effort로 가져온다."""
+    cache_key = f"integration:{code}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return dict(cached)
     try:
         resp = _get(f"https://m.stock.naver.com/api/stock/{code}/integration")
         payload = resp.json()
@@ -371,7 +432,170 @@ def fetch_naver_integration(code: str) -> Dict[str, str]:
         value = str(info.get("value") or "").strip()
         if key and value:
             out[key] = value
+    if out:
+        _cache_put(cache_key, dict(out))
     return out
+
+
+# --------------------------------------------------------------------------
+# 수급·PER (검색기 ⑧⑨)
+# --------------------------------------------------------------------------
+def _parse_number(value: Any) -> Optional[float]:
+    """'+2,554,942' · '-948,317' · '5.64배' 같은 문자열 -> float. 못 읽으면 None."""
+    if value is None:
+        return None
+    text = str(value).strip().replace(",", "")
+    if not text or text.upper() in {"N/A", "NA", "NONE", "-", "--"}:
+        return None
+    match = re.search(r"[-+]?\d+(?:\.\d+)?", text)
+    if not match:
+        return None
+    try:
+        return float(match.group())
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class InvestorTrend:
+    """최근 며칠 외국인·기관 순매수 합계(주)."""
+
+    days: int
+    foreign: float
+    organ: float
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+
+    @property
+    def total(self) -> float:
+        return self.foreign + self.organ
+
+    @property
+    def period_text(self) -> str:
+        if self.start_date and self.end_date:
+            return f"{self.start_date.isoformat()}~{self.end_date.isoformat()}"
+        return ""
+
+
+def fetch_investor_trend(code: str, days: int = 5) -> InvestorTrend:
+    """국내 종목의 최근 N거래일 외국인·기관 순매수(주)를 네이버 증권에서 가져온다.
+
+    실패하거나 읽을 수 없으면 DataError. 호출하는 쪽에서 N/A로 처리한다.
+    """
+    cache_key = f"trend:{code}:{days}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        resp = _get(f"https://m.stock.naver.com/api/stock/{code}/trend", timeout=AUX_TIMEOUT)
+        rows = resp.json()
+    except Exception as exc:  # noqa: BLE001
+        raise DataError(f"수급 조회 실패({exc.__class__.__name__})") from exc
+    if not isinstance(rows, list):
+        raise DataError("수급 데이터 형식이 예상과 다릅니다.")
+
+    foreign = organ = 0.0
+    used = 0
+    stamps: List[date] = []
+    for row in rows[:days]:
+        if not isinstance(row, dict):
+            continue
+        f_val = _parse_number(row.get("foreignerPureBuyQuant"))
+        o_val = _parse_number(row.get("organPureBuyQuant"))
+        if f_val is None and o_val is None:
+            continue
+        foreign += f_val or 0.0
+        organ += o_val or 0.0
+        used += 1
+        stamp = str(row.get("bizdate") or "")
+        if len(stamp) == 8:
+            try:
+                stamps.append(datetime.strptime(stamp, "%Y%m%d").date())
+            except ValueError:
+                pass
+    if used < 3:
+        raise DataError("수급 데이터가 부족합니다.")
+    trend = InvestorTrend(
+        days=used, foreign=foreign, organ=organ,
+        start_date=min(stamps) if stamps else None,
+        end_date=max(stamps) if stamps else None,
+    )
+    _cache_put(cache_key, trend)
+    return trend
+
+
+@dataclass(frozen=True)
+class Valuation:
+    """⑨ 흑자 확인용 값. PER이 없으면 EPS로 판단한다(적자는 PER을 N/A로 준다)."""
+
+    per: Optional[float] = None
+    eps: Optional[float] = None
+    source: str = ""
+
+    @property
+    def profitable(self) -> Optional[bool]:
+        """흑자 여부. 둘 다 확인할 수 없으면 None(N/A)."""
+        if self.per is not None:
+            return self.per > 0
+        if self.eps is not None:
+            return self.eps > 0
+        return None
+
+
+def fetch_naver_valuation(code: str) -> Valuation:
+    """국내 종목 PER·EPS(네이버 증권 통합 정보). 확인 불가면 둘 다 None."""
+    try:
+        info = fetch_naver_integration(code)
+    except Exception:  # noqa: BLE001
+        return Valuation()
+    return Valuation(
+        per=_parse_number(info.get("per")),
+        eps=_parse_number(info.get("eps")),
+        source="네이버 금융",
+    )
+
+
+def _yahoo_series_last(symbol: str, type_: str) -> Optional[float]:
+    """Yahoo fundamentals-timeseries에서 한 지표의 마지막 값을 읽는다(없거나 실패하면 None).
+
+    quoteSummary는 crumb이 필요해 막히므로 timeseries 응답을 쓴다.
+    """
+    url = ("https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/"
+           f"{requests.utils.quote(symbol)}")
+    now = int(time.time())
+    try:
+        resp = _get(
+            url,
+            {
+                "symbol": symbol, "type": type_, "merge": "false",
+                "period1": now - 400 * 86400, "period2": now + 86400,
+            },
+            timeout=AUX_TIMEOUT,
+        )
+        payload = resp.json()
+    except Exception:  # noqa: BLE001
+        return None
+    last: Optional[float] = None
+    for block in ((payload.get("timeseries") or {}).get("result") or []):
+        for entry in block.get(type_) or []:
+            value = _parse_number((entry.get("reportedValue") or {}).get("raw"))
+            if value is not None:
+                last = value
+    return last
+
+
+def fetch_yahoo_valuation(symbol: str) -> Valuation:
+    """해외 종목 trailing PER(없으면 연간 EPS). ETF·지수처럼 값이 없으면 둘 다 None."""
+    cache_key = f"val-us:{symbol}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    per = _yahoo_series_last(symbol, "trailingPeRatio")
+    eps = None if per is not None else _yahoo_series_last(symbol, "annualDilutedEPS")
+    valuation = Valuation(per=per, eps=eps, source="Yahoo Finance")
+    if per is not None or eps is not None:
+        _cache_put(cache_key, valuation)
+    return valuation
 
 
 # --------------------------------------------------------------------------
