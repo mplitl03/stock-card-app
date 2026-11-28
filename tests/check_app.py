@@ -17,6 +17,7 @@
  12) ⭐ 핵심 조건 모두 충족: 실제 검색 결과 검증 + 0개일 때 안내 문구
  13) ⭐ 섹션 레이아웃(가짜 데이터): 3/3 목록보다 위, 중복 없음, 카드 보기 버튼
  14) 핵심 조건 판정 기준 일관성(실제 결과 전수)
+ 15) 실시간 차트 위젯: 트레이딩뷰 Advanced Chart 임베드 설정 + 심볼 전환
 """
 
 from __future__ import annotations
@@ -72,6 +73,25 @@ def _no_exception(at: AppTest) -> None:
         raise AssertionError("; ".join(str(e.value) for e in at.exception))
 
 
+def _iframe_docs(at: AppTest) -> list[str]:
+    """화면에 그려진 iframe/컴포넌트들의 HTML(srcdoc 또는 body) 목록."""
+    docs: list[str] = []
+    for name in ("iframe", "component_instance"):
+        try:
+            elements = at.get(name)
+        except KeyError:
+            continue
+        for el in elements:
+            proto = getattr(el, "proto", None)
+            if proto is None:
+                continue
+            doc = getattr(proto, "srcdoc", "") or ""
+            if not doc and hasattr(proto, "body"):
+                doc = str(proto.body)
+            docs.append(doc)
+    return docs
+
+
 def test_initial_load() -> None:
     at = AppTest.from_file(APP, default_timeout=180)
     at.run()
@@ -85,6 +105,7 @@ def test_initial_load() -> None:
     assert at.checkbox(key="scr_only_volume").value is False, "거래량 필터 체크박스 없음"
     assert at.checkbox(key="scr_only_ma200").value is False, "200일선 필터 체크박스 없음"
     assert at.button(key="fp_load") is not None, "마이크로 선물 계산 버튼 없음"
+    assert len(_iframe_docs(at)) == 1, "마이크로 선물 탭에 실시간 차트 위젯 1개가 있어야 합니다"
 
 
 def test_card_tab() -> None:
@@ -404,6 +425,63 @@ def test_futures_pair_module() -> None:
               f"RSI {pair.spread_rsi:.1f} · {pair.verdict_title}")
 
 
+def test_live_chart_widget() -> None:
+    """실시간 차트 위젯: 트레이딩뷰 임베드 설정과 심볼 전환이 화면에 반영되는지."""
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.run()
+    _no_exception(at)
+
+    docs = _iframe_docs(at)
+    assert len(docs) == 1, f"실시간 차트 위젯 {len(docs)}개(기대 1개)"
+    doc = docs[0]
+    required = (
+        "embed-widget-advanced-chart.js",
+        '"symbol": "CAPITALCOM:US100"',
+        '"compareSymbols": [{"symbol": "CAPITALCOM:US30", "position": "SameScale"}]',
+        '"theme": "dark"',
+        '"backgroundColor": "#0E1117"',
+        '"locale": "kr"',
+        '"timezone": "Asia/Seoul"',
+        '"interval": "15"',
+        '"withdateranges": true',
+        '"allow_symbol_change": true',
+        '"hide_top_toolbar": false',
+        '"STD;SMA"',
+        '"STD;RSI"',
+    )
+    for token in required:
+        assert token in doc, f"위젯 설정에 {token} 이(가) 없습니다"
+
+    # iframe 높이·스크롤 설정(있으면 확인)
+    for el in at.get("iframe"):
+        if getattr(el.proto, "srcdoc", None):
+            assert el.proto.scrolling is False, "차트 iframe 스크롤이 켜져 있습니다"
+
+    # 안내 1줄
+    body = " ".join(str(m.value) for m in at.markdown)
+    for token in ("실시간 CFD 참고 차트", "이동평균/RSI", "US100/US30", "US500/US30"):
+        assert token in body, f"차트 안내 문구에 '{token}' 없음"
+
+    # 셀렉트박스로 심볼을 바꾸면 위젯 설정이 바뀐다
+    at.selectbox(key="fp_chart_symbol").set_value("S&P500 ↔ 다우 (MES)").run()
+    _no_exception(at)
+    doc = _iframe_docs(at)[0]
+    assert '"symbol": "CAPITALCOM:US500"' in doc, "S&P500 심볼로 바뀌지 않았습니다"
+    assert '"symbol": "CAPITALCOM:US30"' in doc, "다우 비교선이 없습니다"
+
+    at.selectbox(key="fp_chart_symbol").set_value("다우 단독 (MYM)").run()
+    _no_exception(at)
+    doc = _iframe_docs(at)[0]
+    assert '"symbol": "CAPITALCOM:US30"' in doc and "compareSymbols" not in doc, \
+        "다우 단독 차트에 비교선이 남아 있습니다"
+
+    at.selectbox(key="fp_chart_symbol").set_value("비율 NAS100/US30 (일봉)").run()
+    _no_exception(at)
+    doc = _iframe_docs(at)[0]
+    assert '"symbol": "CAPITALCOM:US100/CAPITALCOM:US30"' in doc, "비율 차트 심볼이 없습니다"
+
+
+
 def test_futures_pair_tab() -> None:
     """마이크로 선물 양방향 탭: 계산 -> 차트 2장·판정, 계약 입력기."""
     at = AppTest.from_file(APP, default_timeout=300)
@@ -504,6 +582,7 @@ def main() -> int:
     check("지수·선물 풀 + 선물 카드 PNG", test_index_pool_card)
     check("마이크로 선물 페어 계산(futures_pair)", test_futures_pair_module)
     check("마이크로 선물 양방향 탭 + 계약 입력기", test_futures_pair_tab)
+    check("실시간 차트 위젯(트레이딩뷰 임베드·심볼 전환)", test_live_chart_widget)
     check("마이크로 선물 별칭 해석", test_micro_aliases)
     check("마이크로 별칭으로 카드 생성", test_card_from_micro_alias)
     check("네 풀 실제 조회", test_all_pools_fetch)

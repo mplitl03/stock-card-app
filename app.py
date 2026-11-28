@@ -6,16 +6,18 @@
 탭 2(🎯 눌림목 반등 검색기): 강한 종목 / 눌린 자리 / 반등 확인 세 조건으로
                        국내·미국·ETF·지수·선물 풀을 지금 훑어 후보를 찾고,
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
-탭 3(⚖️ 마이크로 선물 양방향): MNQ·MES·MYM의 명목가치·변동성·일중폭 기준 계약 비율,
-                       스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
+탭 3(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI), MNQ·MES·MYM의 명목가치·변동성·일중폭
+                       기준 계약 비율, 스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 """
 
 from __future__ import annotations
 
+import json
 import traceback
 from datetime import datetime
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from card_generator import generate_card, pick_quote_news, suggest_filename
 from data_fetcher import DataError, get_stock, search_suggestions
@@ -46,6 +48,22 @@ st.set_page_config(
 EXAMPLES = ["티와이홀딩스", "PKC", "삼성전자", "S&P 500", "나스닥", "AAPL"]
 SCREEN_CACHE_SECONDS = 300   # 검색 결과를 이 시간 동안 재사용(같은 풀 반복 클릭 시 즉시)
 PAIR_CACHE_SECONDS = 300     # 마이크로 선물 페어 계산도 5분 재사용
+
+# ---- 트레이딩뷰 실시간 차트 위젯 ----
+TV_EMBED_SRC = "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js"
+TV_HEIGHT = 460              # 모바일 사파리에서 스크롤·차트 조작이 편한 높이
+TV_DEFAULT = "나스닥100 ↔ 다우 (MNQ)"
+# 무료 위젯에서 주중 24시간 실시간으로 도는 Capital.com CFD 심볼만 쓴다.
+# (비율 심볼 US100/US30은 위젯에서 분봉이 무시되고 일봉으로 떨어져 따로 표시한다)
+TV_CHARTS: dict[str, dict[str, str]] = {
+    "나스닥100 ↔ 다우 (MNQ)": {"symbol": "CAPITALCOM:US100", "compare": "CAPITALCOM:US30", "label": "NAS100"},
+    "S&P500 ↔ 다우 (MES)": {"symbol": "CAPITALCOM:US500", "compare": "CAPITALCOM:US30", "label": "SPX500"},
+    "다우 단독 (MYM)": {"symbol": "CAPITALCOM:US30", "compare": "", "label": "US30"},
+    "나스닥100 단독": {"symbol": "CAPITALCOM:US100", "compare": "", "label": "NAS100"},
+    "S&P500 단독": {"symbol": "CAPITALCOM:US500", "compare": "", "label": "SPX500"},
+    "비율 NAS100/US30 (일봉)": {"symbol": "CAPITALCOM:US100/CAPITALCOM:US30", "compare": "", "label": "NAS100/US30"},
+    "비율 SPX500/US30 (일봉)": {"symbol": "CAPITALCOM:US500/CAPITALCOM:US30", "compare": "", "label": "SPX500/US30"},
+}
 
 CSS = """
 <style>
@@ -251,6 +269,19 @@ hr.sep { border: none; border-top: 1px solid #1E2530; margin: 1.1rem 0 1rem 0; }
 .fp-verdict.high .t { color: #F09A96; }
 .fp-note { color: #6E7787; font-size: .76rem; line-height: 1.6; margin-top: .3rem; }
 .fp-note b { color: #8A94A6; }
+/* 실시간 차트 위젯 */
+.tv-head { display: flex; align-items: center; gap: .4rem; margin: .2rem 0 .1rem 0; }
+.tv-head .tv-title { font-size: .95rem; font-weight: 800; color: #F0F4F8; }
+.tv-head .tv-live {
+  padding: .04rem .42rem; border-radius: 999px; font-size: .64rem; font-weight: 800;
+  background: rgba(232, 80, 75, .16); border: 1px solid #6E2C2C; color: #F09A96;
+}
+.tv-note { color: #6E7787; font-size: .74rem; line-height: 1.55; margin: .25rem 0 .9rem 0; }
+.tv-note b { color: #9C8A5C; }
+[data-testid="stSelectbox"] div[data-baseweb="select"] > div {
+  background: var(--panel) !important; border-color: #2A3242 !important;
+  font-size: .86rem !important; color: #DCE2EC !important;
+}
 [data-testid="stNumberInput"] input { background: var(--panel) !important; color: #F0F4F8 !important; }
 [data-testid="stNumberInput"] label { font-size: .8rem !important; color: #8A94A6 !important; }
 </style>
@@ -726,6 +757,73 @@ def _usd(value: float, digits: int = 0) -> str:
     return f"${value:,.{digits}f}"
 
 
+def tradingview_chart_html(spec: dict[str, str]) -> str:
+    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·SMA+RSI 기본)."""
+    options: dict[str, object] = {
+        "autosize": True,
+        "symbol": spec["symbol"],
+        "interval": "15",                 # 데이 트레이딩 기본 15분 · 위젯 상단에서 1분·5분·일봉으로 변경
+        "timezone": "Asia/Seoul",
+        "theme": "dark",
+        "style": "1",                    # 1 = 캔들
+        "locale": "kr",
+        "backgroundColor": "#0E1117",
+        "gridColor": "rgba(42, 50, 66, 0.35)",
+        "allow_symbol_change": True,
+        "hide_top_toolbar": False,
+        "withdateranges": True,
+        "studies": ["STD;SMA", "STD;RSI"],
+        "support_host": "https://www.tradingview.com",
+    }
+    if spec.get("compare"):
+        options["compareSymbols"] = [{"symbol": spec["compare"], "position": "SameScale"}]
+    config = json.dumps(options, ensure_ascii=False)
+    return f"""<style>html,body{{height:100%;margin:0;padding:0;background:#0E1117;overflow:hidden;}}</style>
+<div class="tradingview-widget-container" style="height:100%;width:100%;">
+  <div class="tradingview-widget-container__widget" style="height:calc(100% - 32px);width:100%;"></div>
+  <div class="tradingview-widget-copyright"><a href="https://kr.tradingview.com/" rel="noopener nofollow" target="_blank"><span class="blue-text">{spec["label"]}</span></a><span class="trademark"> by TradingView</span></div>
+  <script type="text/javascript" src="{TV_EMBED_SRC}" async>{config}</script>
+</div>"""
+
+
+def _embed_html(html: str, height: int) -> None:
+    """HTML 컴포넌트 임베드 — components.html(스크롤 끔) 우선, 제거된 버전은 st.iframe."""
+    html_component = getattr(components, "html", None)
+    if callable(html_component):
+        try:
+            html_component(html, height=height, scrolling=False)
+            return
+        except Exception:  # noqa: BLE001 — Streamlit 버전에 따라 제거·시그니처 변경
+            pass
+    st.iframe(html, height=height)
+
+
+def _render_live_chart() -> None:
+    """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바로 바꿉니다."""
+    st.markdown(
+        '<div class="tv-head"><span class="tv-title">📈 실시간 차트</span>'
+        '<span class="tv-live">LIVE CFD</span></div>',
+        unsafe_allow_html=True,
+    )
+    choice = st.selectbox(
+        "실시간 차트 심볼",
+        options=list(TV_CHARTS),
+        index=list(TV_CHARTS).index(TV_DEFAULT),
+        key="fp_chart_symbol",
+        label_visibility="collapsed",
+        help="무료 트레이딩뷰 CFD 차트는 주중 24시간 실시간입니다. '나스닥100 ↔ 다우'는 "
+             "나스닥100 차트에 다우를 비교선(같은 %축)으로 겹쳤고, '비율'은 두 지수의 "
+             "비율(스프레드) 차트라 일봉만 열립니다.",
+    )
+    _embed_html(tradingview_chart_html(TV_CHARTS[choice]), TV_HEIGHT)
+    st.markdown(
+        '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 이동평균/RSI 기본 적용). '
+        '트레이딩뷰 앱에서 직접 비율 차트를 보시려면 검색창에 <b>US100/US30</b> 또는 '
+        '<b>US500/US30</b>을 입력하세요.</div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _ratio_boxes(pair) -> str:
     """금액 · 변동성 · ATR 중립 계약 비율 3칸."""
     boxes = ""
@@ -839,9 +937,12 @@ def render_futures_pair_tab() -> None:
     st.markdown(
         '<div class="app-sub">같은 미국 지수를 <b>마이크로 선물</b>로 나눠 담는 양방향 참고판입니다. '
         '명목가치·변동성·일중폭 기준 <b>계약 비율</b>과 스프레드(<b>NQ/YM · ES/YM</b>)의 '
-        '20일선 괴리율·RSI로 지금이 어느 쪽으로 눌린 자리인지 봅니다. </div>',
+        '20일선 괴리율·RSI로 지금이 어느 쪽으로 눌린 자리인지 봅니다. '
+        '맨 위 <b>실시간 차트</b>는 트레이딩뷰 CFD(무료 24시간)로 바로 띄웁니다. </div>',
         unsafe_allow_html=True,
     )
+
+    _render_live_chart()
 
     clicked = st.button("⚖️ 지금 비율·스프레드 계산", type="primary",
                         width="stretch", key="fp_load")
