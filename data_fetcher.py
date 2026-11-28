@@ -167,6 +167,20 @@ INDEX_ALIASES: Dict[str, tuple] = {
     "ym선물": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
     "다우선물": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
     "다우존스선물": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
+    # ---- 마이크로 선물: 가격은 같은 지수를 따라가므로 기초 E-mini와 같은 카드를 준다 ----
+    "mes=f": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "mes선물": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "마이크로s&p": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "마이크로s&p500": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "마이크로에스앤피": ("ES=F", "E-mini S&P 500 선물", "ES=F", "US"),
+    "mnq=f": ("NQ=F", "E-mini 나스닥 100 선물", "NQ=F", "US"),
+    "mnq선물": ("NQ=F", "E-mini 나스닥 100 선물", "NQ=F", "US"),
+    "마이크로나스닥": ("NQ=F", "E-mini 나스닥 100 선물", "NQ=F", "US"),
+    "마이크로나스닥100": ("NQ=F", "E-mini 나스닥 100 선물", "NQ=F", "US"),
+    "mym=f": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
+    "mym선물": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
+    "마이크로다우": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
+    "마이크로다우존스": ("YM=F", "E-mini 다우 선물", "YM=F", "US"),
 }
 
 # 국내 지수는 Yahoo가 일봉을 거의 주지 않는 경우가 있어(^KS200은 1봉) 네이버 지수로 대체한다.

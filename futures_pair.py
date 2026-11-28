@@ -1,0 +1,567 @@
+"""마이크로 선물 페어(MNQ · MES · MYM) 양방향 분석 모듈.
+
+같은 방향(미국 주가지수)을 서로 다른 지수로 나눠 담는 페어 트레이딩 참고 자료를 만든다.
+하루 단위(아침 진입 → 당일 청산)로 쓰는 것을 전제로 계산한다.
+
+계산 내용
+  1) 1계약 명목가치 = 지수 종가 × 계약 승수
+       MNQ = NQ=F × $2 · MES = ES=F × $5 · MYM = YM=F × $0.5
+  2) 페어별 계약 비율 3가지
+       - 금액 중립   : 두 다리의 명목가치가 같아지는 1:N 또는 2:N 정수비
+       - 변동성 중립 : 최근 20거래일 일간 수익률 표준편차(달러 변동)를 같게 맞춘 비율
+       - ATR 중립    : 최근 20거래일 일중 고저폭((High-Low)/Close) 평균으로 맞춘 비율
+  3) 스프레드(상대 강도)
+       NQ/YM · ES/YM 비율의 최근 60거래일 추이 + 20일선, 현재 괴리율(%), Wilder RSI(14)
+       -> 눌린 자리 / 과열 자리 / 중립 구간 판정 (지표 참고용)
+  4) 하루 예상 흔들림(달러) = 명목가치 × 일중 평균 변동폭(%)
+
+일봉은 기존 `data_fetcher.fetch_yahoo_daily`를 그대로 쓴다.
+"""
+
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib import rcParams  # noqa: E402
+from matplotlib.font_manager import FontProperties  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
+
+from card_generator import font_paths  # noqa: E402
+from data_fetcher import Bar, DataError, fetch_yahoo_daily  # noqa: E402
+
+# --------------------------------------------------------------------------
+# 기준 상수 (여기 값만 바꾸면 판정이 바뀐다)
+# --------------------------------------------------------------------------
+MIN_BARS = 60            # 페어 계산에 필요한 최소 일봉
+RET_WINDOW = 20          # 변동성(수익률 표준편차) 창
+ATR_WINDOW = 20          # 일중 고저폭 평균 창
+MA_WINDOW = 20           # 스프레드 이동평균
+RSI_PERIOD = 14          # 스프레드 Wilder RSI
+SPREAD_WINDOW = 60       # 스프레드 차트에 그리는 거래일 수
+
+DEV_LOW = -1.0           # 20일선 대비 -1% 이하 = 눌린 자리
+DEV_HIGH = 1.0           # 20일선 대비 +1% 이상 = 과열 후보
+RSI_LOW = 42.0
+RSI_HIGH = 62.0
+
+SPREAD_NOTE = "지표 참고용이며 스프레드 손절선·증거금 확인 필수"
+SESSION_NOTE = (
+    "아시아장(09시 전후)은 호가 얇음 주의 · 주요 변동은 유럽장 개장(16~17시 KST) 및 "
+    "미국 본장 개장(23:30 KST) 전후"
+)
+
+# 색 (앱·카드와 같은 다크 테마)
+BG = "#0E1117"
+PANEL = "#151A23"
+GRID = "#232A36"
+TEXT = "#DCE2EC"
+MUTED = "#8A94A6"
+GOLD = "#E5B84B"
+
+
+# --------------------------------------------------------------------------
+# 계약 정의
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Contract:
+    """마이크로 선물 한 종목."""
+
+    code: str          # 표시 코드 (MNQ)
+    name: str          # 표시 이름
+    ticker: str        # Yahoo 심볼 (NQ=F)
+    multiplier: float  # 계약 승수 (달러/포인트)
+    index_label: str   # 스프레드 판정 문구에 쓰는 지수 이름 (나스닥 / S&P)
+
+
+CONTRACTS: Dict[str, Contract] = {
+    "MNQ": Contract("MNQ", "마이크로 나스닥100", "NQ=F", 2.0, "나스닥"),
+    "MES": Contract("MES", "마이크로 S&P 500", "ES=F", 5.0, "S&P"),
+    "MYM": Contract("MYM", "마이크로 다우", "YM=F", 0.5, "다우"),
+}
+
+# (기준 다리, 상대 다리) — 스프레드는 기준/상대 비율로 본다
+PAIRS: Tuple[Tuple[str, str], ...] = (("MNQ", "MYM"), ("MES", "MYM"))
+
+
+# --------------------------------------------------------------------------
+# 결과 자료구조
+# --------------------------------------------------------------------------
+@dataclass
+class Instrument:
+    """한 계약의 실시간 명목가치와 변동성 통계."""
+
+    code: str
+    name: str
+    ticker: str
+    multiplier: float
+    close: float
+    notional: float          # 1계약 명목가치 (달러)
+    last_date: date
+    bars: int
+    source: str
+    ret_std_pct: float       # 20일 일간 수익률 표준편차 (%)
+    atr_pct: float           # 20일 일중 (High-Low)/Close 평균 (%)
+    dollar_std: float        # 1계약 하루 표준편차 (달러)
+    dollar_atr: float        # 1계약 하루 평균 흔들림 (달러)
+
+    @property
+    def label(self) -> str:
+        return f"{self.code} ({self.name})"
+
+
+@dataclass
+class RatioPlan:
+    """계약 비율 한 가지 (금액 / 변동성 / ATR 중립)."""
+
+    base: str
+    quote: str
+    base_exp: float          # 기준 1계약의 명목가치 또는 달러 변동
+    quote_exp: float         # 상대 1계약의 명목가치 또는 달러 변동
+    base_n: int
+    quote_n: int
+    mismatch_pct: float      # (상대 n×변동 - 기준 n×변동) / 기준 n×변동 × 100 (부호 있음)
+
+    @property
+    def ratio_text(self) -> str:
+        return f"{self.base} {self.base_n} : {self.quote} {self.quote_n}"
+
+    def quote_contracts(self, base_contracts: float) -> float:
+        """기준 다리 계약 수 -> 상대 다리 계약 수(소수)."""
+        if self.quote_exp <= 0:
+            return 0.0
+        return base_contracts * self.base_exp / self.quote_exp
+
+
+@dataclass
+class PairView:
+    """페어 한 쌍의 비율·스프레드·판정."""
+
+    base: str
+    quote: str
+    base_name: str
+    quote_name: str
+    spread_label: str        # "NQ/YM"
+    money: RatioPlan
+    vol: RatioPlan
+    atr: RatioPlan
+    spread_now: float
+    spread_ma20: float
+    spread_dev_pct: float
+    spread_rsi: float
+    spread_min: float
+    spread_max: float
+    spread_first_date: date
+    spread_last_date: date
+    spread_points: int
+    verdict_key: str         # low | high | neutral
+    verdict_title: str
+    verdict_action: str
+    verdict_note: str
+    base_dollar_atr: float   # 기준 1계약 하루 평균 흔들림 (달러)
+    quote_dollar_atr: float
+    chart_png: bytes = b""
+
+    @property
+    def title(self) -> str:
+        return f"{self.base} ↔ {self.quote}"
+
+
+@dataclass
+class PairSnapshot:
+    """탭이 한 번에 보여 주는 계산 묶음."""
+
+    asof: date
+    source: str
+    instruments: Dict[str, Instrument]
+    pairs: List[PairView] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+
+    def pair(self, base: str) -> PairView:
+        for item in self.pairs:
+            if item.base == base:
+                return item
+        raise KeyError(base)
+
+
+# --------------------------------------------------------------------------
+# 조회
+# --------------------------------------------------------------------------
+def fetch_contract_bars(ticker: str, period: str = "1y") -> List[Bar]:
+    """계약의 일봉을 가져온다(1년 -> 2년 순으로 재시도, 최소 60봉)."""
+    attempts: List[str] = []
+    ranges = [period] + (["2y"] if period != "2y" else [])
+    for span in ranges:
+        try:
+            bars = fetch_yahoo_daily(ticker, span)
+        except Exception as exc:  # noqa: BLE001
+            attempts.append(f"{span} 실패({exc.__class__.__name__})")
+            continue
+        if len(bars) >= MIN_BARS:
+            return bars
+        attempts.append(f"{span} {len(bars)}봉")
+    raise DataError(
+        f"{ticker} 일봉을 충분히 가져오지 못했습니다(최소 {MIN_BARS}봉 필요). "
+        f"시도: {', '.join(attempts) if attempts else '없음'}."
+    )
+
+
+# --------------------------------------------------------------------------
+# 지표
+# --------------------------------------------------------------------------
+def _returns_std_pct(closes: np.ndarray, window: int = RET_WINDOW) -> float:
+    """최근 window거래일 일간 수익률의 표준편차(%)."""
+    s = np.asarray(closes, dtype=float)
+    if s.size < window + 1:
+        raise DataError(f"수익률 표준편차를 내려면 일봉이 {window + 1}개 이상 필요합니다.")
+    prev = s[-(window + 1):-1]
+    cur = s[-window:]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rets = (cur - prev) / prev
+    rets = rets[np.isfinite(rets)]
+    if rets.size < 2:
+        raise DataError("수익률을 계산할 수 있는 일봉이 부족합니다.")
+    return float(np.std(rets, ddof=1) * 100)
+
+
+def _intraday_range_pct(bars: Sequence[Bar], window: int = ATR_WINDOW) -> float:
+    """최근 window거래일 일중 고저폭 (High-Low)/Close 평균(%)."""
+    rows = [b for b in bars[-window:] if b.close > 0]
+    if not rows:
+        raise DataError("일중 고저폭을 계산할 일봉이 없습니다.")
+    ranges = [(b.high - b.low) / b.close * 100 for b in rows]
+    return float(np.mean(ranges))
+
+
+def _sma(values: np.ndarray, window: int) -> np.ndarray:
+    """단순이동평균(앞부분은 NaN)."""
+    s = np.asarray(values, dtype=float)
+    out = np.full(s.size, np.nan)
+    if s.size < window:
+        return out
+    csum = np.cumsum(np.insert(s, 0, 0.0))
+    out[window - 1:] = (csum[window:] - csum[:-window]) / window
+    return out
+
+
+def _rsi_wilder(values: np.ndarray, period: int = RSI_PERIOD) -> np.ndarray:
+    """Wilder 방식 RSI(0~100). 앞부분은 NaN."""
+    s = np.asarray(values, dtype=float)
+    out = np.full(s.size, np.nan)
+    if s.size < period + 1:
+        return out
+    diff = np.diff(s)
+    gain = np.clip(diff, 0.0, None)
+    loss = np.clip(-diff, 0.0, None)
+
+    def _rsi(avg_g: float, avg_l: float) -> float:
+        if avg_l <= 0:
+            return 100.0 if avg_g > 0 else 50.0
+        return 100.0 - 100.0 / (1.0 + avg_g / avg_l)
+
+    avg_g = float(gain[:period].mean())
+    avg_l = float(loss[:period].mean())
+    out[period] = _rsi(avg_g, avg_l)
+    for i in range(period + 1, s.size):
+        avg_g = (avg_g * (period - 1) + gain[i - 1]) / period
+        avg_l = (avg_l * (period - 1) + loss[i - 1]) / period
+        out[i] = _rsi(avg_g, avg_l)
+    return out
+
+
+def _align_ratio(base_bars: Sequence[Bar], quote_bars: Sequence[Bar]) -> Tuple[List[date], np.ndarray]:
+    """두 계약의 공통 거래일에서 기준/상대 종가 비율 시계열."""
+    quote_close = {b.date: b.close for b in quote_bars if b.close > 0}
+    dates: List[date] = []
+    values: List[float] = []
+    for bar in base_bars:
+        other = quote_close.get(bar.date)
+        if other and bar.close > 0:
+            dates.append(bar.date)
+            values.append(bar.close / other)
+    if len(values) < MA_WINDOW + RSI_PERIOD:
+        raise DataError(
+            f"두 계약의 공통 거래일이 {len(values)}일뿐이라 스프레드를 계산할 수 없습니다."
+        )
+    return dates, np.asarray(values, dtype=float)
+
+
+# --------------------------------------------------------------------------
+# 계약 비율
+# --------------------------------------------------------------------------
+def _best_ratio(base_exp: float, quote_exp: float, base: str, quote: str,
+                max_quote: int = 8) -> RatioPlan:
+    """기준 n계약에 가장 가까운 상대 계약 수(1:N 또는 2:N)를 고른다."""
+    if base_exp <= 0 or quote_exp <= 0:
+        raise DataError(f"{base}/{quote} 변동값이 0이라 비율을 계산할 수 없습니다.")
+    best: Optional[Tuple[Tuple[float, int, int], int, int, float]] = None
+    for n_base in (1, 2):
+        for n_quote in range(1, max_quote + 1):
+            base_side = n_base * base_exp
+            quote_side = n_quote * quote_exp
+            mismatch = (quote_side - base_side) / base_side * 100
+            key = (round(abs(mismatch), 6), n_base * n_quote, n_base)
+            if best is None or key < best[0]:
+                best = (key, n_base, n_quote, mismatch)
+    assert best is not None
+    _, n_base, n_quote, mismatch = best
+    return RatioPlan(
+        base=base, quote=quote,
+        base_exp=base_exp, quote_exp=quote_exp,
+        base_n=n_base, quote_n=n_quote, mismatch_pct=mismatch,
+    )
+
+
+# --------------------------------------------------------------------------
+# 자리 판정
+# --------------------------------------------------------------------------
+def _subject_particle(word: str) -> str:
+    """받침 유무에 맞는 주격 조사(이/가)."""
+    if not word:
+        return "가"
+    last = word[-1]
+    if "가" <= last <= "힣":
+        return "이" if (ord(last) - 0xAC00) % 28 else "가"
+    return "가"
+
+
+def _verdict(index_label: str, dev_pct: float, rsi: float) -> Tuple[str, str, str, str]:
+    """(key, 제목, 방향 참고, 근거)."""
+    if dev_pct >= DEV_HIGH and rsi < RSI_LOW:
+        return (
+            "neutral",
+            "신호 엇갈림 (추세 추종 또는 관망)",
+            "가격은 20일선 위인데 RSI가 약세권 — 방향을 정하지 말고 지켜보는 자리",
+            f"20일선 대비 {dev_pct:+.1f}% · RSI14 {rsi:.1f}",
+        )
+    if dev_pct <= DEV_LOW and rsi > RSI_HIGH:
+        return (
+            "neutral",
+            "신호 엇갈림 (추세 추종 또는 관망)",
+            "가격은 20일선 아래인데 RSI가 강세권 — 힘의 방향이 섞인 자리",
+            f"20일선 대비 {dev_pct:+.1f}% · RSI14 {rsi:.1f}",
+        )
+    if dev_pct >= DEV_HIGH and rsi > RSI_HIGH:
+        return (
+            "high",
+            f"{index_label} 단기 상대 과열 자리",
+            f"롱(다우) + 숏({index_label}) 방향 참고",
+            f"스프레드가 20일선보다 {dev_pct:+.1f}% 위 · RSI14 {rsi:.1f}",
+        )
+    if dev_pct <= DEV_LOW or rsi < RSI_LOW:
+        return (
+            "low",
+            f"상대적으로 {index_label}{_subject_particle(index_label)} 다우 대비 눌린 자리",
+            f"롱({index_label}) + 숏(다우) 방향 참고",
+            f"스프레드 20일선 대비 {dev_pct:+.1f}% · RSI14 {rsi:.1f}",
+        )
+    return (
+        "neutral",
+        "중립 구간 (추세 추종 또는 관망)",
+        "20일선과 RSI 어느 쪽도 한쪽으로 치우치지 않은 자리",
+        f"20일선 대비 {dev_pct:+.1f}% · RSI14 {rsi:.1f}",
+    )
+
+
+# --------------------------------------------------------------------------
+# 스프레드 차트 (다크 테마 PNG)
+# --------------------------------------------------------------------------
+def _spread_chart(dates: Sequence[date], values: np.ndarray, ma: np.ndarray,
+                  label: str, dev_pct: float) -> bytes:
+    reg, bold = font_paths()
+    fp = FontProperties(fname=reg, size=9)
+    fp_bold = FontProperties(fname=bold or reg, size=10.5)
+    fp_small = FontProperties(fname=reg, size=8)
+    rcParams["axes.unicode_minus"] = False
+
+    fig, ax = plt.subplots(figsize=(7.4, 3.05), dpi=150)
+    fig.patch.set_facecolor(BG)
+    ax.set_facecolor(BG)
+
+    x = np.arange(len(dates))
+    ax.plot(x, values, color=TEXT, linewidth=1.8, label="스프레드", zorder=3)
+    ax.plot(x, ma, color=GOLD, linewidth=1.5, linestyle="--", label="20일선", zorder=2)
+    ax.fill_between(x, values, ma, where=np.isfinite(ma),
+                    color=GOLD if dev_pct >= 0 else "#4A8FE7", alpha=0.12, zorder=1)
+    ax.scatter([x[-1]], [values[-1]], color=GOLD, s=34, zorder=4,
+               edgecolors=BG, linewidths=1.2)
+
+    ax.grid(True, color=GRID, linewidth=0.7, alpha=0.55)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(GRID)
+    ax.tick_params(colors=MUTED, labelsize=8, length=0)
+
+    span = max(4, len(dates) // 6)
+    ticks = list(range(0, len(dates), span))
+    if ticks[-1] != len(dates) - 1:
+        ticks.append(len(dates) - 1)
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([dates[i].strftime("%m.%d") for i in ticks], fontproperties=fp_small)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
+    for lab in ax.get_yticklabels():
+        lab.set_fontproperties(fp_small)
+
+    lo = float(np.nanmin(values))
+    hi = float(np.nanmax(values))
+    pad = (hi - lo) * 0.12 or 0.001
+    ax.set_ylim(lo - pad, hi + pad)
+
+    ax.set_title(f"{label} 스프레드 · 최근 {len(dates)}거래일", color=TEXT,
+                 fontproperties=fp_bold, loc="left", pad=8)
+    ax.text(1.0, 1.03, f"현재 {values[-1]:.4f} · 괴리 {dev_pct:+.2f}%",
+            transform=ax.transAxes, ha="right", va="bottom",
+            color=GOLD if dev_pct >= 0 else "#7FB0EF", fontproperties=fp_small)
+
+    leg = ax.legend(loc="upper left", fontsize=8, frameon=False, ncols=2,
+                    prop=fp_small, handlelength=1.6)
+    for text in leg.get_texts():
+        text.set_color(MUTED)
+
+    fig.tight_layout(pad=0.6)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor=BG, dpi=150)
+    plt.close(fig)
+    return buf.getvalue()
+
+
+# --------------------------------------------------------------------------
+# 전체 계산
+# --------------------------------------------------------------------------
+def compute_pair_snapshot() -> PairSnapshot:
+    """세 계약을 조회해 페어 분석 묶음을 만든다. 실패하면 DataError."""
+    tickers = sorted({c.ticker for c in CONTRACTS.values()})
+    bars_by_ticker: Dict[str, List[Bar]] = {}
+    warnings: List[str] = []
+    for ticker in tickers:
+        bars_by_ticker[ticker] = fetch_contract_bars(ticker)
+
+    instruments: Dict[str, Instrument] = {}
+    for code, contract in CONTRACTS.items():
+        bars = bars_by_ticker[contract.ticker]
+        closes = np.asarray([b.close for b in bars], dtype=float)
+        close = float(closes[-1])
+        notional = close * contract.multiplier
+        std_pct = _returns_std_pct(closes)
+        atr_pct = _intraday_range_pct(bars)
+        instruments[code] = Instrument(
+            code=code,
+            name=contract.name,
+            ticker=contract.ticker,
+            multiplier=contract.multiplier,
+            close=close,
+            notional=notional,
+            last_date=bars[-1].date,
+            bars=len(bars),
+            source="Yahoo Finance",
+            ret_std_pct=std_pct,
+            atr_pct=atr_pct,
+            dollar_std=notional * std_pct / 100.0,
+            dollar_atr=notional * atr_pct / 100.0,
+        )
+
+    pairs: List[PairView] = []
+    for base, quote in PAIRS:
+        ib = instruments[base]
+        iq = instruments[quote]
+        cb = CONTRACTS[base]
+        cq = CONTRACTS[quote]
+
+        money = _best_ratio(ib.notional, iq.notional, base, quote)
+        vol = _best_ratio(ib.dollar_std, iq.dollar_std, base, quote)
+        atr = _best_ratio(ib.dollar_atr, iq.dollar_atr, base, quote)
+
+        dates, spread = _align_ratio(bars_by_ticker[cb.ticker], bars_by_ticker[cq.ticker])
+        ma = _sma(spread, MA_WINDOW)
+        rsi_series = _rsi_wilder(spread, RSI_PERIOD)
+        if not np.isfinite(ma[-1]) or not np.isfinite(rsi_series[-1]):
+            raise DataError(f"{base}/{quote} 스프레드 지표를 계산할 수 없습니다(일봉 부족).")
+
+        now = float(spread[-1])
+        ma_now = float(ma[-1])
+        dev = (now - ma_now) / ma_now * 100.0
+        rsi = float(rsi_series[-1])
+        key, title, action, note = _verdict(cb.index_label, dev, rsi)
+
+        window = min(SPREAD_WINDOW, len(dates))
+        chart = _spread_chart(
+            dates[-window:], spread[-window:], ma[-window:],
+            f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}", dev,
+        )
+        if atr.quote_n > 6:
+            warnings.append(f"{base}/{quote} ATR 비율이 1:{atr.quote_n}로 커서 상대 다리 계약이 많습니다.")
+
+        pairs.append(PairView(
+            base=base, quote=quote,
+            base_name=cb.name, quote_name=cq.name,
+            spread_label=f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}",
+            money=money, vol=vol, atr=atr,
+            spread_now=now, spread_ma20=ma_now, spread_dev_pct=dev, spread_rsi=rsi,
+            spread_min=float(np.min(spread[-window:])),
+            spread_max=float(np.max(spread[-window:])),
+            spread_first_date=dates[-window],
+            spread_last_date=dates[-1],
+            spread_points=window,
+            verdict_key=key, verdict_title=title, verdict_action=action, verdict_note=note,
+            base_dollar_atr=ib.dollar_atr, quote_dollar_atr=iq.dollar_atr,
+            chart_png=chart,
+        ))
+
+    asof = max(i.last_date for i in instruments.values())
+    return PairSnapshot(asof=asof, source="Yahoo Finance",
+                        instruments=instruments, pairs=pairs, warnings=warnings)
+
+
+# --------------------------------------------------------------------------
+# CLI 점검
+# --------------------------------------------------------------------------
+def _report(snap: PairSnapshot) -> str:
+    lines = [f"기준일 {snap.asof} · 출처 {snap.source}", ""]
+    lines.append(f"{'계약':<5}{'종가':>12}{'승수':>7}{'명목가치':>13}{'σ20':>8}{'ATR%20':>9}{'하루흔들림':>13}")
+    for inst in snap.instruments.values():
+        lines.append(
+            f"{inst.code:<5}{inst.close:>12,.2f}{inst.multiplier:>7.1f}"
+            f"{inst.notional:>13,.0f}{inst.ret_std_pct:>7.2f}%{inst.atr_pct:>8.2f}%"
+            f"{inst.dollar_atr:>13,.0f}"
+        )
+    for pair in snap.pairs:
+        lines.append("")
+        lines.append(f"[{pair.title}] 스프레드 {pair.spread_label} "
+                     f"{pair.spread_now:.4f} · 20일선 {pair.spread_ma20:.4f} "
+                     f"({pair.spread_dev_pct:+.2f}%) · RSI14 {pair.spread_rsi:.1f}")
+        for label, plan in (("금액 중립  ", pair.money), ("변동성 중립", pair.vol), ("ATR 중립  ", pair.atr)):
+            lines.append(f"  {label} {plan.ratio_text:<16} 차이 {plan.mismatch_pct:+6.2f}%"
+                         f"   ({pair.base} 1계약 -> {pair.quote} {plan.quote_contracts(1):.2f}계약)")
+        lines.append(f"  판정 {pair.verdict_title} / {pair.verdict_action}")
+        lines.append(f"  근거 {pair.verdict_note} · 하루 예상: "
+                     f"{pair.base} ${pair.base_dollar_atr:,.0f} · {pair.quote} ${pair.quote_dollar_atr:,.0f}")
+        lines.append(f"  차트 {len(pair.chart_png):,} bytes PNG")
+    if snap.warnings:
+        lines.append("")
+        lines.extend(f"주의: {w}" for w in snap.warnings)
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":  # 간단 수동 점검
+    import sys
+    from pathlib import Path
+
+    snapshot = compute_pair_snapshot()
+    print(_report(snapshot))
+    if "--out" in sys.argv:
+        out_dir = Path(sys.argv[sys.argv.index("--out") + 1])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for pair in snapshot.pairs:
+            path = out_dir / f"{pair.spread_label.replace('/', '')}_spread_{snapshot.asof}.png"
+            path.write_bytes(pair.chart_png)
+            print("saved", path)

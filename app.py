@@ -6,6 +6,8 @@
 탭 2(🎯 눌림목 반등 검색기): 강한 종목 / 눌린 자리 / 반등 확인 세 조건으로
                        국내·미국·ETF·지수·선물 풀을 지금 훑어 후보를 찾고,
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
+탭 3(⚖️ 마이크로 선물 양방향): MNQ·MES·MYM의 명목가치·변동성·일중폭 기준 계약 비율,
+                       스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import streamlit as st
 
 from card_generator import generate_card, pick_quote_news, suggest_filename
 from data_fetcher import DataError, get_stock, search_suggestions
+from futures_pair import SESSION_NOTE, SPREAD_NOTE, compute_pair_snapshot
 from screener import (
     CONDITION_HELP,
     DISCLAIMER,
@@ -36,6 +39,7 @@ st.set_page_config(
 
 EXAMPLES = ["티와이홀딩스", "PKC", "삼성전자", "S&P 500", "나스닥", "AAPL"]
 SCREEN_CACHE_SECONDS = 300   # 검색 결과를 이 시간 동안 재사용(같은 풀 반복 클릭 시 즉시)
+PAIR_CACHE_SECONDS = 300     # 마이크로 선물 페어 계산도 5분 재사용
 
 CSS = """
 <style>
@@ -181,6 +185,44 @@ hr.sep { border: none; border-top: 1px solid #1E2530; margin: 1.1rem 0 1rem 0; }
 .badge.off { color: #6E7787; }
 .badge.na { color: #4C5666; border-style: dashed; }
 [data-testid="stCheckbox"] label { font-size: .84rem !important; color: #C8D0DE !important; }
+
+/* ---- 마이크로 선물 양방향 ---- */
+.fp-asof { color: #8A94A6; font-size: .8rem; line-height: 1.55; margin: .1rem 0 .5rem 0; }
+.fp-asof b { color: #DCE2EC; }
+.fp-inst { padding: .38rem 0 .42rem 0; border-bottom: 1px solid #1C212B; }
+.fp-inst:last-of-type { border-bottom: none; }
+.fp-inst-name { font-size: .93rem; color: #F0F4F8; font-weight: 700; }
+.fp-inst-name .fp-dim { color: #6E7787; font-weight: 500; font-size: .76rem; margin-left: .3rem; }
+.fp-inst-metrics { font-size: .84rem; color: #C8D0DE; margin-top: .1rem; }
+.fp-inst-sub { font-size: .76rem; color: #7F8A9C; margin-top: .05rem; }
+.fp-grid { display: flex; gap: .38rem; margin: .1rem 0 .1rem 0; }
+.fp-box {
+  flex: 1; background: var(--panel); border: 1px solid #232A36;
+  border-radius: 10px; padding: .48rem .4rem; text-align: center;
+}
+.fp-box .k { color: #8A94A6; font-size: .68rem; font-weight: 600; }
+.fp-box .v { color: #F5D98A; font-size: 1.05rem; font-weight: 800; margin: .1rem 0 .05rem 0; white-space: nowrap; }
+.fp-box .s { color: #6E7787; font-size: .64rem; line-height: 1.3; }
+.fp-swing {
+  background: #151A23; border: 1px solid #232A36; border-radius: 10px;
+  padding: .5rem .6rem; margin: .35rem 0 .2rem 0;
+  font-size: .8rem; color: #C8D0DE; line-height: 1.5;
+}
+.fp-swing b { color: #F5D98A; }
+.fp-stats { color: #8A94A6; font-size: .8rem; line-height: 1.55; margin: .1rem 0 .45rem 0; }
+.fp-stats b { color: #DCE2EC; }
+.fp-verdict { border-radius: 12px; padding: .68rem .8rem; margin: .3rem 0 .2rem 0; border: 1px solid #2A3242; background: var(--panel); }
+.fp-verdict .t { font-weight: 800; font-size: .97rem; color: #C8D0DE; }
+.fp-verdict .a { font-size: .85rem; margin-top: .22rem; color: #C8D0DE; }
+.fp-verdict .n { font-size: .74rem; margin-top: .25rem; color: #6E7787; }
+.fp-verdict.low { border-color: #2C4A6E; background: rgba(74, 143, 231, .10); }
+.fp-verdict.low .t { color: #8FBEF0; }
+.fp-verdict.high { border-color: #6E2C2C; background: rgba(232, 80, 75, .10); }
+.fp-verdict.high .t { color: #F09A96; }
+.fp-note { color: #6E7787; font-size: .76rem; line-height: 1.6; margin-top: .3rem; }
+.fp-note b { color: #8A94A6; }
+[data-testid="stNumberInput"] input { background: var(--panel) !important; color: #F0F4F8 !important; }
+[data-testid="stNumberInput"] label { font-size: .8rem !important; color: #8A94A6 !important; }
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -217,6 +259,12 @@ def build_card(query: str):
 def run_screen(pool_key: str):
     """풀 하나를 병렬 조회·판정한다. 결과는 SCREEN_CACHE_SECONDS 동안 재사용."""
     return screen(pool_key)
+
+
+@st.cache_data(ttl=PAIR_CACHE_SECONDS, show_spinner=False)
+def load_pair_snapshot():
+    """마이크로 선물 페어(MNQ·MES·MYM) 분석 묶음. PAIR_CACHE_SECONDS 동안 재사용."""
+    return compute_pair_snapshot()
 
 
 def _pct_class(value: float) -> str:
@@ -582,15 +630,211 @@ def _render_condition_help() -> None:
 
 
 # --------------------------------------------------------------------------
+# 탭 3: 마이크로 선물 양방향
+# --------------------------------------------------------------------------
+def _usd(value: float, digits: int = 0) -> str:
+    return f"${value:,.{digits}f}"
+
+
+def _ratio_boxes(pair) -> str:
+    """금액 · 변동성 · ATR 중립 계약 비율 3칸."""
+    boxes = ""
+    for title, plan, hint in (
+        ("금액 중립", pair.money, "명목가치 균형"),
+        ("변동성 중립", pair.vol, "20일 수익률 σ"),
+        ("ATR 중립", pair.atr, "20일 일중폭"),
+    ):
+        boxes += (
+            f'<div class="fp-box"><div class="k">{title}</div>'
+            f'<div class="v">{plan.base_n} : {plan.quote_n}</div>'
+            f'<div class="s">{hint} · 차이 {plan.mismatch_pct:+.1f}%</div></div>'
+        )
+    return f'<div class="fp-grid">{boxes}</div>'
+
+
+def _render_pair(pair) -> None:
+    """페어 한 쌀 — 비율 3종 · 계약 입력기 · 스프레드 차트 · 자리 판정."""
+    st.markdown(
+        f'<div class="app-sub">{pair.base_name}({pair.base}) ↔ {pair.quote_name}({pair.quote}) · '
+        f'스프레드 <b>{pair.spread_label}</b> 기준</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(_ratio_boxes(pair), unsafe_allow_html=True)
+
+    # 계약 수 입력기 (기준 다리에 넣을 계약 수 -> 상대 다리 계약 수)
+    n_col, res_col = st.columns([1.05, 2.95], vertical_alignment="center")
+    with n_col:
+        count = st.number_input(
+            f"{pair.base} 계약 수",
+            min_value=1, max_value=50, value=1, step=1,
+            key=f"fp_n_{pair.base}",
+            help=f"{pair.base}에 넣으려는 계약 수를 바꾸면 {pair.quote} 쪽 권장 계약 수가 같이 바뀝니다.",
+        )
+    plans = (
+        ("금액 중립", pair.money),
+        ("변동성 중립", pair.vol),
+        ("ATR 중립", pair.atr),
+    )
+    with res_col:
+        for name, plan in plans:
+            raw = plan.quote_contracts(count)
+            st.markdown(
+                f"**{name}** · {pair.base} {count} → {pair.quote} **{max(1, round(raw))}계약** "
+                f"<span class='scr-dim'>(계산값 {raw:.2f})</span>",
+                unsafe_allow_html=True,
+            )
+
+    # 하루 예상 흔들림 (ATR 중립 비율의 상대 계약 수 기준)
+    atr_q = max(1, round(pair.atr.quote_contracts(count)))
+    base_swing = pair.base_dollar_atr * count
+    quote_swing = pair.quote_dollar_atr * atr_q
+    gap = (quote_swing - base_swing) / base_swing * 100 if base_swing else 0.0
+    st.markdown(
+        f'<div class="fp-swing">🕯️ <b>하루 예상 흔들림</b>(1계약 하루 평균) — '
+        f'{pair.base} {count}계약 <b>{_usd(base_swing)}</b> · '
+        f'{pair.quote} {atr_q}계약 <b>{_usd(quote_swing)}</b> '
+        f'(차이 {gap:+.1f}%)</div>',
+        unsafe_allow_html=True,
+    )
+
+    # 스프레드(상대 강도) 차트 + 지표
+    st.image(pair.chart_png, width="stretch")
+    st.markdown(
+        f'<div class="fp-stats">현재 <b>{pair.spread_now:.4f}</b> · '
+        f'20일선 {pair.spread_ma20:.4f} · 괴리 <b>{pair.spread_dev_pct:+.2f}%</b> · '
+        f'RSI14 <b>{pair.spread_rsi:.1f}</b> · '
+        f'{pair.spread_points}일 범위 {pair.spread_min:.4f} ~ {pair.spread_max:.4f}</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<div class="fp-verdict {pair.verdict_key}">'
+        f'<div class="t">{pair.verdict_title}</div>'
+        f'<div class="a">{pair.verdict_action}</div>'
+        f'<div class="n">{pair.verdict_note}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_pair_help() -> None:
+    """계산 기준·판정 기준 안내."""
+    with st.expander("계산 기준 자세히 보기"):
+        st.markdown(
+            "**1계약 명목가치**  \n"
+            "종가 × 계약 승수. MNQ = `NQ=F` × $2, MES = `ES=F` × $5, MYM = `YM=F` × $0.5.\n\n"
+            "**금액 중립**  \n"
+            "두 다리의 명목가치가 같아지는 가장 가까운 1:N 또는 2:N 정수비. 차이는 상대 다리 기준 %입니다.\n\n"
+            "**변동성 중립**  \n"
+            "최근 20거래일 일간 수익률 표준편차(σ) × 명목가치 = 1계약 하루 달러 변동. 이 값이 같아지는 비율.\n\n"
+            "**ATR 중립(일중폭)**  \n"
+            "최근 20거래일 `(고가-저가)/종가` 평균 × 명목가치가 같아지는 비율. 고전 ATR(True Range)이 아니라 "
+            "갭을 빼고 그날 안에서 움직인 폭만 봅니다 — 하루 안에 끝내는 운용에 맞춘 값입니다.\n\n"
+            "**하루 예상 흔들림**  \n"
+            "명목가치 × 일중 평균 변동폭(%). 두 다리 값이 비슷하면 하루 안에서 양쪽 손익이 상쇄되기 쉽습니다.\n\n"
+            "**스프레드**  \n"
+            "기준/상대 종가 비율(예: NQ/YM). 20일선 대비 괴리율(%)과 Wilder RSI(14)로 자리를 봅니다."
+        )
+        st.markdown(
+            "**판정 기준**  \n"
+            "· 20일선 대비 **-1% 이하** 또는 RSI **42 미만** → 눌린 자리 (롱 나스닥/S&P + 숏 다우 참고)  \n"
+            "· 20일선 대비 **+1% 이상** 그리고 RSI **62 초과** → 단기 상대 과열 (롱 다우 + 숏 나스닥/S&P 참고)  \n"
+            "· 그 외 → 중립 구간(추세 추종 또는 관망). 괴리와 RSI가 서로 반대면 '신호 엇갈림'으로 표시합니다."
+        )
+        st.caption(
+            "비율은 지금 시세의 명목가치로 계산한 참고값입니다. 실제 주문 단위·증거금·틱 크기는 "
+            "브로커 안내를 확인하고, 스프레드에는 손절선을 먼저 정해 두세요."
+        )
+
+
+def render_futures_pair_tab() -> None:
+    st.markdown(
+        '<div class="app-sub">같은 미국 지수를 <b>마이크로 선물</b>로 나눠 담는 양방향 참고판입니다. '
+        '명목가치·변동성·일중폭 기준 <b>계약 비율</b>과 스프레드(<b>NQ/YM · ES/YM</b>)의 '
+        '20일선 괴리율·RSI로 지금이 어느 쪽으로 눌린 자리인지 봅니다. </div>',
+        unsafe_allow_html=True,
+    )
+
+    clicked = st.button("⚖️ 지금 비율·스프레드 계산", type="primary",
+                        width="stretch", key="fp_load")
+    state = st.session_state.get("fp_state")
+    if not clicked and state is None:
+        st.info(
+            "버튼을 누르면 MNQ·MES·MYM의 명목가치로 **금액·변동성·ATR 중립 계약 비율**을 내고, "
+            "NQ/YM·ES/YM 스프레드의 20일선 괴리율과 RSI로 **지금 자리**를 판정합니다 "
+            f"(하루 단위 운용 기준 · {PAIR_CACHE_SECONDS // 60}분 캐시)."
+        )
+        _render_pair_help()
+        return
+
+    if clicked:
+        with st.spinner("마이크로 선물 시세와 스프레드를 계산하는 중…"):
+            try:
+                snap = load_pair_snapshot()
+            except DataError as exc:
+                st.error(f"마이크로 선물 데이터를 가져오지 못했습니다: {exc}")
+                return
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"페어 계산 중 문제가 생겼습니다: {exc}")
+                with st.expander("오류 자세히 보기"):
+                    st.code(traceback.format_exc())
+                return
+        state = {"snap": snap, "at": datetime.now().strftime("%H:%M")}
+        st.session_state["fp_state"] = state
+
+    snap = state["snap"]
+    st.markdown(
+        f'<div class="fp-asof">기준일 <b>{snap.asof}</b> 종가 · 출처 {snap.source} · '
+        f'<b>{state["at"]}</b> 계산 · 계약 승수는 CME 마이크로 기준(MNQ ×2 · MES ×5 · MYM ×0.5)</div>',
+        unsafe_allow_html=True,
+    )
+
+    rows = ""
+    for inst in snap.instruments.values():
+        rows += (
+            f'<div class="fp-inst">'
+            f'<div class="fp-inst-name">{inst.code} {inst.name}'
+            f'<span class="fp-dim">{inst.ticker} · 승수 {inst.multiplier:g}</span></div>'
+            f'<div class="fp-inst-metrics">종가 {inst.close:,.2f} · '
+            f'명목가치 <b>{_usd(inst.notional)}</b></div>'
+            f'<div class="fp-inst-sub">20일 σ {inst.ret_std_pct:.2f}% · '
+            f'일중폭 {inst.atr_pct:.2f}% · 1계약 하루 예상 {_usd(inst.dollar_atr)}</div>'
+            f'</div>'
+        )
+    st.markdown(rows, unsafe_allow_html=True)
+    for warning in snap.warnings:
+        st.caption(f"⚠️ {warning}")
+
+    pair_tabs = st.tabs([p.title for p in snap.pairs])
+    for tab, pair in zip(pair_tabs, snap.pairs):
+        with tab:
+            _render_pair(pair)
+
+    st.markdown('<hr class="sep">', unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="fp-note">🕒 <b>시간대</b> — {SESSION_NOTE}</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<div class="fp-note">📌 {SPREAD_NOTE} · 하루 예상 흔들림은 일봉 일중폭 기준이라 갭·야간 변동, '
+        '수수료·증거금은 반영하지 않았습니다.</div>',
+        unsafe_allow_html=True,
+    )
+    _render_pair_help()
+
+
+# --------------------------------------------------------------------------
 # 화면
 # --------------------------------------------------------------------------
 st.markdown('<div class="app-title">📈 종목 결론 카드</div>', unsafe_allow_html=True)
 
-tab_card, tab_screener = st.tabs(["📊 종목 결론 카드", "🎯 눌림목 반등 검색기"])
+tab_card, tab_screener, tab_pair = st.tabs(
+    ["📊 종목 결론 카드", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향"]
+)
 with tab_card:
     render_card_tab()
 with tab_screener:
     render_screener_tab()
+with tab_pair:
+    render_futures_pair_tab()
 
 st.markdown(
     '<div class="foot">국내 주식·ETF는 네이버 금융, 해외 주식·지수는 Yahoo Finance 일봉을 사용하고, '
