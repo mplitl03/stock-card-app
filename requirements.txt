@@ -1,0 +1,5 @@
+streamlit>=1.50
+matplotlib>=3.7
+numpy>=1.24
+pillow>=9.5
+requests>=2.28
