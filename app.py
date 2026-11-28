@@ -758,7 +758,7 @@ def _usd(value: float, digits: int = 0) -> str:
 
 
 def tradingview_chart_html(spec: dict[str, str]) -> str:
-    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·SMA+RSI 기본)."""
+    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·SMA+RSI 기본·범례 숨김)."""
     options: dict[str, object] = {
         "autosize": True,
         "symbol": spec["symbol"],
@@ -771,6 +771,7 @@ def tradingview_chart_html(spec: dict[str, str]) -> str:
         "gridColor": "rgba(42, 50, 66, 0.35)",
         "allow_symbol_change": True,
         "hide_top_toolbar": False,
+        "hide_legend": True,             # 범례(심볼명·Indicative data·시고저종·지표 값) 숨김 → 모바일에서 차트 왼쪽 위 가림 방지
         "withdateranges": True,
         "studies": ["STD;SMA", "STD;RSI"],
         "support_host": "https://www.tradingview.com",

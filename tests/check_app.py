@@ -17,7 +17,7 @@
  12) ⭐ 핵심 조건 모두 충족: 실제 검색 결과 검증 + 0개일 때 안내 문구
  13) ⭐ 섹션 레이아웃(가짜 데이터): 3/3 목록보다 위, 중복 없음, 카드 보기 버튼
  14) 핵심 조건 판정 기준 일관성(실제 결과 전수)
- 15) 실시간 차트 위젯: 트레이딩뷰 Advanced Chart 임베드 설정 + 심볼 전환
+ 15) 실시간 차트 위젯: 트레이딩뷰 Advanced Chart 임베드 설정 + 심볼 전환 + 범례(hide_legend) 숨김
 """
 
 from __future__ import annotations
@@ -446,6 +446,7 @@ def test_live_chart_widget() -> None:
         '"withdateranges": true',
         '"allow_symbol_change": true',
         '"hide_top_toolbar": false',
+        '"hide_legend": true',
         '"STD;SMA"',
         '"STD;RSI"',
     )
@@ -468,17 +469,20 @@ def test_live_chart_widget() -> None:
     doc = _iframe_docs(at)[0]
     assert '"symbol": "CAPITALCOM:US500"' in doc, "S&P500 심볼로 바뀌지 않았습니다"
     assert '"symbol": "CAPITALCOM:US30"' in doc, "다우 비교선이 없습니다"
+    assert '"hide_legend": true' in doc, "심볼 전환 후 범례 숨김이 빠졌습니다"
 
     at.selectbox(key="fp_chart_symbol").set_value("다우 단독 (MYM)").run()
     _no_exception(at)
     doc = _iframe_docs(at)[0]
     assert '"symbol": "CAPITALCOM:US30"' in doc and "compareSymbols" not in doc, \
         "다우 단독 차트에 비교선이 남아 있습니다"
+    assert '"hide_legend": true' in doc, "다우 단독 차트에 범례 숨김이 없습니다"
 
     at.selectbox(key="fp_chart_symbol").set_value("비율 NAS100/US30 (일봉)").run()
     _no_exception(at)
     doc = _iframe_docs(at)[0]
     assert '"symbol": "CAPITALCOM:US100/CAPITALCOM:US30"' in doc, "비율 차트 심볼이 없습니다"
+    assert '"hide_legend": true' in doc, "비율 차트에 범례 숨김이 없습니다"
 
 
 
@@ -582,7 +586,7 @@ def main() -> int:
     check("지수·선물 풀 + 선물 카드 PNG", test_index_pool_card)
     check("마이크로 선물 페어 계산(futures_pair)", test_futures_pair_module)
     check("마이크로 선물 양방향 탭 + 계약 입력기", test_futures_pair_tab)
-    check("실시간 차트 위젯(트레이딩뷰 임베드·심볼 전환)", test_live_chart_widget)
+    check("실시간 차트 위젯(트레이딩뷰 임베드·심볼 전환·범례 숨김)", test_live_chart_widget)
     check("마이크로 선물 별칭 해석", test_micro_aliases)
     check("마이크로 별칭으로 카드 생성", test_card_from_micro_alias)
     check("네 풀 실제 조회", test_all_pools_fetch)
