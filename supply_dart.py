@@ -420,9 +420,9 @@ def fetch_opendart_finance(api_key: str, corp_code: str,
     today = today or date.today()
     year = today.year
     wanted: List[Tuple[str, int, str]] = [
-        ("2026.03", year, "11013"),          # 1분기
-        ("2026.06", year, "11012"),          # 반기
-        ("2026.09", year, "11014"),          # 3분기
+        (f"{year}.03", year, "11013"),          # 1분기
+        (f"{year}.06", year, "11012"),          # 반기
+        (f"{year}.09", year, "11014"),          # 3분기
         (f"{year - 1}.09", year - 1, "11014"),
     ]
     quarters: List[PeriodResult] = []
