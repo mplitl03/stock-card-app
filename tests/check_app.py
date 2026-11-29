@@ -6,16 +6,16 @@
   1) 앱 첫 로드: 예외 없음, 네 탭(카드·검색기·마이크로 선물·시장 지도), 검색기는 안내 문구만(자동 검색 없음)
   2) 종목 결론 카드 탭: 종목 입력 -> 카드 PNG + 다운로드 버튼 생성
   3) 눌림목 반등 검색기 탭: 풀 선택 -> 검색 -> 결과 목록(⭐·3/3·2/3) 렌더링
-  4) 결과의 '카드 보기' 버튼 -> 해당 종목 카드 PNG + 다운로드 버튼 생성
+  4) 결과의 '📊 상세 분석' 버튼 -> 그 카드 아래에 1번 탭과 같은 전체 분석 펼치기
   5) 보조 필터(거래량 동반·200일선 위) 체크 시 목록이 걸러지는지
-  6) 주요 지수·선물 풀 실제 검색 + ES=F/NQ=F '카드 보기' PNG 생성
+  6) 주요 지수·선물 풀 실제 검색 + ES=F/NQ=F 카드 PNG 생성
   7) futures_pair 실제 계산: 명목가치·계약 비율·스프레드·RSI·차트 PNG 검증
   8) 마이크로 선물 양방향 탭: 계산 버튼 -> 차트 2장 + 비율·판정 렌더링, 계약 입력기 동작
   9) 마이크로 선물 별칭(MNQ=F·마이크로나스닥) 해석 + 그 별칭으로 카드 생성
  10) 네 풀(국내·미국·ETF·지수·선물) 실제 조회: 오류 0종목
  11) 신규 데이터(⑧ 수급·⑨ 흑자) 조회 + ETF·지수는 N/A 처리
  12) ⭐ 핵심 조건 모두 충족: 실제 검색 결과 검증 + 0개일 때 안내 문구
- 13) ⭐ 섹션 레이아웃(가짜 데이터): 3/3 목록보다 위, 중복 없음, 카드 보기 버튼
+ 13) ⭐ 섹션 레이아웃(가짜 데이터): 3/3 목록보다 위, 중복 없음, 상세 분석 버튼
  14) 핵심 조건 판정 기준 일관성(실제 결과 전수)
  15) 실시간 차트 위젯: 트레이딩뷰 Advanced Chart 임베드 설정 + 심볼 전환 + 범례·거래량(hide_legend·hide_volume) 숨김
  16) 시장 지도 모듈: 미국·한국 지수/섹터/대표주 수집, 히트맵·RS 지도 생성(좌표·색 범위·호버)
@@ -30,6 +30,12 @@
 25) 🏢 종목 종합 모듈: NVDA(미국)·005930(한국) 점수 0~100·4개 항목·과거/업종 위치·목표주가 밴드·차트
 26) 🏢 탭 1: 개요·밸류에이션·목표주가·수급·실적 다섯 보기 전환 렌더링
 27) 🏢 미국 종목(NVDA) 헤더·점수·기관 보유·목표주가 밴드 + 지수는 종목 종합 제외 안내
+28) 🏢 국내 연간 실적 금액 단위: 네이버 /finance/annual의 억원을 원으로 환산해
+    매출·영업이익·순이익이 '0억원'이 아니라 실제 금액으로 표시되는지(삼성전자·현대차)
+28) 2번 탭 상세 분석: 카드의 📊 상세 분석을 누르면 1번 탭과 같은 헤더·52주 게이지·결론 카드·
+    뉴스·5개 보기가 그 자리에 펼쳐지고, 보기를 바꿔도 선택 종목이 풀리지 않는다
+29) 2번 탭 상세 분석 버튼: ⭐·3/3·2/3 모든 카드에 붙는지(가짜 데이터)
+30) 탭 1과 2번 탭 상세가 동시에 떠도 위젯 키(cd_*·scr_*)가 부딪히지 않는지
 """
 
 from __future__ import annotations
@@ -185,13 +191,14 @@ def test_screener_tab() -> None:
 
 
 def _pick_prefix(row) -> str:
-    """검색 결과 한 줄의 '카드 보기' 버튼 key 앞부분."""
+    """검색 결과 한 줄의 '📊 상세 분석' 버튼 key 앞부분."""
     if row.core_ok:
         return "core"
     return "full" if row.passed >= 3 else "two"
 
 
 def test_card_from_screener() -> None:
+    """검색 결과 버튼 → 그 종목 카드 PNG(이제 1번 탭과 같은 전체 분석 패널)."""
     at = AppTest.from_file(APP, default_timeout=240)
     at.run()
     at.selectbox(key="screen_pool").set_value("kr").run()
@@ -206,6 +213,143 @@ def test_card_from_screener() -> None:
     assert at.session_state["scr_card_query"] == pick.code
     assert len(at.image) == 1, "검색기에서 만든 카드 이미지가 없습니다"
     assert any(str(d.label).startswith("PNG 다운로드") for d in at.download_button), "다운로드 버튼 없음"
+
+
+def test_kr_annual_money_units() -> None:
+    """국내 연간 실적 금액이 원 단위로 파싱되는지 — '0억원' 회귀 방지.
+
+    네이버 /finance/annual의 매출액·영업이익·당기순이익은 **억원** 단위다.
+    이걸 원으로 착각해 fmt_money()가 1e8을 또 나누면 0억원이 된다
+    (2026-11-29 현대차 화면: 2025년 매출 1,862,545억원 -> 0억원).
+    """
+    cases = (("005930", "삼성전자", 1e14), ("005380", "현대차", 1e13))
+    for code, name, floor in cases:
+        points = [p for p in cd.naver_annual_points(code) if not p.consensus]
+        assert len(points) >= 3, f"{code} 연간 실적 {len(points)}개"
+        latest = points[-1]
+        assert latest.revenue is not None and latest.revenue > floor, \
+            f"{code} 연간 매출 {latest.revenue} (원 단위가 아닙니다)"
+        assert latest.op_profit is not None and latest.op_profit > 0, \
+            f"{code} 연간 영업이익 {latest.op_profit}"
+        assert latest.net_income is not None and latest.net_income > 0, \
+            f"{code} 연간 순이익 {latest.net_income}"
+        # EPS·BPS·DPS는 원 단위 그대로 — 억원 환산을 곱하면 안 된다
+        assert latest.eps and 100 < latest.eps < 1_000_000, f"{code} EPS {latest.eps}"
+
+        snap = cd.build_kr_snapshot(code, name)
+        cards = cd.earnings_cards_html(snap)
+        table = cd.year_table_html(snap)
+        assert cards and table, f"{code} 실적 카드·연간 표가 비었습니다"
+        assert ">0억원<" not in cards, f"{code} 실적 카드에 0억원: {cards[:300]}"
+        assert ">0억원<" not in table, f"{code} 연간 표에 0억원 칸이 있습니다"
+        assert cd.fmt_money(latest.revenue, "KRW") != "0억원"
+        assert cd.fmt_money(latest.op_profit, "KRW") != "0억원"
+        print(f"     · {name} {latest.label}: 매출 {cd.fmt_money(latest.revenue, 'KRW')} · "
+              f"영업이익 {cd.fmt_money(latest.op_profit, 'KRW')}")
+
+
+def test_screener_detail_same_as_card_tab() -> None:
+    """2번 탭 상세 분석: 1번 탭과 같은 헤더·52주 게이지·결론 카드·5개 보기가 펼쳐진다."""
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.selectbox(key="screen_pool").set_value("kr").run()
+    at.button(key="screen_search").click().run()
+    _no_exception(at)
+
+    results = at.session_state["screen_state"]["results"]
+    pick = max((r for r in results if r.ok), key=lambda r: (r.passed, r.quality))
+    key = f"{_pick_prefix(pick)}_kr_{pick.code}"
+    assert "상세 분석" in str(at.button(key=key).label), \
+        f"결과 카드 버튼 라벨이 '{at.button(key=key).label}'입니다"
+    at.button(key=key).click().run()
+    _no_exception(at)
+    assert at.session_state["scr_card_query"] == pick.code
+
+    body = _body(at)
+    # 1) 종목 헤더 + 52주 범위 게이지 = 1번 탭과 같은 company_dashboard 조각
+    assert 'class="cd-head"' in body and 'class="cd-range"' in body, "종목 헤더·52주 게이지 없음"
+    assert "52주" in body and pick.name in body
+    # 2) 결론 카드 PNG + 다운로드
+    assert len(at.image) == 1, f"상세 분석 카드 이미지 {len(at.image)}장"
+    assert [str(d.label) for d in at.download_button] == ["PNG 다운로드"]
+    # 3) 참고 뉴스 목록
+    labels = [str(getattr(e.proto, "label", "")) for e in at.get("expander")]
+    assert any("참고한 최근 주요 뉴스" in label for label in labels), labels
+    # 4) 알약형 세부 보기 5개 — 1번 탭과 같은 목록
+    assert list(at.radio(key="scr_view").options) == cd.VIEWS, "알약 메뉴가 1번 탭과 다릅니다"
+    assert at.radio(key="scr_view").value == cd.VIEWS[0]
+
+    # 5) 보기를 바꿔도 패널과 선택 종목이 그대로 남는다(session_state 키 관리)
+    at.radio(key="scr_view").set_value(cd.VIEWS[3]).run()   # 📊 수급·공시
+    _no_exception(at)
+    assert at.session_state["scr_card_query"] == pick.code, "보기를 바꾸자 선택 종목이 풀렸습니다"
+    body = _body(at)
+    assert 'class="cd-head"' in body and "scr-detail-head" in body, "보기를 바꾸자 패널이 사라졌습니다"
+    assert body.count('class="sd-badge"') == 4, "수급 배지가 그려지지 않았습니다"
+    assert at.text_input(key="scr_dart_key") is not None, "2번 탭 DART 키 칸이 없습니다"
+    assert len(at.get("plotly_chart")) == 1, "수급 차트가 없습니다"
+
+    at.radio(key="scr_view").set_value(cd.VIEWS[4]).run()   # 📑 실적
+    _no_exception(at)
+    body = _body(at)
+    assert "sd-table" in body and "단위 억원" in body, "실적 표가 없습니다"
+    assert "scr-detail-head" in body
+
+    # 6) 버튼을 다시 누르면 접히고 목록이 그대로 돌아온다
+    at.button(key=key).click().run()
+    _no_exception(at)
+    assert "scr_card_query" not in at.session_state, "접었는데 선택 종목이 남았습니다"
+    body = _body(at)
+    assert "scr-detail-head" not in body and "cd-head" not in body, "패널이 접히지 않았습니다"
+    assert len(at.image) == 0
+    shown = len([r for r in results if r.ok and r.passed >= 2])
+    assert body.count('class="scr-name"') == shown, "목록이 원래대로 돌아오지 않았습니다"
+
+
+def test_screener_detail_buttons_every_row() -> None:
+    """⭐·3/3·2/3 모든 카드에 📊 상세 분석 버튼이 붙는지(가짜 데이터)."""
+    core = _make_result("가짜코어", "900001", 3)
+    plain = _make_result("가짜삼삼", "900002", 3, risk_reward=0.8)
+    two = _make_result("가짜이삼", "900003", 2, volume_ratio=0.5)
+    at = _run_with_results([core, plain, two])
+
+    prefixes = ("core_kr_", "full_kr_", "two_kr_")
+    btns = [b for b in at.button if b.key and b.key.startswith(prefixes)]
+    assert len(btns) == 3, f"상세 분석 버튼 {len(btns)}개 (카드 3장)"
+    for btn in btns:
+        assert "상세 분석" in str(btn.label), f"{btn.key} 라벨 '{btn.label}'"
+    assert _body(at).count('class="scr-name"') == 3
+    assert "상세 분석</b>을 누르면" in _body(at), "탭 2 안내 문구에 상세 분석 설명이 없습니다"
+
+
+def test_detail_panel_key_isolation() -> None:
+    """1번 탭(삼성전자)과 2번 탭 상세 분석이 동시에 떠도 위젯 키가 부딪히지 않는다."""
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.text_input(key="query").set_value("삼성전자").run()
+    at.selectbox(key="screen_pool").set_value("kr").run()
+    at.button(key="screen_search").click().run()
+    _no_exception(at)
+
+    results = at.session_state["screen_state"]["results"]
+    pick = max((r for r in results if r.ok and r.code != "005930"),
+               key=lambda r: (r.passed, r.quality))
+    at.button(key=f"{_pick_prefix(pick)}_kr_{pick.code}").click().run()
+    _no_exception(at)
+
+    body = _body(at)
+    assert body.count('class="cd-head"') == 2, "두 화면의 종목 헤더가 모두 그려져야 합니다"
+    assert len(at.image) == 2 and len(at.download_button) == 2
+    assert at.radio(key="cd_view") is not None and at.radio(key="scr_view") is not None
+
+    # 같은 보기(📊 수급·공시)를 두 화면에서 함께 열어도 키가 겹치지 않는다
+    at.radio(key="cd_view").set_value("📊 수급·공시").run()
+    at.radio(key="scr_view").set_value("📊 수급·공시").run()
+    _no_exception(at)
+    assert at.text_input(key="cd_dart_key") is not None, "1번 탭 DART 키 칸이 사라졌습니다"
+    assert at.text_input(key="scr_dart_key") is not None, "2번 탭 DART 키 칸이 없습니다"
+    assert len(at.get("plotly_chart")) == 2, "수급 차트가 화면마다 하나씩이어야 합니다"
+    assert _body(at).count('class="sd-badge"') == 8, "수급 배지가 화면마다 넷이어야 합니다"
 
 
 def test_screener_filters() -> None:
@@ -335,7 +479,7 @@ def test_core_section_real() -> None:
 
 
 def test_core_section_layout() -> None:
-    """가짜 데이터로 ⭐ 섹션 위치·중복 제거·카드 보기 버튼을 확인한다."""
+    """가짜 데이터로 ⭐ 섹션 위치·중복 제거·상세 분석 버튼을 확인한다."""
     core = _make_result("가짜코어", "900001", 3)
     plain = _make_result("가짜삼삼", "900002", 3, risk_reward=0.8)
     two = _make_result("가짜이삼", "900003", 2, volume_ratio=0.5)
@@ -353,7 +497,7 @@ def test_core_section_layout() -> None:
     assert body.count("가짜삼삼") == 1
     assert body.count("가짜이삼") == 1
 
-    assert at.button(key="core_kr_900001") is not None, "⭐ 행의 카드 보기 버튼 없음"
+    assert at.button(key="core_kr_900001") is not None, "⭐ 행의 상세 분석 버튼 없음"
     assert at.button(key="full_kr_900002") is not None
     for token in ("반등폭 +3.1%", "외인·기관 순매수", "흑자(PER 12.4)"):
         assert token in body, f"배지 '{token}' 없음"
@@ -917,8 +1061,8 @@ def test_supply_dart_tab() -> None:
         assert token in body, f"화면에 '{token}' 없음"
     assert body.count('class="sd-badge"') == 4, "5·20일 배지가 네 개가 아닙니다"
     assert body.count("target=\"_blank\"") >= 10, "공시 원문 링크가 부족합니다"
-    assert at.text_input(key="dart_api_key") is not None, "Open DART 키 입력칸이 없습니다"
-    assert "PASSWORD" in str(at.text_input(key="dart_api_key").proto), "키가 가려지지 않습니다"
+    assert at.text_input(key="cd_dart_key") is not None, "Open DART 키 입력칸이 없습니다"
+    assert "PASSWORD" in str(at.text_input(key="cd_dart_key").proto), "키가 가려지지 않습니다"
     charts = at.get("plotly_chart")
     assert len(charts) == 1, f"수급 보기 차트 {len(charts)}개"
     supply = json.loads(charts[0].proto.spec)
@@ -929,6 +1073,7 @@ def test_supply_dart_tab() -> None:
     _no_exception(at)
     body = _body(at)
     assert "sd-table" in body and "단위 억원" in body, "실적 표가 없습니다"
+    assert ">0억원<" not in body, "연간 실적 금액이 0억원으로 찍혔습니다"
     charts = at.get("plotly_chart")
     assert len(charts) == 1, f"실적 보기 차트 {len(charts)}개"
     finance = json.loads(charts[0].proto.spec)
@@ -1246,7 +1391,10 @@ def main() -> int:
     check("앱 첫 로드(네 탭·자동 실행 없음)", test_initial_load)
     check("종목 결론 카드 탭", test_card_tab)
     check("눌림목 반등 검색기 탭", test_screener_tab)
-    check("검색기 → 카드 보기", test_card_from_screener)
+    check("검색기 → 상세 분석(1번 탭과 동일 UI)", test_card_from_screener)
+    check("2번 탭 상세 분석 = 1번 탭과 동일 UI", test_screener_detail_same_as_card_tab)
+    check("2번 탭 상세 분석 버튼(⭐·3/3·2/3 전부)", test_screener_detail_buttons_every_row)
+    check("탭1·탭2 동시 렌더링 위젯 키 격리", test_detail_panel_key_isolation)
     check("보조 필터(거래량·200일선)", test_screener_filters)
     check("신규 데이터(⑧ 수급·⑨ 흑자) 조회·N/A 처리", test_aux_sources)
     check("⭐ 핵심 조건 섹션(실데이터)", test_core_section_real)
@@ -1269,6 +1417,7 @@ def main() -> int:
     check("탭1 수급·공시·실적 섹션 렌더링", test_supply_dart_tab)
     check("탭1 미국 실적·지수 안내", test_supply_dart_us_tab)
     check("🏢 종목 종합 모듈(미국·한국 점수·밸류·목표가)", test_company_dashboard_module)
+    check("🏢 국내 연간 실적 금액 단위(0억원 회귀 방지)", test_kr_annual_money_units)
     check("🏢 탭1 다섯 보기 전환", test_company_dashboard_tab)
     check("🏢 미국 종목·지수 처리", test_company_dashboard_us_tab)
     check("🧱 HTML 들여쓰기 가드(clean_html 단위)", test_html_indent_guard_unit)

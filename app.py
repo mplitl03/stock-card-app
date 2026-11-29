@@ -10,6 +10,8 @@
 탭 2(🎯 눌림목 반등 검색기): 강한 종목 / 눌린 자리 / 반등 확인 세 조건으로
                        국내·미국·ETF·지수·선물 풀을 지금 훑어 후보를 찾고,
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
+                       각 후보의 📊 상세 분석을 누르면 탭 1과 같은 전체 분석
+                       (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
 탭 3(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI), MNQ·MES·MYM의 명목가치·변동성·일중폭
                        기준 계약 비율, 스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 탭 4(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
@@ -335,6 +337,14 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 1.2rem 0 
 }
 .scr-core-note { color: #9C8A5C; font-size: .73rem; line-height: 1.5; margin-bottom: .45rem; }
 
+/* 검색 결과 카드 아래에 펼치는 상세 분석 패널 */
+.scr-detail-head {
+  display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap;
+  margin: .1rem 0 .5rem 0; font-size: .95rem; font-weight: 800;
+  color: #F7E0A4; letter-spacing: -0.01em;
+}
+.scr-detail-sub { font-size: .69rem; font-weight: 600; color: #9C8A5C; }
+
 /* ---- 마이크로 선물 양방향 ---- */
 .fp-asof { color: var(--muted); font-size: .78rem; line-height: 1.55; margin: .1rem 0 .5rem 0; }
 .fp-asof b { color: #DCE4F0; }
@@ -616,18 +626,36 @@ def _row_html(row, core: bool = False) -> str:
     )
 
 
+def _detail_open(row) -> bool:
+    """이 검색 결과의 상세 분석 패널이 열려 있는지."""
+    return st.session_state.get("scr_card_query") == row.query
+
+
 def _render_rows(rows, key_prefix: str, core: bool = False) -> None:
-    """검색 결과 카드 목록 + 각 행의 '카드 보기' 버튼."""
+    """검색 결과 카드 목록 + 각 행의 '📊 상세 분석' 버튼.
+
+    버튼을 누르면 그 카드 바로 아래에 1번 탭과 같은 전체 분석 화면이 펼쳐지고,
+    다시 누르면 접힌다. 선택한 종목은 session_state에 남겨 두어 알약형 세부
+    보기를 바꿔도 화면이 풀리지 않는다.
+    """
     for row in rows:
+        opened = _detail_open(row)
         with st.container(border=True):
-            info_col, btn_col = st.columns([3.1, 1.15], vertical_alignment="center")
+            info_col, btn_col = st.columns([3.0, 1.35], vertical_alignment="center")
             with info_col:
                 md(_row_html(row, core=core))
                 st.caption(row.detail_text)
             with btn_col:
-                if st.button("카드 보기", key=f"{key_prefix}_{row.code}", width="stretch"):
-                    st.session_state["scr_card_query"] = row.query
-                    st.session_state["scr_card_name"] = f"{row.name} ({row.code})"
+                if st.button("📕 상세 접기" if opened else "📊 상세 분석",
+                             key=f"{key_prefix}_{row.code}", width="stretch"):
+                    if opened:
+                        st.session_state.pop("scr_card_query", None)
+                        st.session_state.pop("scr_card_name", None)
+                    else:
+                        st.session_state["scr_card_query"] = row.query
+                        st.session_state["scr_card_name"] = f"{row.name} ({row.code})"
+        if _detail_open(row):
+            _render_detail_panel(row)
 
 
 def _core_head_html(count: int) -> str:
@@ -666,49 +694,33 @@ def _nearest_core(rows):
     return min(cands, key=lambda r: len(r.core_misses))
 
 
-def _render_selected_card() -> None:
-    """검색 결과에서 고른 종목의 결론 카드를 만든다."""
-    query = st.session_state.get("scr_card_query")
-    if not query:
-        return
-    label = st.session_state.get("scr_card_name") or query
+def _render_detail_panel(row) -> None:
+    """검색 결과 카드 바로 아래에 1번 탭과 똑같은 전체 분석 화면을 펼친다.
 
-    md('<hr class="sep">')
-    head_col, close_col = st.columns([3.2, 1.0], vertical_alignment="center")
-    with head_col:
-        st.markdown(f"#### 🖼️ {label} 결론 카드")
-    with close_col:
-        if st.button("닫기", key="scr_card_close", width="stretch"):
-            st.session_state.pop("scr_card_query", None)
-            st.session_state.pop("scr_card_name", None)
-            st.rerun()
+    카드 PNG + 다운로드 + 참고 뉴스 + 알약형 세부 보기 5개(헤더·52주 게이지 포함)를
+    모두 render_stock_detail() 한 곳에서 그리므로 1번 탭과 구성이 같다.
+    위젯 키는 key_ns="scr"로 나눠 1번 탭이 같은 종목을 띄워도 부딪히지 않는다.
+    """
+    label = st.session_state.get("scr_card_name") or f"{row.name} ({row.code})"
+    with st.container(border=True):
+        md(
+            f'<div class="scr-detail-head">📊 {label} 상세 분석'
+            '<span class="scr-detail-sub">1번 탭과 같은 전체 분석</span></div>')
 
-    with st.spinner("카드를 만드는 중…"):
-        try:
-            png, meta = build_card(query)
-        except DataError as exc:
-            st.error(f"카드를 만들지 못했습니다: {exc}")
-            return
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"카드를 만드는 중 문제가 생겼습니다: {exc}")
-            with st.expander("오류 자세히 보기"):
-                st.code(traceback.format_exc())
-            return
+        with st.spinner("결론 카드를 만드는 중…"):
+            try:
+                png, meta = build_card(row.query)
+            except DataError as exc:
+                st.error(f"상세 분석을 만들지 못했습니다: {exc}")
+                return
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"상세 분석을 만드는 중 문제가 생겼습니다: {exc}")
+                with st.expander("오류 자세히 보기"):
+                    st.code(traceback.format_exc())
+                return
 
-    md(
-        f'<div class="meta"><b>{meta["name"]}</b> · {meta["code"]} · '
-        f'{meta["market"]} {meta["kind"]} · {meta["date"]} 종가 기준 · '
-        f'출처 {meta["source"]} (일봉 {meta["bars"]}개)</div>')
-    st.image(png, width="stretch")
-    st.download_button(
-        "PNG 다운로드",
-        data=png,
-        file_name=meta["filename"],
-        mime="image/png",
-        width="stretch",
-        key=f"scr_dl_{meta['code']}",
-    )
-    st.caption("아이폰에서는 이미지를 길게 눌러 '사진에 저장'해도 됩니다.")
+        company = _company_snapshot(meta)
+        render_stock_detail(meta, png, company, key_ns="scr")
 
 
 # --------------------------------------------------------------------------
@@ -748,8 +760,12 @@ def _sd_disclosures_html(items) -> str:
     return rows
 
 
-def _dart_api_key() -> str:
-    """Open DART 인증키 — st.secrets 또는 화면 입력값."""
+def _dart_api_key(key_ns: str = "cd") -> str:
+    """Open DART 인증키 — st.secrets 또는 화면 입력값.
+
+    탭 1과 탭 2 상세 분석이 같은 화면을 함께 그릴 수 있으므로 위젯 키에
+    화면 이름(key_ns)을 붙여 서로 부딪히지 않게 한다.
+    """
     try:
         default = str(st.secrets.get("OPEN_DART_API_KEY", "") or "")
     except Exception:  # secrets 파일이 없을 수 있다
@@ -763,14 +779,14 @@ def _dart_api_key() -> str:
             "Open DART 인증키",
             value=default,
             type="password",
-            key="dart_api_key",
+            key=f"{key_ns}_dart_key",
             label_visibility="collapsed",
             placeholder="Open DART 인증키(40자리)",
         )
     return (entered or "").strip()
 
 
-def _render_supply_section(meta: dict) -> None:
+def _render_supply_section(meta: dict, key_ns: str = "cd") -> None:
     """📊 외국인·기관 수급 — 최근 30거래일 일별·누적 차트와 5·20일 요약 배지."""
     md(_sd_sec_html("📊 외국인·기관 수급", "최근 30거래일 · 순매수(만주)"))
     try:
@@ -803,7 +819,7 @@ def _render_supply_section(meta: dict) -> None:
     md(f'<div class="sd-badges">{badges}</div>')
 
     try:
-        _mm_plot(build_supply_figure(supply), f"sd_supply_{meta['code']}")
+        _mm_plot(build_supply_figure(supply), f"{key_ns}_supply_{meta['code']}")
     except Exception as exc:  # noqa: BLE001
         st.warning(f"수급 차트를 그리지 못했습니다: {exc}")
 
@@ -815,10 +831,10 @@ def _render_supply_section(meta: dict) -> None:
         '(개인 순매수는 표시하지 않음)</div>')
 
 
-def _render_disclosures_section(meta: dict) -> None:
+def _render_disclosures_section(meta: dict, key_ns: str = "cd") -> None:
     """📑 DART 공시 목록만."""
     md(_sd_sec_html("📑 주요 공시", "DART 원문 링크"))
-    api_key = _dart_api_key()
+    api_key = _dart_api_key(key_ns)
     try:
         with st.spinner("공시를 받는 중…"):
             snap = load_dart_snapshot(meta["code"], meta["name"], api_key)
@@ -847,7 +863,7 @@ def _render_disclosures_section(meta: dict) -> None:
         st.caption(" · ".join(snap.warnings))
 
 
-def _render_earnings_section(meta: dict, snap=None) -> None:
+def _render_earnings_section(meta: dict, snap=None, key_ns: str = "cd") -> None:
     """📑 국내 종목 실적 — 분기/연간 실적 표·차트 + 연간 요약."""
     if snap is not None:
         md(cd.earnings_cards_html(snap))
@@ -868,7 +884,7 @@ def _render_earnings_section(meta: dict, snap=None) -> None:
     if fin is not None and not fin.empty:
         md(finance_table_html(fin))
         try:
-            _mm_plot(build_finance_figure(fin), f"sd_fin_{meta['code']}")
+            _mm_plot(build_finance_figure(fin), f"{key_ns}_fin_{meta['code']}")
         except Exception as exc:  # noqa: BLE001
             st.warning(f"실적 차트를 그리지 못했습니다: {exc}")
         md(
@@ -882,7 +898,7 @@ def _render_earnings_section(meta: dict, snap=None) -> None:
         st.caption(" · ".join(dart.warnings))
 
 
-def _render_overseas_earnings(meta: dict, snap=None) -> None:
+def _render_overseas_earnings(meta: dict, snap=None, key_ns: str = "cd") -> None:
     """미국 종목 — Yahoo Finance 분기 실적. 없으면 한 줄 안내."""
     if snap is not None:
         md(cd.earnings_cards_html(snap))
@@ -902,7 +918,7 @@ def _render_overseas_earnings(meta: dict, snap=None) -> None:
         return
     md(finance_table_html(fin))
     try:
-        _mm_plot(build_finance_figure(fin), f"sd_fin_us_{meta['code']}")
+        _mm_plot(build_finance_figure(fin), f"{key_ns}_fin_us_{meta['code']}")
     except Exception as exc:  # noqa: BLE001
         st.warning(f"실적 차트를 그리지 못했습니다: {exc}")
     md(
@@ -941,7 +957,7 @@ def _company_snapshot(meta: dict):
         )
 
 
-def _render_company_panel(meta: dict, company) -> None:
+def _render_company_panel(meta: dict, company, key_ns: str = "cd") -> None:
     """알약형 세부 메뉴 5개 — 한 종목을 한 번만 검색해 나눠 본다."""
     md('<hr class="sep">')
     if meta.get("kind") == "지수":
@@ -955,15 +971,15 @@ def _render_company_panel(meta: dict, company) -> None:
         return
 
     view = st.radio(
-        "세부 보기", COMPANY_VIEWS, horizontal=True, key="cd_view",
+        "세부 보기", COMPANY_VIEWS, horizontal=True, key=f"{key_ns}_view",
         label_visibility="collapsed",
     )
-    _render_company_view(meta, company, view)
+    _render_company_view(meta, company, view, key_ns)
     if company.warnings:
         st.caption(" · ".join(company.warnings))
 
 
-def _render_company_view(meta: dict, snap, view: str) -> None:
+def _render_company_view(meta: dict, snap, view: str, key_ns: str = "cd") -> None:
     """세부 메뉴 하나를 그린다."""
     if view == COMPANY_VIEWS[0]:          # 🧭 개요·점수
         md(cd.score_html(snap))
@@ -978,7 +994,7 @@ def _render_company_view(meta: dict, snap, view: str) -> None:
         md(cd.position_rows_html(snap))
         fig = cd.build_pe_history_figure(snap)
         if fig is not None:
-            _mm_plot(fig, f"cd_pe_{snap.code}")
+            _mm_plot(fig, f"{key_ns}_pe_{snap.code}")
             md(
                 '<div class="cd-note">과거 PER은 Yahoo가 계산한 시점별 TTM PER입니다. '
                 '업종 중앙값은 공개된 대표 종목들의 PER 중간값입니다. '
@@ -992,7 +1008,7 @@ def _render_company_view(meta: dict, snap, view: str) -> None:
         md(cd.target_html(snap))
         fig = cd.build_target_band_figure(snap)
         if fig is not None:
-            _mm_plot(fig, f"cd_tb_{snap.code}")
+            _mm_plot(fig, f"{key_ns}_tb_{snap.code}")
         md(
             '<div class="cd-note">점선이 애널리스트 목표주가(상단·평균·하단), 회색 선이 최근 '
             '12개월 종가입니다. 목표주가는 증권사 의견이지 보장된 가격이 아닙니다.</div>')
@@ -1000,8 +1016,8 @@ def _render_company_view(meta: dict, snap, view: str) -> None:
 
     if view == COMPANY_VIEWS[3]:          # 📊 수급·공시
         if meta.get("market") == "한국":
-            _render_supply_section(meta)
-            _render_disclosures_section(meta)
+            _render_supply_section(meta, key_ns)
+            _render_disclosures_section(meta, key_ns)
         else:
             md(cd.holders_html(snap))
             md(
@@ -1011,9 +1027,79 @@ def _render_company_view(meta: dict, snap, view: str) -> None:
 
     # 📑 실적
     if meta.get("market") == "한국":
-        _render_earnings_section(meta, snap)
+        _render_earnings_section(meta, snap, key_ns)
     else:
-        _render_overseas_earnings(meta, snap)
+        _render_overseas_earnings(meta, snap, key_ns)
+
+
+# --------------------------------------------------------------------------
+# 종목 하나의 전체 분석 — 탭 1과 탭 2가 함께 쓰는 공용 렌더러
+# --------------------------------------------------------------------------
+def _render_news(meta: dict) -> None:
+    """참고한 최근 주요 뉴스(카드에 반영된 기사는 '카드 반영' 표시)."""
+    news = meta.get("news") or []
+    with st.expander(f"📰 참고한 최근 주요 뉴스 ({len(news)}건)", expanded=False):
+        if not news:
+            st.caption("최근 시세에 영향을 줄 만한 기사를 찾지 못했습니다. 카드는 지표만으로 만들었습니다.")
+        else:
+            for item in news:
+                badge = (
+                    '<span class="news-badge">카드 반영</span>' if item.get("in_card") else ""
+                )
+                md(
+                    f'<div class="news-row">{badge}'
+                    f'<a class="news-link" href="{item["link"]}" target="_blank" '
+                    f'rel="noopener noreferrer">{item["title"]}</a>'
+                    f'<div class="news-meta">{item["date"]} · {item["source"]}</div></div>')
+            feeds = "·".join(meta.get("news_feeds") or [])
+            st.caption(f"제목을 누르면 기사로 이동합니다. 출처: {feeds}. 인용은 제목 수준이며 기사 내용을 요약하지 않습니다.")
+
+
+def render_stock_detail(meta: dict, png: bytes, company, key_ns: str = "cd") -> None:
+    """종목 하나의 전체 분석 화면 — 탭 1과 탭 2가 같은 함수를 쓰기 위한 공용 렌더러.
+
+    순서는 메타 라인 → 종목 헤더(거래소·섹터·현재가·52주 게이지) → 결론 카드 PNG +
+    다운로드 → 참고 뉴스 → 알약형 세부 보기 5개(개요·점수 / 밸류에이션 / 목표주가 /
+    수급·공시 / 실적) → 지표 설명이다.
+
+    Streamlit은 모든 탭의 내용을 한 번에 그리므로, 두 탭이 같은 종목을 동시에
+    띄우면 위젯 키가 겹친다. key_ns(화면 이름)를 위젯 키 접두사로 붙여 피한다.
+    """
+    md(
+        f'<div class="meta"><b>{meta["name"]}</b> · {meta["code"]} · '
+        f'{meta["market"]} {meta["kind"]} · {meta["date"]} 종가 기준 · '
+        f'출처 {meta["source"]} (일봉 {meta["bars"]}개)</div>')
+
+    # ---- 종목 종합 헤더(52주 범위 게이지)
+    if isinstance(company, cd.CompanySnapshot):
+        md(cd.header_html(company))
+
+    st.image(png, width="stretch")
+    st.download_button(
+        "PNG 다운로드",
+        data=png,
+        file_name=meta["filename"],
+        mime="image/png",
+        width="stretch",
+        key=f"{key_ns}_dl_png",
+    )
+    st.caption("아이폰에서는 이미지를 길게 눌러 '사진에 저장'해도 됩니다.")
+
+    _render_news(meta)
+
+    # ---- 🏢 종목 종합 — 알약형 세부 메뉴 5개
+    _render_company_panel(meta, company, key_ns)
+
+    md('<hr class="sep">')
+    with st.expander("카드에 담긴 지표 설명"):
+        st.markdown(
+            "- **20일선(MA20)**: 최근 20거래일 종가 평균. 종가가 위면 단기 상승 우위, 아래면 약세.\n"
+            "- **괴리율**: 종가가 20일선에서 얼마나 떨어졌는지(%). +면 위, -면 아래.\n"
+            "- **RSI(14, Wilder)**: 0~100 상대강도. 70 이상 과매수, 30 이하 과매도.\n"
+            "- **지지·저항**: 최근 20거래일 장중 저점·고점. 가격이 멈추기 쉬운 자리.\n"
+            "- **빗각**: 최근 20거래일 안 주요 두 고점(종가)을 이은 추세선. 종가가 위면 상방 우위.\n"
+            "- **주간 등락률**: 5거래일 전 종가 대비."
+        )
 
 
 # --------------------------------------------------------------------------
@@ -1073,57 +1159,11 @@ def render_card_tab() -> None:
                 st.code(traceback.format_exc())
             return
 
-    md(
-        f'<div class="meta"><b>{meta["name"]}</b> · {meta["code"]} · '
-        f'{meta["market"]} {meta["kind"]} · {meta["date"]} 종가 기준 · '
-        f'출처 {meta["source"]} (일봉 {meta["bars"]}개)</div>')
-
     # ---- 종목 종합 스냅샷 (개요·밸류에이션·목표주가용)
     company = _company_snapshot(meta)
-    if isinstance(company, cd.CompanySnapshot):
-        md(cd.header_html(company))
 
-    st.image(png, width="stretch")
-    st.download_button(
-        "PNG 다운로드",
-        data=png,
-        file_name=meta["filename"],
-        mime="image/png",
-        width="stretch",
-    )
-    st.caption("아이폰에서는 이미지를 길게 눌러 '사진에 저장'해도 됩니다.")
-
-    # ---- 참고한 최근 주요 뉴스 (카드에 반영된 기사는 '카드 반영' 표시)
-    news = meta.get("news") or []
-    with st.expander(f"📰 참고한 최근 주요 뉴스 ({len(news)}건)", expanded=False):
-        if not news:
-            st.caption("최근 시세에 영향을 줄 만한 기사를 찾지 못했습니다. 카드는 지표만으로 만들었습니다.")
-        else:
-            for item in news:
-                badge = (
-                    '<span class="news-badge">카드 반영</span>' if item.get("in_card") else ""
-                )
-                md(
-                    f'<div class="news-row">{badge}'
-                    f'<a class="news-link" href="{item["link"]}" target="_blank" '
-                    f'rel="noopener noreferrer">{item["title"]}</a>'
-                    f'<div class="news-meta">{item["date"]} · {item["source"]}</div></div>')
-            feeds = "·".join(meta.get("news_feeds") or [])
-            st.caption(f"제목을 누르면 기사로 이동합니다. 출처: {feeds}. 인용은 제목 수준이며 기사 내용을 요약하지 않습니다.")
-
-    # ---- 🏢 종목 종합 — 알약형 세부 메뉴 5개
-    _render_company_panel(meta, company)
-
-    md('<hr class="sep">')
-    with st.expander("카드에 담긴 지표 설명"):
-        st.markdown(
-            "- **20일선(MA20)**: 최근 20거래일 종가 평균. 종가가 위면 단기 상승 우위, 아래면 약세.\n"
-            "- **괴리율**: 종가가 20일선에서 얼마나 떨어졌는지(%). +면 위, -면 아래.\n"
-            "- **RSI(14, Wilder)**: 0~100 상대강도. 70 이상 과매수, 30 이하 과매도.\n"
-            "- **지지·저항**: 최근 20거래일 장중 저점·고점. 가격이 멈추기 쉬운 자리.\n"
-            "- **빗각**: 최근 20거래일 안 주요 두 고점(종가)을 이은 추세선. 종가가 위면 상방 우위.\n"
-            "- **주간 등락률**: 5거래일 전 종가 대비."
-        )
+    # 화면 전체는 탭 2의 상세 분석과 같은 공용 함수로 그린다(100% 동일한 구성)
+    render_stock_detail(meta, png, company, key_ns="cd")
 
 
 # --------------------------------------------------------------------------
@@ -1135,7 +1175,9 @@ def render_screener_tab() -> None:
         '① 강한 종목인지 ② 눌린 자리인지 ③ 반등을 확인했는지 — 셋을 모두 채운 종목을 위에, '
         '둘을 채운 종목을 그 아래에 보여 줍니다. 맨 위 <b>⭐ 핵심 조건 모두 충족</b>에는 '
         '여기에 <b>④ 거래량 · ⑤ 200일선 · ⑥ 손익비 · ⑦ 추격 방지 · ⑧ 수급 · ⑨ 흑자</b>까지 '
-        '모두 걸리지 않고 통과한 종목만 따로 모읍니다.</div>')
+        '모두 걸리지 않고 통과한 종목만 따로 모읍니다. 각 후보의 <b>📊 상세 분석</b>을 누르면 '
+        '1번 탭과 <b>똑같은 전체 분석</b>(헤더·52주 게이지·결론 카드·뉴스·5가지 보기)이 '
+        '그 카드 바로 아래에 펼쳐집니다.</div>')
 
     labels = pool_labels()
     keys = list(labels)
@@ -1192,13 +1234,12 @@ def render_screener_tab() -> None:
             "elapsed": elapsed,
         }
         st.session_state["screen_state"] = state
-        # 풀이 바뀌면 이전에 열어 둔 카드는 닫는다
+        # 풀이 바뀌면 이전에 열어 둔 상세 분석도 닫는다
         st.session_state.pop("scr_card_query", None)
         st.session_state.pop("scr_card_name", None)
 
     if state["pool"] != pool_key:
         st.info("풀을 바꾸고 **🔍 지금 조건 검색하기**를 누르면 그 풀을 검색합니다.")
-        _render_selected_card()
         _render_condition_help()
         return
 
@@ -1276,7 +1317,6 @@ def render_screener_tab() -> None:
             for r in bad:
                 st.caption(f"{r.name}({r.code}) · {r.error}")
 
-    _render_selected_card()
     _render_condition_help()
 
 
