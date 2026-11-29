@@ -758,23 +758,25 @@ def _render_supply_section(meta: dict) -> None:
                     unsafe_allow_html=True)
         return
 
+    short_n = min(SUPPLY_SHORT, supply.count)
+    mid_n = min(SUPPLY_MID, supply.count)
     badges = "".join([
-        _sd_badge_html(f"외국인 {SUPPLY_SHORT}일",
-                       format_shares(supply.total("foreign", SUPPLY_SHORT)),
-                       f"{SUPPLY_SHORT}일 중 {supply.buy_days('foreign', SUPPLY_SHORT)}일 순매수",
-                       _tone(supply.total("foreign", SUPPLY_SHORT))),
-        _sd_badge_html(f"기관 {SUPPLY_SHORT}일",
-                       format_shares(supply.total("organ", SUPPLY_SHORT)),
-                       f"{SUPPLY_SHORT}일 중 {supply.buy_days('organ', SUPPLY_SHORT)}일 순매수",
-                       _tone(supply.total("organ", SUPPLY_SHORT))),
-        _sd_badge_html(f"외국인 {SUPPLY_MID}일",
-                       format_shares(supply.total("foreign", SUPPLY_MID)),
-                       f"{SUPPLY_MID}일 중 {supply.buy_days('foreign', SUPPLY_MID)}일 순매수",
-                       _tone(supply.total("foreign", SUPPLY_MID))),
-        _sd_badge_html(f"기관 {SUPPLY_MID}일",
-                       format_shares(supply.total("organ", SUPPLY_MID)),
-                       f"{SUPPLY_MID}일 중 {supply.buy_days('organ', SUPPLY_MID)}일 순매수",
-                       _tone(supply.total("organ", SUPPLY_MID))),
+        _sd_badge_html(f"외국인 {short_n}일",
+                       format_shares(supply.total("foreign", short_n)),
+                       f"{short_n}일 중 {supply.buy_days('foreign', short_n)}일 순매수",
+                       _tone(supply.total("foreign", short_n))),
+        _sd_badge_html(f"기관 {short_n}일",
+                       format_shares(supply.total("organ", short_n)),
+                       f"{short_n}일 중 {supply.buy_days('organ', short_n)}일 순매수",
+                       _tone(supply.total("organ", short_n))),
+        _sd_badge_html(f"외국인 {mid_n}일",
+                       format_shares(supply.total("foreign", mid_n)),
+                       f"{mid_n}일 중 {supply.buy_days('foreign', mid_n)}일 순매수",
+                       _tone(supply.total("foreign", mid_n))),
+        _sd_badge_html(f"기관 {mid_n}일",
+                       format_shares(supply.total("organ", mid_n)),
+                       f"{mid_n}일 중 {supply.buy_days('organ', mid_n)}일 순매수",
+                       _tone(supply.total("organ", mid_n))),
     ])
     st.markdown(f'<div class="sd-badges">{badges}</div>', unsafe_allow_html=True)
 
