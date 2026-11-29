@@ -25,8 +25,11 @@
 20) 📑 실적: 네이버 금융 분기 5·연간 3, 이익률 계산 일치, 표 HTML, 3단 차트
 21) 📑 공시: DART 공개 검색(키 없이) 목록·원문 링크·최신순·반복 공시 접기·우선주·ETF 구분
 22) Open DART 키를 넣었는데 틀리면 공개 검색·네이버 금융으로 대체되는지
-23) 탭 1: 카드 아래 수급 차트·5/20일 배지·공시 링크·실적 표·키 입력칸(가림) 렌더링
+23) 탭 1: 종목 헤더·알약 메뉴 5개·수급 차트·배지·공시 링크·실적 표·키 입력칸(가림) 렌더링
 24) 미국 종목은 Yahoo 분기 실적, 지수는 국내 전용 안내 한 줄
+25) 🏢 종목 종합 모듈: NVDA(미국)·005930(한국) 점수 0~100·4개 항목·과거/업종 위치·목표주가 밴드·차트
+26) 🏢 탭 1: 개요·밸류에이션·목표주가·수급·실적 다섯 보기 전환 렌더링
+27) 🏢 미국 종목(NVDA) 헤더·점수·기관 보유·목표주가 밴드 + 지수는 종목 종합 제외 안내
 """
 
 from __future__ import annotations
@@ -62,9 +65,11 @@ from screener import (  # noqa: E402
     screen,
 )
 
+import company_dashboard as cd  # noqa: E402
+
 APP = str(ROOT / "app.py")
 TAB_LABELS = [
-    "📊 종목 결론 카드", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도",
+    "📊 종목 분석", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도",
 ]
 failures: list[str] = []
 
@@ -866,46 +871,51 @@ def test_dart_api_key_fallback() -> None:
 
 
 def test_supply_dart_tab() -> None:
-    """탭 1: 카드 아래에 수급 차트·배지·공시 링크·실적 표가 실제로 그려지는지."""
+    """탭 1 📊 수급·공시 / 📑 실적 보기 — 차트·배지·공시 링크·실적 표가 실제로 그려지는지."""
     import json
 
     at = AppTest.from_file(APP, default_timeout=300)
     at.run()
     at.text_input(key="query").set_value("삼성전자").run()
     _no_exception(at)
+    assert list(at.radio(key="cd_view").options) == cd.VIEWS, "알약 메뉴 5개가 아닙니다"
 
-    charts = at.get("plotly_chart")
-    assert len(charts) == 2, f"차트 {len(charts)}개(수급·실적 2개 기대)"
-    body = " ".join(str(m.value) for m in at.markdown)
-    for token in ("외국인·기관 수급", "DART 공시·실적", "sd-badge", "sd-table",
-                  "dart.fss.or.kr/dsaf001", "sd-disc-row", "정기보고서", "단위 억원"):
+    at.radio(key="cd_view").set_value("📊 수급·공시").run()
+    _no_exception(at)
+    body = _body(at)
+    for token in ("외국인·기관 수급", "sd-badge", "dart.fss.or.kr/dsaf001",
+                  "sd-disc-row", "정기보고서"):
         assert token in body, f"화면에 '{token}' 없음"
     assert body.count('class="sd-badge"') == 4, "5·20일 배지가 네 개가 아닙니다"
     assert body.count("target=\"_blank\"") >= 10, "공시 원문 링크가 부족합니다"
     assert at.text_input(key="dart_api_key") is not None, "Open DART 키 입력칸이 없습니다"
     assert "PASSWORD" in str(at.text_input(key="dart_api_key").proto), "키가 가려지지 않습니다"
-
+    charts = at.get("plotly_chart")
+    assert len(charts) == 1, f"수급 보기 차트 {len(charts)}개"
     supply = json.loads(charts[0].proto.spec)
-    finance = json.loads(charts[1].proto.spec)
     assert [d["type"] for d in supply["data"]] == ["bar", "bar", "scatter", "scatter"]
-    assert [d["type"] for d in finance["data"]] == ["bar", "bar", "scatter"]
     assert supply["layout"]["paper_bgcolor"] == "rgba(0,0,0,0)"
-    assert supply["layout"]["legend"]["orientation"] == "h"
-    assert len(supply["layout"].get("annotations", []) or []) == 0
 
-    # 카드 아래(뉴스 다음)에 이어지는 순서인지 — 이미지 다음에 수급 제목
-    assert body.index("외국인·기관 수급") < body.index("DART 공시·실적")
+    at.radio(key="cd_view").set_value("📑 실적").run()
+    _no_exception(at)
+    body = _body(at)
+    assert "sd-table" in body and "단위 억원" in body, "실적 표가 없습니다"
+    charts = at.get("plotly_chart")
+    assert len(charts) == 1, f"실적 보기 차트 {len(charts)}개"
+    finance = json.loads(charts[0].proto.spec)
+    assert [d["type"] for d in finance["data"]] == ["bar", "bar", "scatter"]
 
 
 def test_supply_dart_us_tab() -> None:
-    """미국 종목: Yahoo 분기 실적 / 지수: 국내 전용 안내 한 줄."""
+    """미국 종목: Yahoo 분기 실적 / 기관 보유 비중 / 지수: 안내 한 줄."""
     at = AppTest.from_file(APP, default_timeout=300)
     at.run()
     at.text_input(key="query").set_value("AAPL").run()
     _no_exception(at)
-    body = " ".join(str(m.value) for m in at.markdown)
-    assert "분기 실적" in body and "억 달러" in body, "AAPL 실적 섹션이 없습니다"
-    assert "국내 종목 전용" in body
+    at.radio(key="cd_view").set_value("📑 실적").run()
+    _no_exception(at)
+    body = _body(at)
+    assert "분기·연간 실적" in body and "억 달러" in body, "AAPL 실적 섹션이 없습니다"
     assert body.count('class="sd-badge"') == 0, "미국에 수급 배지가 붙었습니다"
     assert 'class="sd-disc-row"' not in body, "미국에 공시 목록이 붙었습니다"
     assert len(at.get("plotly_chart")) == 1, "AAPL 실적 차트는 1장이어야 합니다"
@@ -914,9 +924,150 @@ def test_supply_dart_us_tab() -> None:
     idx.run()
     idx.text_input(key="query").set_value("S&P 500").run()
     _no_exception(idx)
-    idx_body = " ".join(str(m.value) for m in idx.markdown)
-    assert "개별 종목 기능" in idx_body, idx_body[-300:]
+    assert "종목 종합 분석을 제공하지 않습니다" in _body(idx), _body(idx)[-300:]
     assert len(idx.get("plotly_chart")) == 0, "지수에 차트가 붙었습니다"
+
+
+# --------------------------------------------------------------------------
+# 🏢 종목 종합 (company_dashboard)
+# --------------------------------------------------------------------------
+def _body(at: AppTest) -> str:
+    """화면 마크다운 본문 — <style> 블록은 빼고 본다."""
+    import re
+
+    joined = " ".join(str(m.value) for m in at.markdown)
+    return re.sub(r"<style>.*?</style>", "", joined, flags=re.S)
+
+
+def test_company_dashboard_module() -> None:
+    """미국·한국 스냅샷: 점수·밸류에이션 위치·목표주가 밴드·차트 데이터."""
+    us = cd.build_us_snapshot("NVDA", "NVIDIA")
+    assert us.market == "US" and us.price and us.price > 0
+    assert us.exchange == "NASDAQ", us.exchange
+    assert us.sector and us.industry, (us.sector, us.industry)
+    card = us.score
+    assert card is not None and card.total is not None, "미국 점수가 없습니다"
+    assert 0 <= card.total <= 100
+    assert len(card.items) == 4, "4대 항목이 아닙니다"
+    for item in card.items:
+        assert item.value is None or 0 <= item.value <= 100, item
+        assert item.detail, f"{item.label} 산출 근거 없음"
+    weights = sum(i.weight for i in card.items)
+    assert abs(weights - 1.0) < 1e-9, weights
+    weighted = sum(i.value * i.weight for i in card.items if i.value is not None)
+    total_w = sum(i.weight for i in card.items if i.value is not None)
+    assert abs(card.total - weighted / total_w) < 1e-6, "가중 평균이 아닙니다"
+
+    assert us.per and us.forward_per and us.pbr, "밸류에이션 핵심 값 누락"
+    assert us.pe_position is not None and 0 <= us.pe_position <= 100
+    assert us.peer_median_per and us.peer_count >= 3, (us.peer_median_per, us.peer_count)
+    assert us.peer_position is not None
+    tgt = us.target
+    assert tgt.mean and tgt.high and tgt.low, "목표주가 없음"
+    assert tgt.low <= tgt.mean <= tgt.high, (tgt.low, tgt.mean, tgt.high)
+    assert tgt.count > 0 and tgt.opinion, (tgt.count, tgt.opinion)
+    assert us.range_pct is not None
+
+    header = cd.header_html(us)
+    assert "cd-head" in header and "52주" in header and "NVDA" in header
+    assert "cd-score-num" in cd.score_html(us)
+    positions = cd.position_rows_html(us)
+    assert "과거 대비 PER" in positions and "동종업종 대비 PER" in positions
+    assert "cd-badge" in positions and "cd-gauge-dot" in positions
+    assert "cd-tg-grid" in cd.target_html(us)
+    assert "상승여력" in cd.target_html(us)
+
+    pe_fig = cd.build_pe_history_figure(us)
+    band_fig = cd.build_target_band_figure(us)
+    assert pe_fig is not None and len(pe_fig.data) >= 1
+    assert band_fig is not None and len(band_fig.data) >= 2, "밴드 차트 트레이스 부족"
+    band_shapes = [s for s in band_fig.layout.shapes if getattr(s, "type", "") == "line"]
+    assert len(band_shapes) >= 3, f"목표가 선 {len(band_shapes)}개"
+
+    kr = cd.build_kr_snapshot("005930", "삼성전자")
+    assert kr.market == "KR" and kr.currency == "KRW"
+    assert kr.exchange in {"KOSPI", "KOSDAQ"}, kr.exchange
+    assert kr.per and kr.pbr and kr.roe, (kr.per, kr.pbr, kr.roe)
+    assert kr.years and any(y.eps for y in kr.years), "연간 재무 없음"
+    assert kr.score and kr.score.total is not None
+    assert kr.pe_position is not None and kr.pbr_position is not None
+    assert kr.peer_count >= 3 and kr.peer_median_per, (kr.peer_count, kr.peer_median_per)
+    assert kr.target.high and kr.target.low and kr.target.mean, "한국 목표주가 없음"
+    assert kr.target.high >= kr.target.mean >= kr.target.low
+    assert kr.target.brokers, "증권사 의견 목록이 비었습니다"
+    assert "원" in cd.target_html(kr)
+    assert cd.build_target_band_figure(kr) is not None
+    assert cd.dividend_html(kr), "배당 카드가 비었습니다"
+    assert cd.naver_annual_points("005930"), "연간 재무 응답 없음"
+
+    # 지수는 대상이 아니다
+    try:
+        cd.build_snapshot({"market": "미국", "code": "SPX", "kind": "지수", "symbol": "^GSPC"})
+    except cd.DashboardError:
+        pass
+    else:
+        raise AssertionError("지수인데 스냅샷이 만들어졌습니다")
+
+
+def test_company_dashboard_tab() -> None:
+    """탭 1: 다섯 보기 전환이 각각 무엇을 그리는지."""
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.text_input(key="query").set_value("삼성전자").run()
+    _no_exception(at)
+    assert at.radio(key="cd_view").value == "🧭 개요·점수"
+
+    body = _body(at)
+    assert "cd-head" in body and "재무 건전성 점수" in body and "cd-score-row" in body
+    assert body.count('class="cd-score-row"') == 4, "4대 세부 항목이 아닙니다"
+    assert "cd-metrics" in body
+    assert len(at.get("plotly_chart")) == 0, "개요에 차트가 붙었습니다"
+
+    at.radio(key="cd_view").set_value("💎 밸류에이션").run()
+    _no_exception(at)
+    body = _body(at)
+    assert "Forward PER" in body and "EV/EBITDA" in body
+    assert "과거 대비 PER" in body and "동종업종 대비 PER" in body
+    assert "cd-badge" in body and "낮음" in body and "높음" in body
+    charts = at.get("plotly_chart")
+    assert len(charts) == 1, f"밸류에이션 차트 {len(charts)}개"
+
+    at.radio(key="cd_view").set_value("🎯 목표주가").run()
+    _no_exception(at)
+    body = _body(at)
+    assert "애널리스트 목표주가" in body and "cd-tg-grid" in body
+    assert "하단" in body and "평균" in body and "상단" in body and "현재가" in body
+    charts = at.get("plotly_chart")
+    assert len(charts) == 1, f"목표주가 차트 {len(charts)}개"
+    import json
+
+    spec = json.loads(charts[0].proto.spec)
+    assert any(d["type"] == "scatter" for d in spec["data"])
+    assert len(spec["layout"].get("shapes", [])) >= 3, "목표가 밴드 선이 없습니다"
+
+
+def test_company_dashboard_us_tab() -> None:
+    """미국 종목 탭: 헤더·점수·기관 보유·목표주가 / 지수는 제외 안내."""
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.text_input(key="query").set_value("NVDA").run()
+    _no_exception(at)
+    body = _body(at)
+    assert "NASDAQ" in body and "cd-head" in body
+    assert "재무 건전성 점수" in body
+
+    at.radio(key="cd_view").set_value("📊 수급·공시").run()
+    _no_exception(at)
+    body = _body(at)
+    assert "cd-hold" in body and "기관" in body, "기관 보유 비중 카드가 없습니다"
+    assert "국내 종목 전용" in body
+
+    idx = AppTest.from_file(APP, default_timeout=300)
+    idx.run()
+    idx.text_input(key="query").set_value("S&P 500").run()
+    _no_exception(idx)
+    assert "종목 종합 분석을 제공하지 않습니다" in _body(idx)
+    assert not idx.radio, "지수에 알약 메뉴가 붙었습니다"
 
 
 def main() -> int:
@@ -946,6 +1097,9 @@ def main() -> int:
     check("Open DART 키 실패 시 공개 검색 대체", test_dart_api_key_fallback)
     check("탭1 수급·공시·실적 섹션 렌더링", test_supply_dart_tab)
     check("탭1 미국 실적·지수 안내", test_supply_dart_us_tab)
+    check("🏢 종목 종합 모듈(미국·한국 점수·밸류·목표가)", test_company_dashboard_module)
+    check("🏢 탭1 다섯 보기 전환", test_company_dashboard_tab)
+    check("🏢 미국 종목·지수 처리", test_company_dashboard_us_tab)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()

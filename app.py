@@ -1,8 +1,12 @@
-"""종목 결론 카드 + 눌림목 반등 검색기 + 마이크로 선물 양방향 + 시장 지도 - Streamlit 모바일 앱.
+"""종목 분석(결론 카드 + 종목 종합) · 눌림목 반등 검색기 · 마이크로 선물 양방향 · 시장 지도 - Streamlit 모바일 앱.
 
 실행: streamlit run app.py
 
-탭 1(📊 종목 결론 카드): 종목명·티커를 넣으면 결론 카드 PNG를 만든다.
+탭 1(📊 종목 분석): 종목명·티커를 한 번 넣으면
+    · 종목 헤더 카드(거래소·섹터·현재가·52주 범위)
+    · 결론 카드 PNG + 참고 뉴스
+    · 알약형 세부 메뉴 5개 — 🧭 개요·점수 / 💎 밸류에이션 / 🎯 목표주가 / 📊 수급·공시 / 📑 실적
+    (개요·점수·밸류에이션·목표주가는 company_dashboard 담당)
 탭 2(🎯 눌림목 반등 검색기): 강한 종목 / 눌린 자리 / 반등 확인 세 조건으로
                        국내·미국·ETF·지수·선물 풀을 지금 훑어 후보를 찾고,
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
@@ -22,6 +26,14 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from card_generator import generate_card, pick_quote_news, suggest_filename
+import company_dashboard as cd
+from company_dashboard import (
+    CD_CACHE_SECONDS,
+    CD_CSS,
+    VIEWS as COMPANY_VIEWS,
+    DashboardError as CompanyError,
+    build_snapshot as build_company_snapshot,
+)
 from data_fetcher import DataError, get_stock, search_suggestions
 from futures_pair import SESSION_NOTE, SPREAD_NOTE, compute_pair_snapshot
 from market_map import (
@@ -71,7 +83,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-EXAMPLES = ["티와이홀딩스", "PKC", "삼성전자", "S&P 500", "나스닥", "AAPL"]
+EXAMPLES = ["삼성전자", "NVDA", "AAPL", "현대차", "S&P 500", "나스닥"]
 SCREEN_CACHE_SECONDS = 300   # 검색 결과를 이 시간 동안 재사용(같은 풀 반복 클릭 시 즉시)
 PAIR_CACHE_SECONDS = 300     # 마이크로 선물 페어 계산도 5분 재사용
 
@@ -493,6 +505,7 @@ a.sd-disc-link:hover { text-decoration: underline; }
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
+st.markdown(CD_CSS, unsafe_allow_html=True)
 
 
 # --------------------------------------------------------------------------
@@ -509,6 +522,7 @@ def build_card(query: str):
     meta = {
         "name": data.name,
         "code": data.code,
+        "symbol": data.symbol,
         "market": data.market_label,
         "kind": "지수" if data.kind == "index" else "종목",
         "source": data.source,
@@ -795,32 +809,30 @@ def _render_supply_section(meta: dict) -> None:
     )
 
 
-def _render_dart_section(meta: dict) -> None:
-    """📑 DART 공시 목록 + 분기/연간 실적 표·차트."""
-    st.markdown(_sd_sec_html("📑 DART 공시·실적", "공시 원문 링크 · 분기/연간 실적"),
-                unsafe_allow_html=True)
+def _render_disclosures_section(meta: dict) -> None:
+    """📑 DART 공시 목록만."""
+    st.markdown(_sd_sec_html("📑 주요 공시", "DART 원문 링크"), unsafe_allow_html=True)
     api_key = _dart_api_key()
     try:
-        with st.spinner("공시와 실적을 받는 중…"):
+        with st.spinner("공시를 받는 중…"):
             snap = load_dart_snapshot(meta["code"], meta["name"], api_key)
     except Exception as exc:  # noqa: BLE001
-        st.markdown(f'<div class="sd-empty">공시·실적을 받지 못했습니다 ({exc})</div>',
+        st.markdown(f'<div class="sd-empty">공시를 받지 못했습니다 ({exc})</div>',
                     unsafe_allow_html=True)
         return
 
     if snap.etf:
         st.markdown(
-            '<div class="sd-empty">ETF는 개별 기업 공시·재무제표 대상이 아니어서 수급만 보여 줍니다.</div>',
+            '<div class="sd-empty">ETF는 개별 기업 공시 대상이 아니어서 수급만 보여 줍니다.</div>',
             unsafe_allow_html=True,
         )
         return
 
-    # ---- 공시 목록
     items = snap.main_disclosures(DISC_LIMIT)
     routine = snap.routine_count()
     source = "Open DART 공식 API" if snap.official else "DART 공개 검색"
     st.markdown(
-        _sd_sub_html("주요 공시", f"{source} · 임원·지분 보고 {routine}건 접음" if routine else source),
+        _sd_sub_html("최근 공시", f"{source} · 임원·지분 보고 {routine}건 접음" if routine else source),
         unsafe_allow_html=True,
     )
     if items:
@@ -833,12 +845,32 @@ def _render_dart_section(meta: dict) -> None:
     else:
         st.markdown('<div class="sd-empty">최근 공시를 찾지 못했습니다.</div>',
                     unsafe_allow_html=True)
+    if snap.warnings:
+        st.caption(" · ".join(snap.warnings))
 
-    # ---- 실적
-    fin = snap.finance
-    if fin is not None and not fin.empty:
-        st.markdown(_sd_sub_html("실적", f"{fin.source} · 단위 {fin.unit}"),
+
+def _render_earnings_section(meta: dict, snap=None) -> None:
+    """📑 국내 종목 실적 — 분기/연간 실적 표·차트 + 연간 요약."""
+    if snap is not None:
+        st.markdown(cd.earnings_cards_html(snap), unsafe_allow_html=True)
+        table = cd.year_table_html(snap)
+        if table:
+            st.markdown(_sd_sub_html("연간 실적·배당",
+                                     "단위 " + ("원" if snap.currency == "KRW" else "USD")),
+                        unsafe_allow_html=True)
+            st.markdown(table, unsafe_allow_html=True)
+
+    st.markdown(_sd_sec_html("📈 분기·연간 손익", "매출 · 영업이익 · 영업이익률"),
+                unsafe_allow_html=True)
+    try:
+        with st.spinner("실적을 받는 중…"):
+            dart = load_dart_snapshot(meta["code"], meta["name"], "")
+    except Exception as exc:  # noqa: BLE001
+        st.markdown(f'<div class="sd-empty">실적을 받지 못했습니다 ({exc})</div>',
                     unsafe_allow_html=True)
+        return
+    fin = dart.finance
+    if fin is not None and not fin.empty:
         st.markdown(finance_table_html(fin), unsafe_allow_html=True)
         try:
             _mm_plot(build_finance_figure(fin), f"sd_fin_{meta['code']}")
@@ -854,14 +886,16 @@ def _render_dart_section(meta: dict) -> None:
         note = fin.note if fin is not None and fin.note else "실적 자료가 없습니다."
         st.markdown(f'<div class="sd-empty">분기·연간 실적을 표시하지 못했습니다. {note}</div>',
                     unsafe_allow_html=True)
+    if dart.warnings:
+        st.caption(" · ".join(dart.warnings))
 
-    if snap.warnings:
-        st.caption(" · ".join(snap.warnings))
 
-
-def _render_overseas_earnings(meta: dict) -> None:
-    """미국 종목 — Yahoo Finance 분기 실적만. 없으면 한 줄 안내."""
-    st.markdown(_sd_sec_html("📑 분기 실적", "Yahoo Finance · 억 달러"),
+def _render_overseas_earnings(meta: dict, snap=None) -> None:
+    """미국 종목 — Yahoo Finance 분기 실적. 없으면 한 줄 안내."""
+    if snap is not None:
+        st.markdown(cd.earnings_cards_html(snap), unsafe_allow_html=True)
+        st.markdown(cd.dividend_html(snap), unsafe_allow_html=True)
+    st.markdown(_sd_sec_html("📈 분기·연간 실적", "Yahoo Finance · 억 달러"),
                 unsafe_allow_html=True)
     try:
         with st.spinner("실적을 받는 중…"):
@@ -893,26 +927,125 @@ def _render_overseas_earnings(meta: dict) -> None:
         st.caption(" · ".join(snap.warnings))
 
 
-def render_supply_and_dart(meta: dict) -> None:
-    """결론 카드 아래에 수급 → DART 공시·실적 섹션을 이어 붙인다."""
+# --------------------------------------------------------------------------
+# 탭 1: 종목 분석 — 헤더 + 결론 카드 + 종합 분석(개요·밸류에이션·목표주가·수급·실적)
+# --------------------------------------------------------------------------
+@st.cache_data(ttl=CD_CACHE_SECONDS, max_entries=60, show_spinner=False)
+def load_company_snapshot(market: str, code: str, name: str, symbol: str):
+    """종목 종합 스냅샷 — 실패하면 화면에 보여 줄 오류 문구(str)를 준다."""
+    try:
+        return build_company_snapshot({
+            "market": market, "code": code, "name": name,
+            "symbol": symbol, "kind": "종목",
+        })
+    except CompanyError as exc:
+        return str(exc)
+    except Exception as exc:  # noqa: BLE001
+        return f"종합 분석 자료를 받지 못했습니다 ({exc.__class__.__name__})"
+
+
+def _company_snapshot(meta: dict):
+    """지수는 대상이 아니다. 실패하면 None."""
+    if meta.get("kind") == "지수":
+        return None
+    with st.spinner("재무·밸류에이션을 받는 중…"):
+        return load_company_snapshot(
+            str(meta.get("market") or ""), str(meta.get("code") or ""),
+            str(meta.get("name") or ""), str(meta.get("symbol") or meta.get("code") or ""),
+        )
+
+
+def _render_company_panel(meta: dict, company) -> None:
+    """알약형 세부 메뉴 5개 — 한 종목을 한 번만 검색해 나눠 본다."""
     st.markdown('<hr class="sep">', unsafe_allow_html=True)
     if meta.get("kind") == "지수":
         st.markdown(
-            '<div class="sd-empty">📊 외국인·기관 수급과 📑 DART 공시·실적은 개별 종목 기능입니다. '
-            '지수는 제공하지 않습니다.</div>',
+            '<div class="cd-empty">지수는 기업 재무제표가 없어 종목 종합 분석을 제공하지 않습니다. '
+            '개별 종목을 넣어 보세요.</div>',
             unsafe_allow_html=True,
         )
         return
-    if meta.get("market") != "한국":
-        _render_overseas_earnings(meta)
+    if not isinstance(company, cd.CompanySnapshot):
+        st.markdown(
+            f'<div class="cd-empty">🏢 종목 종합 분석을 띄우지 못했습니다: {company}</div>',
+            unsafe_allow_html=True,
+        )
         return
-    if meta.get("code"):
-        _render_supply_section(meta)
-        _render_dart_section(meta)
+
+    view = st.radio(
+        "세부 보기", COMPANY_VIEWS, horizontal=True, key="cd_view",
+        label_visibility="collapsed",
+    )
+    _render_company_view(meta, company, view)
+    if company.warnings:
+        st.caption(" · ".join(company.warnings))
+
+
+def _render_company_view(meta: dict, snap, view: str) -> None:
+    """세부 메뉴 하나를 그린다."""
+    if view == COMPANY_VIEWS[0]:          # 🧭 개요·점수
+        st.markdown(cd.score_html(snap), unsafe_allow_html=True)
+        st.markdown(cd.metric_cards_html(snap), unsafe_allow_html=True)
+        st.markdown(
+            '<div class="cd-note">점수는 공개 재무제표 지표(ROE·영업이익률·성장률·부채비율·'
+            '유동비율·배당)를 0~100으로 환산한 참고값입니다. 투자 권유가 아닙니다.</div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    if view == COMPANY_VIEWS[1]:          # 💎 밸류에이션
+        st.markdown(cd.valuation_cards_html(snap), unsafe_allow_html=True)
+        st.markdown(cd.position_rows_html(snap), unsafe_allow_html=True)
+        fig = cd.build_pe_history_figure(snap)
+        if fig is not None:
+            _mm_plot(fig, f"cd_pe_{snap.code}")
+            st.markdown(
+                '<div class="cd-note">과거 PER은 Yahoo가 계산한 시점별 TTM PER입니다. '
+                '업종 중앙값은 공개된 대표 종목들의 PER 중간값입니다. '
+                '낮음·적정·높음은 전체 구간에서의 백분위(33%·67% 기준)입니다.</div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                '<div class="cd-note">과거 PER 시계열이 짧아 차트는 생략했습니다.</div>',
+                unsafe_allow_html=True,
+            )
+        return
+
+    if view == COMPANY_VIEWS[2]:          # 🎯 목표주가
+        st.markdown(cd.target_html(snap), unsafe_allow_html=True)
+        fig = cd.build_target_band_figure(snap)
+        if fig is not None:
+            _mm_plot(fig, f"cd_tb_{snap.code}")
+        st.markdown(
+            '<div class="cd-note">점선이 애널리스트 목표주가(상단·평균·하단), 회색 선이 최근 '
+            '12개월 종가입니다. 목표주가는 증권사 의견이지 보장된 가격이 아닙니다.</div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    if view == COMPANY_VIEWS[3]:          # 📊 수급·공시
+        if meta.get("market") == "한국":
+            _render_supply_section(meta)
+            _render_disclosures_section(meta)
+        else:
+            st.markdown(cd.holders_html(snap), unsafe_allow_html=True)
+            st.markdown(
+                '<div class="cd-empty">외국인·기관 수급과 DART 공시는 국내 종목 전용입니다. '
+                '미국 종목은 Yahoo Finance의 기관·내부자 보유 비중을 보여 줍니다.</div>',
+                unsafe_allow_html=True,
+            )
+        return
+
+    # 📑 실적
+    if meta.get("market") == "한국":
+        _render_earnings_section(meta, snap)
+    else:
+        _render_overseas_earnings(meta, snap)
 
 
 # --------------------------------------------------------------------------
-# 탭 1: 종목 결론 카드 (기존 기능)
+# 탭 1 입력·카드
 # --------------------------------------------------------------------------
 def render_card_tab() -> None:
     # 예시 칩을 누르면 다음 실행에서 입력창 값을 바꾼다
@@ -920,9 +1053,9 @@ def render_card_tab() -> None:
         st.session_state["query"] = st.session_state.pop("pending_query")
 
     st.markdown(
-        '<div class="app-sub">종목명이나 티커를 넣으면 <b>오늘 종가 기준 결론 카드</b>와 '
-        '<b>최근 주요 뉴스</b>를 만들어 PNG로 저장할 수 있습니다. '
-        '예: 티와이홀딩스 · PKC · 삼성전자 · S&amp;P 500 · AAPL</div>',
+        '<div class="app-sub">종목명이나 티커를 한 번만 넣으면 <b>결론 카드</b>와 함께 '
+        '<b>재무 점수 · 밸류에이션 · 목표주가 · 수급·공시 · 실적</b>을 한 화면에서 봅니다. '
+        '예: 삼성전자 · NVDA · AAPL · 현대차</div>',
         unsafe_allow_html=True,
     )
 
@@ -941,16 +1074,19 @@ def render_card_tab() -> None:
                     st.session_state["pending_query"] = label
                     st.rerun()
 
-    submitted = st.button("카드 만들기", type="primary", width="stretch", key="card_submit")
-    should_generate = bool(query.strip()) and (
-        submitted or query != st.session_state.get("shown_query")
-    )
-
-    if not should_generate:
-        st.info("종목명이나 티커를 입력하고 **카드 만들기**를 누르세요. 위 예시를 눌러도 바로 만들어집니다.")
+    submitted = st.button("분석하기", type="primary", width="stretch", key="card_submit")
+    # 알약 메뉴·DART 키 입력 같은 위젯을 만져도 결과가 사라지지 않게,
+    # 한 번 분석한 검색어는 세션에 남겨 두고 같은 종목이면 그대로 다시 그린다.
+    shown = st.session_state.get("shown_query")
+    if not query.strip():
+        st.info("종목명이나 티커를 입력하고 **분석하기**를 누르세요. 위 예시를 눌러도 바로 실행됩니다.")
+        return
+    if submitted or shown != query:
+        st.session_state["shown_query"] = query
+    elif not shown:
+        st.info("종목명이나 티커를 입력하고 **분석하기**를 누르세요. 위 예시를 눌러도 바로 실행됩니다.")
         return
 
-    st.session_state["shown_query"] = query
     with st.spinner("일봉 데이터를 받아 카드를 만드는 중…"):
         try:
             png, meta = build_card(query.strip())
@@ -973,6 +1109,12 @@ def render_card_tab() -> None:
         f'출처 {meta["source"]} (일봉 {meta["bars"]}개)</div>',
         unsafe_allow_html=True,
     )
+
+    # ---- 종목 종합 스냅샷 (개요·밸류에이션·목표주가용)
+    company = _company_snapshot(meta)
+    if isinstance(company, cd.CompanySnapshot):
+        st.markdown(cd.header_html(company), unsafe_allow_html=True)
+
     st.image(png, width="stretch")
     st.download_button(
         "PNG 다운로드",
@@ -1003,8 +1145,8 @@ def render_card_tab() -> None:
             feeds = "·".join(meta.get("news_feeds") or [])
             st.caption(f"제목을 누르면 기사로 이동합니다. 출처: {feeds}. 인용은 제목 수준이며 기사 내용을 요약하지 않습니다.")
 
-    # ---- 📊 외국인·기관 수급 · 📑 DART 공시·실적
-    render_supply_and_dart(meta)
+    # ---- 🏢 종목 종합 — 알약형 세부 메뉴 5개
+    _render_company_panel(meta, company)
 
     st.markdown('<hr class="sep">', unsafe_allow_html=True)
     with st.expander("카드에 담긴 지표 설명"):
@@ -1695,13 +1837,13 @@ def render_market_map_tab() -> None:
 # 화면
 # --------------------------------------------------------------------------
 st.markdown(
-    '<div class="app-head"><span class="app-title">📈 종목 결론 카드</span>'
+    '<div class="app-head"><span class="app-title">📈 종목 분석</span>'
     '<span class="app-tag">STOCK CARD</span></div>',
     unsafe_allow_html=True,
 )
 
 tab_card, tab_screener, tab_pair, tab_map = st.tabs(
-    ["📊 종목 결론 카드", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도"]
+    ["📊 종목 분석", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도"]
 )
 with tab_card:
     render_card_tab()
@@ -1714,6 +1856,8 @@ with tab_map:
 
 st.markdown(
     '<div class="foot">국내 주식·ETF는 네이버 금융, 해외 주식·지수는 Yahoo Finance 일봉을 사용하고, '
+    '종목 종합의 재무 점수·밸류에이션·목표주가는 네이버 금융(국내)과 Yahoo Finance(해외)의 '
+    '공개 지표·애널리스트 컨센서스를 조합해 계산한 참고값이며, '
     '수급(외국인·기관 순매수)은 네이버 금융 투자자별 매매 동향, 공시는 DART 공개 검색(dart.fss.or.kr), '
     '국내 실적은 네이버 금융 요약 재무(키를 넣으면 Open DART 정기보고서), 미국 실적은 Yahoo Finance, '
     'PER·EPS는 네이버 금융·Yahoo Finance에서 가져옵니다. 뉴스는 Google News·네이버 금융·Yahoo Finance에서 가져옵니다. '
