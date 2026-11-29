@@ -1,9 +1,9 @@
-"""Streamlit AppTest 점검 — 세 탭이 예외 없이 동작하는지 확인한다.
+"""Streamlit AppTest 점검 — 네 탭이 예외 없이 동작하는지 확인한다.
 
 실행:  python tests/check_app.py
 
 확인 항목
-  1) 앱 첫 로드: 예외 없음, 세 탭(카드·검색기·마이크로 선물 양방향), 검색기는 안내 문구만(자동 검색 없음)
+  1) 앱 첫 로드: 예외 없음, 네 탭(카드·검색기·마이크로 선물·시장 지도), 검색기는 안내 문구만(자동 검색 없음)
   2) 종목 결론 카드 탭: 종목 입력 -> 카드 PNG + 다운로드 버튼 생성
   3) 눌림목 반등 검색기 탭: 풀 선택 -> 검색 -> 결과 목록(⭐·3/3·2/3) 렌더링
   4) 결과의 '카드 보기' 버튼 -> 해당 종목 카드 PNG + 다운로드 버튼 생성
@@ -18,6 +18,9 @@
  13) ⭐ 섹션 레이아웃(가짜 데이터): 3/3 목록보다 위, 중복 없음, 카드 보기 버튼
  14) 핵심 조건 판정 기준 일관성(실제 결과 전수)
  15) 실시간 차트 위젯: 트레이딩뷰 Advanced Chart 임베드 설정 + 심볼 전환 + 범례·거래량(hide_legend·hide_volume) 숨김
+ 16) 시장 지도 모듈: 미국·한국 지수/섹터/대표주 수집, 히트맵·RS 지도 생성(좌표·색 범위·호버)
+ 17) 시장 지도 탭: 그리기 버튼 -> 지수 스트립·히트맵·RS 지도·주도 섹터 카드 렌더링, 기준 전환
+ 18) 시장 지도 분류: 모든 섹터가 네 사분면 중 하나에만 속하고 라벨이 맞는지
 """
 
 from __future__ import annotations
@@ -54,7 +57,9 @@ from screener import (  # noqa: E402
 )
 
 APP = str(ROOT / "app.py")
-TAB_LABELS = ["📊 종목 결론 카드", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향"]
+TAB_LABELS = [
+    "📊 종목 결론 카드", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도",
+]
 failures: list[str] = []
 
 
@@ -97,10 +102,12 @@ def test_initial_load() -> None:
     at.run()
     _no_exception(at)
     labels = [t.label for t in at.tabs]
-    assert labels[:3] == TAB_LABELS, f"탭 구성이 다릅니다: {labels[:3]}"
+    assert labels[:4] == TAB_LABELS, f"탭 구성이 다릅니다: {labels[:4]}"
     assert "screen_state" not in at.session_state, "첫 로드에 검색이 자동 실행됐습니다"
     assert "fp_state" not in at.session_state, "첫 로드에 페어 계산이 자동 실행됐습니다"
+    assert "mm_state" not in at.session_state, "첫 로드에 시장 지도가 자동 실행됐습니다"
     assert len(at.image) == 0, f"첫 로드에 이미지 {len(at.image)}장이 그려졌습니다"
+    assert len(at.get("plotly_chart")) == 0, "첫 로드에 지도 차트가 그려졌습니다"
     assert any("지금 조건 검색하기" in str(i.value) for i in at.info), "검색기 안내 문구 없음"
     assert at.checkbox(key="scr_only_volume").value is False, "거래량 필터 체크박스 없음"
     assert at.checkbox(key="scr_only_ma200").value is False, "200일선 필터 체크박스 없음"
@@ -575,9 +582,163 @@ def test_all_pools_fetch() -> None:
               f"최고 {best[0].name} {best[0].passed}/3")
 
 
+def test_market_map_module() -> None:
+    """시장 지도 데이터 수집 + 히트맵/RS 지도 생성 검증(미국·한국)."""
+    import math
+
+    from market_map import (
+        MARKET_KR,
+        MARKET_US,
+        METRIC_3M,
+        METRIC_1M,
+        METRIC_LABELS,
+        METRIC_TODAY,
+        QUADRANT_BY_KEY,
+        build_heatmap_figure,
+        build_rs_map_figure,
+        collect_market,
+        index_rows,
+        leader_cards,
+        stock_count,
+    )
+
+    expect = {MARKET_US: (11, 5, 25, 35), MARKET_KR: (9, 3, 25, 35)}
+    for market, (n_sectors, n_indices, lo, hi) in expect.items():
+        snap = collect_market(market)
+        assert snap.ok_count >= lo, f"{market}: 값이 있는 종목 {snap.ok_count}개"
+        assert stock_count(market) <= hi, f"{market}: 종목 {stock_count(market)}개(25~35 유지)"
+        assert len(snap.sectors) == n_sectors, f"{market}: 섹터 {len(snap.sectors)}개"
+        assert len(snap.indices) == n_indices, f"{market}: 지수 {len(snap.indices)}개"
+        assert snap.asof is not None, f"{market}: 기준일 없음"
+
+        rows = index_rows(snap)
+        assert len(rows) == n_indices
+        for row in rows:
+            assert row["price"] != "-" and row["change"] != "-", f"{market} 지수 {row}"
+            assert row["trend"] in {"상승 추세", "반등", "횡보", "조정", "약세"}, row
+
+        # 히트맵: 섹터 묶음 + 종목, 색 범위가 0을 가운데 둔다
+        for metric in METRIC_LABELS:
+            fig = build_heatmap_figure(snap, metric, width=390, height=560)
+            trace = fig.data[0]
+            assert trace.type == "treemap"
+            sector_nodes = [p for p in trace.parents if p == ""]
+            assert len(sector_nodes) == len(snap.sectors)
+            assert len(trace.labels) == len(snap.sectors) + snap.ok_count
+            assert trace.branchvalues == "total"
+            bars = [t for t in fig.data if getattr(t.marker, "showscale", False)]
+            assert len(bars) == 1, "색 범례 트레이스가 하나여야 합니다"
+            cmin, cmax = bars[0].marker.cmin, bars[0].marker.cmax
+            assert cmin == -cmax and cmin < 0, "색 범례가 0을 가운데 두지 않습니다"
+            assert bars[0].marker.colorscale is not None
+            # 모든 칸이 색을 갖고, 0보다 큰 값은 붉은 계열, 작은 값은 푸른 계열인가
+            assert len(trace.marker.colors) == len(trace.labels)
+            # 칸 크기는 양수이고 섹터 값이 자식 합과 같아야 한다
+            values = list(trace.values)
+            assert all(v > 0 for v in values)
+            for idx, label in enumerate(trace.labels):
+                if trace.parents[idx] == "":
+                    child_sum = sum(values[j] for j, p in enumerate(trace.parents)
+                                     if p == trace.ids[idx])
+                    assert math.isclose(child_sum, values[idx], rel_tol=1e-6), label
+            # 호버에 이름·섹터·등락률이 들어간다
+            hover = " ".join(str(h) for h in trace.hovertext)
+            assert "오늘" in hover and "3개월" in hover, "호버 정보가 부족합니다"
+
+        # RS 지도: 좌표가 초과수익(%p)이고 4분면 이름표가 있다
+        rs = build_rs_map_figure(snap)
+        assert len(rs.data) >= 1
+        points = []
+        for trace in rs.data:
+            points.extend(zip(trace.x, trace.y))
+        assert len(points) == len(snap.sectors), f"버블 {len(points)}개(섹터 {len(snap.sectors)}개)"
+        texts = " ".join(str(a.text) for a in rs.layout.annotations)
+        for quad in QUADRANT_BY_KEY.values():
+            assert quad["label"] in texts, f"{quad['label']} 이름표가 없습니다"
+        assert "20거래일" in str(rs.layout.xaxis.title.text)
+        assert "60일" in str(rs.layout.yaxis.title.text)
+
+        # 요약 카드
+        cards = leader_cards(snap, top_n=4)
+        assert 1 <= len(cards) <= 4
+        for card in cards:
+            assert card.quadrant_label in {q["label"] for q in QUADRANT_BY_KEY.values()}
+            assert 1 <= len(card.members) <= 3, "대표주 3종목까지"
+            assert card.rel20_text.endswith("%p") and card.rel60_text.endswith("%p")
+        scores = [c.rel20 * 0.4 + c.rel60 * 0.6 for c in cards]
+        assert scores == sorted(scores, reverse=True), "주도 섹터가 초과성과 순서가 아닙니다"
+        print(f"     · {market}: {snap.ok_count}종목 · {len(snap.sectors)}섹터 · "
+              f"{snap.elapsed:.1f}초 · 주도 {cards[0].name} "
+              f"({cards[0].rel20_text}/{cards[0].rel60_text})")
+
+    assert METRIC_TODAY != METRIC_1M != METRIC_3M
+
+
+def test_market_map_tab() -> None:
+    """시장 지도 탭: 버튼 -> 지수 스트립·히트맵·RS 지도·주도 카드, 기준 전환."""
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    _no_exception(at)
+    at.button(key="mm_load").click().run()
+    _no_exception(at)
+
+    charts = at.get("plotly_chart")
+    assert len(charts) == 2, f"지도 차트 {len(charts)}개(히트맵·RS 2개 기대)"
+    body = " ".join(str(m.value) for m in at.markdown)
+    for token in ("주요 지수", "히트맵", "RS 지도", "주도 섹터", "mm-idx", "mm-lead",
+                  "기준지수 대비 단기"):
+        assert token in body, f"화면에 '{token}' 없음"
+    assert "mm-legend" in body, "사분면 범례가 없습니다"
+    assert body.count('class="mm-idx"') == len(at.session_state["mm_state"]["snap"].indices)
+
+    import json
+
+    specs = [json.loads(c.proto.spec) for c in charts]
+    kinds = {spec["data"][0]["type"] for spec in specs}
+    assert kinds == {"treemap", "scatter"}, kinds
+
+    # 기준을 3개월로 바꾸면 다시 조회하지 않고 차트가 갈아입는다
+    snap_before = at.session_state["mm_state"]["snap"]
+    at.selectbox(key="mm_metric").set_value("3m").run()
+    _no_exception(at)
+    assert at.session_state["mm_state"]["snap"] is snap_before, "기준 변경에 재조회가 일어났습니다"
+    heat = json.loads(at.get("plotly_chart")[0].proto.spec)
+    bars = [d for d in heat["data"] if d.get("marker", {}).get("showscale")]
+    assert len(bars) == 1
+    assert "3개월" in bars[0]["marker"]["colorbar"]["title"]["text"]
+
+    # 시장을 바꾸면 다시 그리라고 안내한다(자동 재조회는 안 함)
+    at.selectbox(key="mm_market").set_value("kr").run()
+    _no_exception(at)
+    infos = [str(i.value) for i in at.info]
+    assert any("시장을 바꿨습니다" in text for text in infos), infos
+
+
+def test_market_map_quadrants() -> None:
+    """모든 섹터가 네 사분면 중 하나에만 속하고, 분류가 부호와 맞는지."""
+    from market_map import MARKET_KR, MARKET_US, QUADRANT_BY_KEY, collect_market
+
+    for market in (MARKET_US, MARKET_KR):
+        snap = collect_market(market)
+        for sector in snap.sectors:
+            expected = {
+                (True, True): "leader", (False, True): "rising",
+                (True, False): "rebound", (False, False): "weak",
+            }[(sector.rel20 >= 0, sector.rel60 >= 0)]
+            assert sector.quadrant == expected, f"{sector.name} {sector.quadrant} 기대 {expected}"
+            assert sector.quadrant in QUADRANT_BY_KEY
+            # 섹터 값이 구성 종목 평균 또는 ETF와 연결돼 있는지
+            assert sector.members, f"{sector.name} 구성 종목 없음"
+            assert sector.basis, f"{sector.name} 계산 근거 없음"
+        # 기준지수 대비 = 섹터 수익률 - 기준지수 수익률
+        for sector in snap.sectors:
+            assert abs(sector.rel20 - (sector.ret20 - snap.benchmark_ret20)) < 1e-9
+            assert abs(sector.rel60 - (sector.ret60 - snap.benchmark_ret60)) < 1e-9
+
+
 def main() -> int:
     print("Streamlit AppTest 점검 시작")
-    check("앱 첫 로드(세 탭·자동 실행 없음)", test_initial_load)
+    check("앱 첫 로드(네 탭·자동 실행 없음)", test_initial_load)
     check("종목 결론 카드 탭", test_card_tab)
     check("눌림목 반등 검색기 탭", test_screener_tab)
     check("검색기 → 카드 보기", test_card_from_screener)
@@ -593,6 +754,9 @@ def main() -> int:
     check("실시간 차트 위젯(트레이딩뷰 임베드·심볼 전환·범례·거래량 숨김)", test_live_chart_widget)
     check("마이크로 선물 별칭 해석", test_micro_aliases)
     check("마이크로 별칭으로 카드 생성", test_card_from_micro_alias)
+    check("시장 지도 모듈(지수·섹터·히트맵·RS)", test_market_map_module)
+    check("시장 지도 탭 렌더링·기준 전환", test_market_map_tab)
+    check("시장 지도 사분면 분류", test_market_map_quadrants)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()
