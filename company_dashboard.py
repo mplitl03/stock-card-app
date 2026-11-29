@@ -50,6 +50,7 @@ FONT = "system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-s
 
 CD_CACHE_SECONDS = 600
 FORMAT_VERSION = "cd-1"     # 점수·표시 규칙이 바뀌면 캐시 키도 바뀐다
+EOK_WON = 1e8               # 1억원 — 네이버 /finance/annual 손익 금액 단위
 
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
@@ -458,7 +459,13 @@ def _naver_infos(payload: Dict[str, Any]) -> Dict[str, str]:
 
 @dataclass
 class YearPoint:
-    """연간 실적 한 해 (한국: 네이버 금융 재무, 미국: Yahoo)."""
+    """연간 실적 한 해 (한국: 네이버 금융 재무, 미국: Yahoo).
+
+    금액 단위: revenue·op_profit·net_income은 화면·시총과 같은 **원(KRW)/달러(USD)** 단위다.
+    네이버 `/finance/annual`은 손익 금액을 **억원**으로 주므로(2026-11-29 현대차 화면에서
+    1,862,545억원이 '0억원'으로 찍힌 사고) 파싱할 때 원으로 환산해 담는다.
+    EPS·BPS·DPS는 원, op_margin·roe·debt_ratio·current_ratio·per·pbr은 % 또는 배다.
+    """
 
     year: int
     label: str
@@ -484,7 +491,15 @@ class YearPoint:
 
 
 def naver_annual_points(code: str) -> List[YearPoint]:
-    """네이버 금융 annual 재무 -> 연간 포인트(오래된 순). 실패하면 []."""
+    """네이버 금융 annual 재무 -> 연간 포인트(오래된 순). 실패하면 [].
+
+    ⚠️ 네이버 `/finance/annual`의 행마다 단위가 다르다.
+      · 매출액·영업이익·당기순이익: **억원**  → YearPoint에는 원으로 환산해 담는다
+      · EPS·BPS·주당배당금: 원 그대로
+      · 영업이익률·ROE·부채비율·당좌비율·PER·PBR: % 또는 배 그대로
+    금액을 억원인 채로 두면 fmt_money()가 또 1e8로 나누어 '0억원'이 된다
+    (2026-11-29 사용자 화면: 현대차 2025년 매출 1,862,545억원 -> 0억원).
+    """
     key = f"naver:annual:{code}"
     cached = _cache_get(key)
     if cached is not None:
@@ -501,6 +516,11 @@ def naver_annual_points(code: str) -> List[YearPoint]:
     def cell(title: str, key_: str) -> Optional[float]:
         return _num((by_title.get(title) or {}).get(key_, {}).get("value"))
 
+    def money(title: str, key_: str) -> Optional[float]:
+        """억원으로 오는 손익 금액 -> 원."""
+        value = cell(title, key_)
+        return None if value is None else value * EOK_WON
+
     out: List[YearPoint] = []
     for title in titles:
         key_ = str(title.get("key") or "")
@@ -510,15 +530,16 @@ def naver_annual_points(code: str) -> List[YearPoint]:
         year_text = re.match(r"(\d{4})", label)
         if not year_text:
             continue
-        revenue = cell("매출액", key_) or cell("영업수익", key_) or cell("수익(매출액)", key_)
-        if revenue is None and cell("영업이익", key_) is None:
+        revenue = money("매출액", key_) or money("영업수익", key_) or money("수익(매출액)", key_)
+        op_profit = money("영업이익", key_)
+        if revenue is None and op_profit is None:
             continue
         out.append(YearPoint(
             year=int(year_text.group(1)),
             label=label,
             revenue=revenue,
-            op_profit=cell("영업이익", key_),
-            net_income=cell("당기순이익", key_),
+            op_profit=op_profit,
+            net_income=money("당기순이익", key_),
             op_margin=cell("영업이익률", key_),
             roe=cell("ROE", key_),
             debt_ratio=cell("부채비율", key_),
