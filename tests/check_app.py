@@ -34,6 +34,7 @@
 
 from __future__ import annotations
 
+import ast
 import sys
 import traceback
 from datetime import date
@@ -87,6 +88,34 @@ def check(name: str, fn) -> None:
 def _no_exception(at: AppTest) -> None:
     if at.exception:
         raise AssertionError("; ".join(str(e.value) for e in at.exception))
+    _guard_markdown(at)
+
+
+# --------------------------------------------------------------------------
+# 🧱 HTML 들여쓰기 가드 — Markdown 코드 블록(<pre><code>) 노출 방지
+#   Markdown은 줄 앞 공백이 4칸 이상인 줄을 코드 블록으로 읽는다. 그래서
+#   st.markdown(unsafe_allow_html=True)에 그런 줄이 섞이면 <div class=...>
+#   태그가 글자 그대로 화면에 찍힌다(2026-11-29 cd-range 블록 사고).
+# --------------------------------------------------------------------------
+def _code_block_lines(text: str) -> list[str]:
+    """줄 앞 공백 4칸 이상인 줄(= 코드 블록 유발 패턴) 목록."""
+    return [line for line in str(text or "").split("\n")
+            if len(line) - len(line.lstrip(" \t")) >= 4]
+
+
+def _no_code_block(text: str, where: str) -> None:
+    bad = _code_block_lines(text)
+    if bad:
+        sample = " | ".join(line.strip()[:70] for line in bad[:3])
+        raise AssertionError(
+            f"{where}: 줄 앞 4칸 이상 들여쓰기 {len(bad)}줄 → Markdown 코드 블록으로 노출됩니다 ({sample})"
+        )
+
+
+def _guard_markdown(at: AppTest) -> None:
+    """화면에 그려진 모든 마크다운(HTML 포함) 본문을 검사한다."""
+    for i, element in enumerate(at.markdown):
+        _no_code_block(element.value, f"마크다운 #{i}")
 
 
 def _iframe_docs(at: AppTest) -> list[str]:
@@ -1070,6 +1099,148 @@ def test_company_dashboard_us_tab() -> None:
     assert not idx.radio, "지수에 알약 메뉴가 붙었습니다"
 
 
+def _fake_snapshot() -> cd.CompanySnapshot:
+    """네트워크 없이 HTML 조각 전수 점검용 가짜 스냅샷(한국 종목 형태)."""
+    years = [
+        cd.YearPoint(year=2023, label="2023.12", revenue=258_935_494_000_000,
+                     op_profit=6_567_000_000_000, net_income=15_487_100_000_000,
+                     eps=2313, per=33.4, dps=361, roe=4.1, debt_ratio=25.7),
+        cd.YearPoint(year=2024, label="2024.12", revenue=300_870_903_000_000,
+                     op_profit=32_725_700_000_000, net_income=34_451_400_000_000,
+                     eps=5117, per=10.4, dps=1416, roe=9.0, debt_ratio=24.4),
+    ]
+    score = cd.ScoreCard(
+        total=72.4, grade=cd._grade(72.4), scored=4, note="부채비율·유동비율 양호",
+        items=[
+            cd.ScoreItem("profit", "💰", "수익성", 78.0, "ROE 9.0% · 영업이익률 10.9%", 0.30),
+            cd.ScoreItem("growth", "📈", "성장성", 64.0, "매출 +16.2%", 0.25),
+            cd.ScoreItem("safety", "🛡️", "안정성", 81.0, "부채비율 24.4% · 유동비율 258%", 0.25),
+            cd.ScoreItem("return", "🎁", "주주환원", None, "자료 없음", 0.20),
+        ],
+    )
+    target = cd.TargetConsensus(
+        mean=105_000, high=130_000, low=80_000, count=12, opinion="매수",
+        source="네이버 금융", asof="2026-11-27",
+        brokers=[cd.Opinion(broker="미래에셋", date=date(2026, 11, 27), target=110_000, opinion="Buy"),
+                 cd.Opinion(broker="KB증권", date=date(2026, 11, 26), target=100_000, opinion="Hold")],
+    )
+    return cd.CompanySnapshot(
+        market="KR", code="005930", name="삼성전자", currency="KRW", exchange="KOSPI",
+        sector="전기전자", industry="반도체", price=179_500, change_pct=4.79,
+        prev_close=171_300, high52=220_000, low52=99_000, market_cap=1_049_407_000_000_000,
+        volume=12_345_678, per=35.1, forward_per=9.8, pbr=1.9, roe=9.0, eps=5117, bps=94_000,
+        dividend_yield=0.79, dividend_per_share=1416, payout_ratio=27.7, ex_dividend="2026-06-30",
+        ev_ebitda=3.2, beta=1.1, op_margin=10.9, net_margin=11.5, revenue_growth=16.2,
+        earnings_growth=122.5, debt_ratio=24.4, current_ratio=258.4, years=years,
+        pe_position=41.0, pbr_position=63.0, peer_position=22.0, peer_median_per=18.4,
+        peer_label="반도체 6종목", peer_count=6,
+        peer_rows=[("SK하이닉스", 8.1), ("DB하이텍", 12.0)],
+        score=score, target=target, institutions_pct=41.2, insiders_pct=1.3,
+        asof="2026-11-27",
+    )
+
+
+def test_html_indent_guard_unit() -> None:
+    """clean_html — 사고 화면(cd-range) 재현·정리·예외 처리."""
+    from html_util import clean_html, has_code_block_indent
+
+    broken = ('\n    <div class="cd-range">\n'
+              '      <div class="cd-range-top">\n'
+              '        <span class="cd-range-pct">현재 28%</span>\n'
+              '      </div>\n'
+              '    </div>')
+    assert has_code_block_indent(broken), "4칸 들여쓰기를 잡지 못했습니다"
+    fixed = clean_html(broken)
+    assert not has_code_block_indent(fixed), fixed
+    assert fixed.split("\n")[1].startswith('<div class="cd-range">'), fixed
+    assert "<pre" not in fixed and "<code" not in fixed
+
+    # 탭 들여쓰기도 코드 블록을 만든다
+    assert not has_code_block_indent(clean_html("\n\t<div>\n\t\t<b>x</b>\n\n</div>"))
+
+    # 1~3칸은 코드 블록이 아니므로 그대로 둔다
+    gentle = "\n <div>\n   <b>x</b>\n </div>"
+    assert clean_html(gentle) == gentle
+
+    # HTML이 아닌 문자열은 건드리지 않는다
+    assert clean_html("    plain text") == "    plain text"
+    assert clean_html("") == ""
+
+
+def test_html_indent_guard_sources() -> None:
+    """소스 전수: HTML은 md() 한 곳으로만 st.markdown에 들어간다."""
+    import re
+
+    app_src = (ROOT / "app.py").read_text()
+    assert "st.markdown(clean_html(html), unsafe_allow_html=True)" in app_src, \
+        "md()가 clean_html을 거치지 않습니다"
+
+    tree = ast.parse(app_src)
+    raw_calls = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if (isinstance(func, ast.Attribute) and func.attr == "markdown"
+                and isinstance(func.value, ast.Name) and func.value.id == "st"
+                and any(k.arg == "unsafe_allow_html" for k in node.keywords)):
+            raw_calls.append(node.lineno)
+    assert len(raw_calls) == 1, \
+        f"md() 밖에서 HTML을 직접 st.markdown에 넘깁니다: 줄 {raw_calls}"
+
+    # 들여쓰기 방지 래퍼가 모듈 HTML 조각에도 걸려 있는지
+    cd_src = (ROOT / "company_dashboard.py").read_text()
+    producers = re.findall(r"^def ([a-z_]+_html)\(", cd_src, flags=re.M)
+    assert producers, "company_dashboard HTML 함수를 찾지 못했습니다"
+    for name in producers:
+        body = cd_src.split(f"def {name}(", 1)[1].split("\ndef ", 1)[0]
+        assert "clean_html" in body, f"{name}이 clean_html을 거치지 않습니다"
+
+
+def test_html_indent_guard_module_html() -> None:
+    """종합 분석 HTML 조각을 실제로 만들어 코드 블록 유발 들여쓰기가 없는지."""
+    snap = _fake_snapshot()
+    pieces = {
+        "header_html": cd.header_html(snap),
+        "score_html": cd.score_html(snap),
+        "metric_cards_html": cd.metric_cards_html(snap),
+        "position_rows_html": cd.position_rows_html(snap),
+        "valuation_cards_html": cd.valuation_cards_html(snap),
+        "target_html": cd.target_html(snap),
+        "earnings_cards_html": cd.earnings_cards_html(snap),
+        "dividend_html": cd.dividend_html(snap),
+        "holders_html": cd.holders_html(snap),
+        "year_table_html": cd.year_table_html(snap),
+        "gauge_html": cd.gauge_html(41.0),
+        "gauge_html(None)": cd.gauge_html(None),
+    }
+    for name, html in pieces.items():
+        assert html, f"{name}가 빈 문자열입니다"
+        _no_code_block(html, name)
+    assert "cd-range" in pieces["header_html"], "52주 범위 블록이 사라졌습니다"
+    assert "52주" in pieces["header_html"]
+
+
+def test_html_indent_guard_card_tab() -> None:
+    """실제 앱 탭1 렌더링: 화면의 모든 마크다운에 4칸 들여쓰기가 없다."""
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.text_input(key="query").set_value("삼성전자").run()
+    _no_exception(at)
+    body = _body(at)
+    assert "cd-range" in body, "52주 범위 블록이 화면에 없습니다"
+    assert "cd-head" in body and "52주 최저" in body
+
+    # 원시 태그가 코드 블록으로 감싸여 노출되는지(= 사고 화면) 직접 확인
+    for markdown in at.markdown:
+        text = str(markdown.value)
+        if "<div class=\"cd-range\"" in text:
+            assert not _code_block_lines(text), "cd-range가 코드 블록 들여쓰기로 들어갔습니다"
+            break
+    else:
+        raise AssertionError("cd-range HTML을 화면에서 찾지 못했습니다")
+
+
 def main() -> int:
     print("Streamlit AppTest 점검 시작")
     check("앱 첫 로드(네 탭·자동 실행 없음)", test_initial_load)
@@ -1100,6 +1271,10 @@ def main() -> int:
     check("🏢 종목 종합 모듈(미국·한국 점수·밸류·목표가)", test_company_dashboard_module)
     check("🏢 탭1 다섯 보기 전환", test_company_dashboard_tab)
     check("🏢 미국 종목·지수 처리", test_company_dashboard_us_tab)
+    check("🧱 HTML 들여쓰기 가드(clean_html 단위)", test_html_indent_guard_unit)
+    check("🧱 HTML 들여쓰기 가드(소스 전수: md() 단일 통로)", test_html_indent_guard_sources)
+    check("🧱 HTML 들여쓰기 가드(종합 분석 HTML 조각 전수)", test_html_indent_guard_module_html)
+    check("🧱 HTML 들여쓰기 가드(탭1 실제 렌더링)", test_html_indent_guard_card_tab)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()

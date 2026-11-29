@@ -32,6 +32,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import plotly.graph_objects as go
 import requests
 
+from html_util import clean_html
+
 # --------------------------------------------------------------------------
 # 디자인 토큰 (app.py CSS 와 동일)
 # --------------------------------------------------------------------------
@@ -1430,7 +1432,7 @@ def header_html(snap: CompanySnapshot) -> str:
         sub.append(f"{snap.asof} 종가")
     sub_html = " · ".join(sub)
 
-    return f"""
+    return clean_html(f"""
 <div class="cd-head">
   <div class="cd-head-top">
     <div class="cd-name">{esc(snap.name)}<span class="cd-tick">{esc(snap.code)}</span></div>
@@ -1442,7 +1444,7 @@ def header_html(snap: CompanySnapshot) -> str:
   </div>
   <div class="cd-sub">{esc(sub_html)}</div>
   {range_html}
-</div>"""
+</div>""")
 
 
 def gauge_html(pct: Optional[float], left: str = "낮음", mid: str = "적정",
@@ -1455,14 +1457,14 @@ def gauge_html(pct: Optional[float], left: str = "낮음", mid: str = "적정",
                 f'<div class="cd-gauge-labels"><span>{esc(left)}</span><span>{esc(mid)}</span>'
                 f'<span>{esc(right)}</span></div></div>')
     pos = max(0.0, min(100.0, pct))
-    return f"""
+    return clean_html(f"""
 <div class="cd-gauge">
   <div class="cd-gauge-track">
     <div class="cd-gauge-seg s1"></div><div class="cd-gauge-seg s2"></div><div class="cd-gauge-seg s3"></div>
     <div class="cd-gauge-dot" style="left:{pos:.1f}%"></div>
   </div>
   <div class="cd-gauge-labels"><span>{esc(left)}</span><span>{esc(mid)}</span><span>{esc(right)}</span></div>
-</div>"""
+</div>""")
 
 
 def score_html(snap: CompanySnapshot) -> str:
@@ -1507,7 +1509,7 @@ def score_html(snap: CompanySnapshot) -> str:
       <div class="cd-score-d">{esc(item.detail)}</div>
     </div>"""
 
-    return f"""
+    return clean_html(f"""
 <div class="cd-card">
   <div class="cd-card-head"><span class="cd-card-t">🏅 재무 건전성 점수</span>
     <span class="cd-pill">{esc(card.grade)}</span></div>
@@ -1521,7 +1523,7 @@ def score_html(snap: CompanySnapshot) -> str:
   </div>
   <div class="cd-score-list">{rows}</div>
   <div class="cd-note">점수는 공개 재무제표 지표를 위 가중치로 환산한 참고값입니다. 업종·규모 차이는 반영하지 않습니다.</div>
-</div>"""
+</div>""")
 
 
 def metric_cards_html(snap: CompanySnapshot) -> str:
@@ -1543,7 +1545,7 @@ def metric_cards_html(snap: CompanySnapshot) -> str:
         f'<div class="cd-metric-v">{esc(value)}</div></div>'
         for icon, label, value in cards
     )
-    return f'<div class="cd-metrics">{body}</div>'
+    return clean_html(f'<div class="cd-metrics">{body}</div>')
 
 
 def position_rows_html(snap: CompanySnapshot) -> str:
@@ -1597,7 +1599,7 @@ def position_rows_html(snap: CompanySnapshot) -> str:
       <span>중앙값 {fmt_mult(pbr_median)}</span>
       <span>최근 {len(snap.pbr_history)}개월</span></div>
   </div>""")
-    return "".join(rows)
+    return clean_html("".join(rows))
 
 
 def valuation_cards_html(snap: CompanySnapshot) -> str:
@@ -1617,7 +1619,7 @@ def valuation_cards_html(snap: CompanySnapshot) -> str:
         f'<div class="cd-metric-s">{esc(note)}</div></div>'
         for icon, label, value, note in cards
     )
-    return f'<div class="cd-metrics two">{body}</div>'
+    return clean_html(f'<div class="cd-metrics two">{body}</div>')
 
 
 def _opinion_text(text: str) -> str:
@@ -1698,7 +1700,7 @@ def target_html(snap: CompanySnapshot) -> str:
                         f'<span class="o">{esc(_opinion_text(op.opinion))}</span></div>')
     broker_block = (f'<div class="cd-brokers">{broker_rows}</div>' if broker_rows else "")
 
-    return f"""
+    return clean_html(f"""
 <div class="cd-card">
   <div class="cd-card-head"><span class="cd-card-t">🎯 애널리스트 목표주가</span>
     <span class="cd-upside {upside_cls}">상승여력 {fmt_pct(upside, 1, signed=True)}</span></div>
@@ -1706,7 +1708,7 @@ def target_html(snap: CompanySnapshot) -> str:
   <div class="cd-tg-grid">{grid}</div>
   <div class="cd-note">출처 {esc(tgt.source)}{(' · ' + esc(meta_text)) if meta_text else ''}</div>
   {broker_block}
-</div>"""
+</div>""")
 
 
 def earnings_cards_html(snap: CompanySnapshot) -> str:
@@ -1737,7 +1739,7 @@ def earnings_cards_html(snap: CompanySnapshot) -> str:
                     f'<span class="v">{fmt_money(value, snap.currency)}</span>{g_html}</div>')
     if not rows:
         return ""
-    return (f'<div class="cd-card"><div class="cd-card-head">'
+    return clean_html(f'<div class="cd-card"><div class="cd-card-head">'
             f'<span class="cd-card-t">📑 {latest.year}년 실적</span>'
             f'<span class="cd-pill">{years[0].year}~{latest.year}</span></div>'
             f'<div class="cd-earn-list">{"".join(rows)}</div></div>')
@@ -1765,7 +1767,7 @@ def dividend_html(snap: CompanySnapshot) -> str:
                      f'<span class="v">{fmt_price(year.dps, snap.currency)}</span></div>')
     dps_block = (f'<div class="cd-earn-list" style="margin-top:.4rem">{dps_rows}</div>'
                  if dps_rows else "")
-    return (f'<div class="cd-card"><div class="cd-card-head">'
+    return clean_html(f'<div class="cd-card"><div class="cd-card-head">'
             f'<span class="cd-card-t">🎁 배당</span>'
             f'<span class="cd-pill">최근 결산</span></div>'
             f'<div class="cd-metrics two" style="margin-bottom:.3rem">{body}</div>'
@@ -1791,7 +1793,7 @@ def holders_html(snap: CompanySnapshot) -> str:
                     f'background:{color}"></span></div></div>')
     if not rows:
         return ""
-    return (f'<div class="cd-card"><div class="cd-card-head">'
+    return clean_html(f'<div class="cd-card"><div class="cd-card-head">'
             f'<span class="cd-card-t">🏦 주요 주주 구성</span>'
             f'<span class="cd-pill">Yahoo</span></div>{"".join(rows)}'
             f'<div class="cd-note">기관·내부자 보유 비중(발행주식 대비)입니다. '
@@ -1813,7 +1815,7 @@ def year_table_html(snap: CompanySnapshot) -> str:
                  f'<td>{fmt_number(y.eps, 0)}</td>'
                  f'<td>{fmt_mult(y.per, 1)}</td>'
                  f'<td>{fmt_number(y.dps, 0)}</td></tr>')
-    return (f'<div class="cd-table-wrap"><table class="cd-table">{head}{rows}</table></div>')
+    return clean_html(f'<div class="cd-table-wrap"><table class="cd-table">{head}{rows}</table></div>')
 
 
 CD_CSS = """
