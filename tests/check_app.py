@@ -21,6 +21,12 @@
  16) 시장 지도 모듈: 미국·한국 지수/섹터/대표주 수집, 히트맵·RS 지도 생성(좌표·색 범위·호버)
  17) 시장 지도 탭: 그리기 버튼 -> 지수 스트립·히트맵·RS 지도·주도 섹터 카드 렌더링, 기준 전환
  18) 시장 지도 분류: 모든 섹터가 네 사분면 중 하나에만 속하고 라벨이 맞는지
+19) 📊 수급: 최근 30거래일 외국인·기관 순매수 조회, 합계·누적 일관성, 차트(막대2+선2)·축 범위
+20) 📑 실적: 네이버 금융 분기 5·연간 3, 이익률 계산 일치, 표 HTML, 3단 차트
+21) 📑 공시: DART 공개 검색(키 없이) 목록·원문 링크·최신순·반복 공시 접기·우선주·ETF 구분
+22) Open DART 키를 넣었는데 틀리면 공개 검색·네이버 금융으로 대체되는지
+23) 탭 1: 카드 아래 수급 차트·5/20일 배지·공시 링크·실적 표·키 입력칸(가림) 렌더링
+24) 미국 종목은 Yahoo 분기 실적, 지수는 국내 전용 안내 한 줄
 """
 
 from __future__ import annotations
@@ -736,6 +742,183 @@ def test_market_map_quadrants() -> None:
             assert abs(sector.rel60 - (sector.ret60 - snap.benchmark_ret60)) < 1e-9
 
 
+def test_supply_module() -> None:
+    """📊 수급: 30거래일 조회·합계 일관성·차트 구성(막대 2 + 누적선 2)."""
+    from supply_dart import (
+        SUPPLY_DAYS, SupplyDay, SupplySnapshot, build_supply_figure,
+        fetch_supply, format_shares,
+    )
+
+    snap = fetch_supply("005930")
+    assert 20 <= snap.count <= SUPPLY_DAYS, f"수급 {snap.count}일"
+    days = [d.day for d in snap.days]
+    assert days == sorted(days), "수급 날짜가 오름차순이 아닙니다"
+    assert len(set(days)) == len(days), "같은 날짜가 두 번 들어 있습니다"
+    assert snap.days[-1].close and snap.days[-1].close > 0
+    assert snap.buy_days("foreign", 5) <= 5
+    manual = sum(d.foreign for d in snap.days[-5:])
+    assert abs(snap.total("foreign", 5) - manual) < 1e-6
+    assert abs(snap.cumulative("foreign")[-1] - snap.total("foreign", snap.count)) < 1e-6
+    assert format_shares(1234567) == "+123.5만주", format_shares(1234567)
+    assert format_shares(-500) == "-500주", format_shares(-500)
+
+    fig = build_supply_figure(snap)
+    kinds = [t.type for t in fig.data]
+    assert kinds == ["bar", "bar", "scatter", "scatter"], kinds
+    assert fig.data[0].name == "외국인" and fig.data[1].name == "기관"
+    assert list(fig.data[0].x) == [d.label for d in snap.days]
+    assert (fig.layout.legend.orientation or "v") == "h", "범례가 가로가 아닙니다"
+    assert len(fig.layout.annotations) == 0, "글자가 겹치는 주석이 있습니다"
+    assert fig.layout.paper_bgcolor.startswith("rgba(0,0,0,0)"), "차트 배경이 투명하지 않습니다"
+    for axis_name in ("yaxis", "yaxis2"):
+        rng = getattr(fig.layout, axis_name).range
+        assert rng and rng[0] < 0 < rng[1], f"{axis_name} 범위 {rng}"
+
+    # 짧은 데이터(가짜)에서도 그려지는지 — ETF·신규상장 대비
+    fake = SupplySnapshot(code="000000", days=[
+        SupplyDay(day=date(2026, 11, 20 - i), foreign=100.0 * i, organ=-50.0 * i,
+                  individual=0.0, close=1000.0) for i in range(5)
+    ])
+    small = build_supply_figure(fake)
+    assert len(small.data) == 4
+
+
+def test_finance_module() -> None:
+    """📑 실적: 네이버 금융 분기·연간 + 3단 차트 + 표 HTML."""
+    from supply_dart import build_finance_figure, fetch_finance, finance_table_html
+
+    fin = fetch_finance("005930")
+    assert not fin.empty
+    assert 4 <= len(fin.quarters) <= 5, f"분기 {len(fin.quarters)}개"
+    assert len(fin.annuals) >= 2, f"연간 {len(fin.annuals)}개"
+    assert fin.unit == "억원" and fin.currency == "KRW"
+    last = fin.quarters[-1]
+    assert last.revenue and last.revenue > 0, last
+    assert last.op_profit is not None
+    assert last.margin is not None and abs(last.margin - last.op_profit / last.revenue * 100) < 0.6
+    labels = [r.label for r in fin.quarters]
+    assert labels == sorted(labels), f"분기 순서 {labels}"
+    assert not any(r.consensus for r in fin.quarters), "컨센서스가 분기 표에 섞였습니다"
+
+    html = finance_table_html(fin)
+    for token in ("sd-table", "매출액", "영업이익", "당기순이익", labels[-1], "단위 억원"):
+        assert token in html, f"표에 '{token}' 없음"
+    assert html.count("<table") == html.count("</table>") == 2, "분기·연간 두 표여야 합니다"
+
+    fig = build_finance_figure(fin)
+    assert [t.type for t in fig.data] == ["bar", "bar", "scatter"]
+    assert len(fig.data[0].x) == len(fin.quarters)
+    assert fig.layout.paper_bgcolor.startswith("rgba(0,0,0,0)")
+    assert len(fig.layout.annotations) == 0
+
+    # 미국 — Yahoo 분기 매출·순이익(억 달러)
+    from supply_dart import fetch_us_finance
+
+    us = fetch_us_finance("AAPL")
+    assert not us.empty and us.currency == "USD" and us.unit == "억 달러"
+    assert len(us.quarters) >= 4, f"AAPL 분기 {len(us.quarters)}개"
+    assert us.quarters[-1].revenue and us.quarters[-1].revenue > 0
+    us_fig = build_finance_figure(us)
+    assert [t.type for t in us_fig.data] == ["bar", "bar", "scatter"]
+    assert "순이익" in us_fig.data[1].name
+
+
+def test_disclosures_module() -> None:
+    """📑 공시: DART 공개 검색(키 없이)·원문 링크·반복 공시 접기·ETF 구분."""
+    from supply_dart import collect_dart, fetch_disclosures, is_etf_name
+
+    items = fetch_disclosures("삼성전자")
+    assert len(items) >= 10, f"공시 {len(items)}건"
+    assert all(i.url.startswith("https://dart.fss.or.kr/dsaf001/main.do?rcpNo=") for i in items)
+    assert all(i.receipt_no and len(i.receipt_no) == 14 for i in items)
+    assert all(i.title and i.submitter for i in items)
+    stamps = [i.day for i in items]
+    assert stamps == sorted(stamps, reverse=True), "공시가 최신순이 아닙니다"
+    assert stamps[0] >= date(2026, 10, 1), f"가장 최근 공시 {stamps[0]}"
+
+    snap = collect_dart("005930", "삼성전자")
+    main = snap.main_disclosures()
+    assert main and all(not d.routine for d in main), "반복 공시가 주요 목록에 섞였습니다"
+    assert any(d.periodic for d in main), "정기보고서가 주요 공시에 없습니다"
+    assert snap.finance is not None and not snap.finance.empty
+    assert not snap.official, "키 없이 공식 API로 표시되었습니다"
+
+    # 우선주는 기본 종목명으로 공시를 찾는다
+    pref = fetch_disclosures("삼성전자우")
+    assert len(pref) >= 5, f"우선주 공시 {len(pref)}건"
+
+    assert is_etf_name("KODEX 200") and not is_etf_name("BNK금융지주")
+    etf = collect_dart("069500", "KODEX 200")
+    assert etf.etf and not etf.disclosures and etf.finance is None
+    assert any("ETF" in w for w in etf.warnings)
+
+
+def test_dart_api_key_fallback() -> None:
+    """Open DART 키를 넣었는데 틀리면 공개 검색·네이버 금융으로 되돌아가는지."""
+    from supply_dart import collect_dart
+
+    snap = collect_dart("005930", "삼성전자", api_key="0" * 40)
+    assert not snap.official, "틀린 키인데 공식 자료로 표시됐습니다"
+    assert snap.disclosures, "키 실패 시 공개 검색으로 대체되지 않았습니다"
+    assert snap.finance is not None and not snap.finance.empty, "실적 대체 실패"
+    joined = " ".join(snap.warnings)
+    assert "Open DART" in joined, joined
+
+
+def test_supply_dart_tab() -> None:
+    """탭 1: 카드 아래에 수급 차트·배지·공시 링크·실적 표가 실제로 그려지는지."""
+    import json
+
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.text_input(key="query").set_value("삼성전자").run()
+    _no_exception(at)
+
+    charts = at.get("plotly_chart")
+    assert len(charts) == 2, f"차트 {len(charts)}개(수급·실적 2개 기대)"
+    body = " ".join(str(m.value) for m in at.markdown)
+    for token in ("외국인·기관 수급", "DART 공시·실적", "sd-badge", "sd-table",
+                  "dart.fss.or.kr/dsaf001", "sd-disc-row", "정기보고서", "단위 억원"):
+        assert token in body, f"화면에 '{token}' 없음"
+    assert body.count('class="sd-badge"') == 4, "5·20일 배지가 네 개가 아닙니다"
+    assert body.count("target=\"_blank\"") >= 10, "공시 원문 링크가 부족합니다"
+    assert at.text_input(key="dart_api_key") is not None, "Open DART 키 입력칸이 없습니다"
+    assert "PASSWORD" in str(at.text_input(key="dart_api_key").proto), "키가 가려지지 않습니다"
+
+    supply = json.loads(charts[0].proto.spec)
+    finance = json.loads(charts[1].proto.spec)
+    assert [d["type"] for d in supply["data"]] == ["bar", "bar", "scatter", "scatter"]
+    assert [d["type"] for d in finance["data"]] == ["bar", "bar", "scatter"]
+    assert supply["layout"]["paper_bgcolor"] == "rgba(0,0,0,0)"
+    assert supply["layout"]["legend"]["orientation"] == "h"
+    assert len(supply["layout"].get("annotations", []) or []) == 0
+
+    # 카드 아래(뉴스 다음)에 이어지는 순서인지 — 이미지 다음에 수급 제목
+    assert body.index("외국인·기관 수급") < body.index("DART 공시·실적")
+
+
+def test_supply_dart_us_tab() -> None:
+    """미국 종목: Yahoo 분기 실적 / 지수: 국내 전용 안내 한 줄."""
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.text_input(key="query").set_value("AAPL").run()
+    _no_exception(at)
+    body = " ".join(str(m.value) for m in at.markdown)
+    assert "분기 실적" in body and "억 달러" in body, "AAPL 실적 섹션이 없습니다"
+    assert "국내 종목 전용" in body
+    assert body.count('class="sd-badge"') == 0, "미국에 수급 배지가 붙었습니다"
+    assert 'class="sd-disc-row"' not in body, "미국에 공시 목록이 붙었습니다"
+    assert len(at.get("plotly_chart")) == 1, "AAPL 실적 차트는 1장이어야 합니다"
+
+    idx = AppTest.from_file(APP, default_timeout=300)
+    idx.run()
+    idx.text_input(key="query").set_value("S&P 500").run()
+    _no_exception(idx)
+    idx_body = " ".join(str(m.value) for m in idx.markdown)
+    assert "개별 종목 기능" in idx_body, idx_body[-300:]
+    assert len(idx.get("plotly_chart")) == 0, "지수에 차트가 붙었습니다"
+
+
 def main() -> int:
     print("Streamlit AppTest 점검 시작")
     check("앱 첫 로드(네 탭·자동 실행 없음)", test_initial_load)
@@ -757,6 +940,12 @@ def main() -> int:
     check("시장 지도 모듈(지수·섹터·히트맵·RS)", test_market_map_module)
     check("시장 지도 탭 렌더링·기준 전환", test_market_map_tab)
     check("시장 지도 사분면 분류", test_market_map_quadrants)
+    check("📊 수급 모듈(30거래일·누적 차트)", test_supply_module)
+    check("📑 실적 모듈(분기·연간·표·차트)", test_finance_module)
+    check("📑 DART 공시 목록·원문 링크", test_disclosures_module)
+    check("Open DART 키 실패 시 공개 검색 대체", test_dart_api_key_fallback)
+    check("탭1 수급·공시·실적 섹션 렌더링", test_supply_dart_tab)
+    check("탭1 미국 실적·지수 안내", test_supply_dart_us_tab)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()

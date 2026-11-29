@@ -50,6 +50,19 @@ from screener import (
     pool_labels,
     screen,
 )
+from supply_dart import (
+    DISC_LIMIT,
+    SD_CACHE_SECONDS,
+    SUPPLY_SHORT,
+    SUPPLY_MID,
+    build_finance_figure,
+    build_supply_figure,
+    collect_dart,
+    collect_overseas,
+    fetch_supply,
+    finance_table_html,
+    format_shares,
+)
 
 st.set_page_config(
     page_title="종목 결론 카드",
@@ -416,6 +429,60 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 1.2rem 0 
 .mm-warn { color: #9C8A5C; font-size: .73rem; line-height: 1.5; margin: .3rem 0 0 0; }
 .mm-plotset [data-testid="stPlotlyChart"] { margin-bottom: -.2rem; }
 
+/* =====================================================================
+   📊 외국인·기관 수급 · 📑 DART 공시·실적
+   ===================================================================== */
+.sd-sec { display: flex; align-items: baseline; gap: .5rem; margin: 1.15rem 0 .5rem 0; }
+.sd-sec .bar { width: 3px; height: .95rem; border-radius: 2px; background: var(--gold); transform: translateY(1px); }
+.sd-sec .t { font-size: .98rem; font-weight: 800; color: #F3F7FD; letter-spacing: -0.01em; }
+.sd-sec .s { font-size: .72rem; color: #66738A; }
+.sd-badges { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; margin: .15rem 0 .3rem 0; }
+.sd-badge {
+  background: linear-gradient(180deg, var(--panel), #121926);
+  border: 1px solid var(--line); border-radius: 11px;
+  padding: .4rem .5rem; min-width: 0;
+}
+.sd-badge .k { display: block; color: var(--muted); font-size: .65rem; font-weight: 650; letter-spacing: -0.01em; }
+.sd-badge .v {
+  display: block; font-size: .95rem; font-weight: 800; margin: .1rem 0 .05rem 0;
+  font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: -0.02em;
+}
+.sd-badge .s { display: block; color: #66738A; font-size: .61rem; }
+.sd-sub {
+  display: flex; align-items: baseline; justify-content: space-between; gap: .5rem;
+  margin: .95rem 0 .35rem 0; font-size: .84rem; font-weight: 750; color: #DCE4F0;
+}
+.sd-sub span { font-size: .66rem; font-weight: 500; color: #66738A; text-align: right; }
+.sd-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+table.sd-table { width: 100%; border-collapse: collapse; font-size: .75rem; }
+table.sd-table th {
+  color: var(--muted); font-weight: 700; text-align: right;
+  padding: .42rem .42rem; border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+table.sd-table th:first-child, table.sd-table td:first-child { text-align: left; }
+table.sd-table td {
+  padding: .4rem .42rem; text-align: right; border-bottom: 1px solid var(--line-soft);
+  color: #DCE4F0; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+table.sd-table tr:last-child td { border-bottom: none; }
+table.sd-table td.sd-per { color: #9FB0C6; font-weight: 650; }
+table.sd-table td.dim { color: #5F6B7F; }
+table.sd-table td.down { color: var(--down); }
+.sd-disc-row { padding: .5rem 0 .52rem 0; border-bottom: 1px solid var(--line-soft); }
+.sd-disc-row:last-of-type { border-bottom: none; }
+.sd-disc-title { font-size: .85rem; line-height: 1.45; }
+a.sd-disc-link { color: #EFCB6E !important; text-decoration: none; font-weight: 600; }
+a.sd-disc-link:hover { text-decoration: underline; }
+.sd-disc-meta { color: #66738A; font-size: .71rem; margin-top: .16rem; }
+.sd-tag {
+  display: inline-block; margin-right: .35rem; padding: .03rem .38rem;
+  border: 1px solid #6B5A22; border-radius: 999px;
+  color: var(--gold); font-size: .61rem; vertical-align: middle; font-weight: 700;
+}
+.sd-note { color: #66738A; font-size: .71rem; line-height: 1.55; margin: .35rem 0 .1rem 0; }
+.sd-note b { color: #9C8A5C; }
+.sd-empty { color: #7C889B; font-size: .78rem; line-height: 1.6; margin: .2rem 0 .5rem 0; }
+
 @media (max-width: 430px) {
   [data-testid="stMainBlockContainer"], .block-container { padding: .85rem .7rem 2.4rem .7rem; }
   .app-title { font-size: 1.3rem; }
@@ -465,6 +532,24 @@ def run_screen(pool_key: str):
 def load_pair_snapshot():
     """마이크로 선물 페어(MNQ·MES·MYM) 분석 묶음. PAIR_CACHE_SECONDS 동안 재사용."""
     return compute_pair_snapshot()
+
+
+@st.cache_data(ttl=SD_CACHE_SECONDS, max_entries=80, show_spinner=False)
+def load_supply_snapshot(code: str):
+    """국내 종목 최근 30거래일 외국인·기관 순매수. SD_CACHE_SECONDS 동안 재사용."""
+    return fetch_supply(code)
+
+
+@st.cache_data(ttl=SD_CACHE_SECONDS, max_entries=80, show_spinner=False)
+def load_dart_snapshot(code: str, name: str, api_key: str = ""):
+    """국내 종목 DART 공시 목록 + 분기/연간 실적. 키가 바뀌면 따로 캐시한다."""
+    return collect_dart(code, name, api_key)
+
+
+@st.cache_data(ttl=SD_CACHE_SECONDS, max_entries=80, show_spinner=False)
+def load_overseas_snapshot(symbol: str):
+    """미국 종목 Yahoo Finance 분기·연간 실적."""
+    return collect_overseas(symbol)
 
 
 def _pct_class(value: float) -> str:
@@ -603,6 +688,228 @@ def _render_selected_card() -> None:
 
 
 # --------------------------------------------------------------------------
+# 탭 1 보조 섹션: 📊 외국인·기관 수급 · 📑 DART 공시·실적
+# --------------------------------------------------------------------------
+def _sd_sec_html(title: str, sub: str = "") -> str:
+    sub_html = f'<span class="s">{sub}</span>' if sub else ""
+    return (f'<div class="sd-sec"><span class="bar"></span>'
+            f'<span class="t">{title}</span>{sub_html}</div>')
+
+
+def _sd_sub_html(title: str, note: str = "") -> str:
+    note_html = f"<span>{note}</span>" if note else ""
+    return f'<div class="sd-sub">{title}{note_html}</div>'
+
+
+def _sd_badge_html(label: str, value: str, note: str, tone: str = "") -> str:
+    cls = f"v {tone}" if tone else "v"
+    return (f'<div class="sd-badge"><span class="k">{label}</span>'
+            f'<span class="{cls}">{value}</span><span class="s">{note}</span></div>')
+
+
+def _tone(value: float) -> str:
+    return "up" if value > 0 else ("down" if value < 0 else "flat")
+
+
+def _sd_disclosures_html(items) -> str:
+    rows = ""
+    for item in items:
+        tag = '<span class="sd-tag">정기보고서</span>' if item.periodic else ""
+        rows += (
+            f'<div class="sd-disc-row"><div class="sd-disc-title">{tag}'
+            f'<a class="sd-disc-link" href="{item.url}" target="_blank" '
+            f'rel="noopener noreferrer">{item.title}</a></div>'
+            f'<div class="sd-disc-meta">{item.date_text} · 제출 {item.submitter or "-"}</div></div>'
+        )
+    return rows
+
+
+def _dart_api_key() -> str:
+    """Open DART 인증키 — st.secrets 또는 화면 입력값."""
+    try:
+        default = str(st.secrets.get("OPEN_DART_API_KEY", "") or "")
+    except Exception:  # secrets 파일이 없을 수 있다
+        default = ""
+    with st.expander("🔑 Open DART 공식 API 키 (선택)", expanded=False):
+        st.caption(
+            "키를 넣으면 공시 목록과 재무계정을 **Open DART 공식 API**로 조회합니다. "
+            "비워 두어도 아래 자료는 DART 공개 검색·네이버 금융으로 그대로 나옵니다."
+        )
+        entered = st.text_input(
+            "Open DART 인증키",
+            value=default,
+            type="password",
+            key="dart_api_key",
+            label_visibility="collapsed",
+            placeholder="Open DART 인증키(40자리)",
+        )
+    return (entered or "").strip()
+
+
+def _render_supply_section(meta: dict) -> None:
+    """📊 외국인·기관 수급 — 최근 30거래일 일별·누적 차트와 5·20일 요약 배지."""
+    st.markdown(_sd_sec_html("📊 외국인·기관 수급", "최근 30거래일 · 순매수(만주)"),
+                unsafe_allow_html=True)
+    try:
+        with st.spinner("수급을 받는 중…"):
+            supply = load_supply_snapshot(meta["code"])
+    except Exception as exc:  # noqa: BLE001
+        st.markdown(f'<div class="sd-empty">수급 자료를 받지 못했습니다 ({exc})</div>',
+                    unsafe_allow_html=True)
+        return
+
+    badges = "".join([
+        _sd_badge_html(f"외국인 {SUPPLY_SHORT}일",
+                       format_shares(supply.total("foreign", SUPPLY_SHORT)),
+                       f"{SUPPLY_SHORT}일 중 {supply.buy_days('foreign', SUPPLY_SHORT)}일 순매수",
+                       _tone(supply.total("foreign", SUPPLY_SHORT))),
+        _sd_badge_html(f"기관 {SUPPLY_SHORT}일",
+                       format_shares(supply.total("organ", SUPPLY_SHORT)),
+                       f"{SUPPLY_SHORT}일 중 {supply.buy_days('organ', SUPPLY_SHORT)}일 순매수",
+                       _tone(supply.total("organ", SUPPLY_SHORT))),
+        _sd_badge_html(f"외국인 {SUPPLY_MID}일",
+                       format_shares(supply.total("foreign", SUPPLY_MID)),
+                       f"{SUPPLY_MID}일 중 {supply.buy_days('foreign', SUPPLY_MID)}일 순매수",
+                       _tone(supply.total("foreign", SUPPLY_MID))),
+        _sd_badge_html(f"기관 {SUPPLY_MID}일",
+                       format_shares(supply.total("organ", SUPPLY_MID)),
+                       f"{SUPPLY_MID}일 중 {supply.buy_days('organ', SUPPLY_MID)}일 순매수",
+                       _tone(supply.total("organ", SUPPLY_MID))),
+    ])
+    st.markdown(f'<div class="sd-badges">{badges}</div>', unsafe_allow_html=True)
+
+    try:
+        _mm_plot(build_supply_figure(supply), f"sd_supply_{meta['code']}")
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"수급 차트를 그리지 못했습니다: {exc}")
+
+    first = supply.days[0].day.isoformat()
+    last = supply.asof.isoformat() if supply.asof else "-"
+    st.markdown(
+        f'<div class="sd-note">위 막대는 일별 순매수, 아래 선은 기간 누적입니다. '
+        f'<b>{first}~{last}</b> · {supply.count}거래일 · 출처 {supply.source} '
+        '(개인 순매수는 표시하지 않음)</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_dart_section(meta: dict) -> None:
+    """📑 DART 공시 목록 + 분기/연간 실적 표·차트."""
+    st.markdown(_sd_sec_html("📑 DART 공시·실적", "공시 원문 링크 · 분기/연간 실적"),
+                unsafe_allow_html=True)
+    api_key = _dart_api_key()
+    try:
+        with st.spinner("공시와 실적을 받는 중…"):
+            snap = load_dart_snapshot(meta["code"], meta["name"], api_key)
+    except Exception as exc:  # noqa: BLE001
+        st.markdown(f'<div class="sd-empty">공시·실적을 받지 못했습니다 ({exc})</div>',
+                    unsafe_allow_html=True)
+        return
+
+    if snap.etf:
+        st.markdown(
+            '<div class="sd-empty">ETF는 개별 기업 공시·재무제표 대상이 아니어서 수급만 보여 줍니다.</div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    # ---- 공시 목록
+    items = snap.main_disclosures(DISC_LIMIT)
+    routine = snap.routine_count()
+    source = "Open DART 공식 API" if snap.official else "DART 공개 검색"
+    st.markdown(
+        _sd_sub_html("주요 공시", f"{source} · 임원·지분 보고 {routine}건 접음" if routine else source),
+        unsafe_allow_html=True,
+    )
+    if items:
+        st.markdown(_sd_disclosures_html(items), unsafe_allow_html=True)
+        st.markdown(
+            '<div class="sd-note">제목을 누르면 DART 원문이 열립니다. 최근 순서로 최대 '
+            f'{DISC_LIMIT}건입니다.</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown('<div class="sd-empty">최근 공시를 찾지 못했습니다.</div>',
+                    unsafe_allow_html=True)
+
+    # ---- 실적
+    fin = snap.finance
+    if fin is not None and not fin.empty:
+        st.markdown(_sd_sub_html("실적", f"{fin.source} · 단위 {fin.unit}"),
+                    unsafe_allow_html=True)
+        st.markdown(finance_table_html(fin), unsafe_allow_html=True)
+        try:
+            _mm_plot(build_finance_figure(fin), f"sd_fin_{meta['code']}")
+        except Exception as exc:  # noqa: BLE001
+            st.warning(f"실적 차트를 그리지 못했습니다: {exc}")
+        st.markdown(
+            f'<div class="sd-note">위에서부터 매출 · 영업이익 · 영업이익률입니다. '
+            f'단위 {fin.unit}, 최근 {len(fin.quarters)}분기 · {len(fin.annuals)}개년. '
+            '컨센서스(추정) 값은 표에서 뺐습니다.</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        note = fin.note if fin is not None and fin.note else "실적 자료가 없습니다."
+        st.markdown(f'<div class="sd-empty">분기·연간 실적을 표시하지 못했습니다. {note}</div>',
+                    unsafe_allow_html=True)
+
+    if snap.warnings:
+        st.caption(" · ".join(snap.warnings))
+
+
+def _render_overseas_earnings(meta: dict) -> None:
+    """미국 종목 — Yahoo Finance 분기 실적만. 없으면 한 줄 안내."""
+    st.markdown(_sd_sec_html("📑 분기 실적", "Yahoo Finance · 억 달러"),
+                unsafe_allow_html=True)
+    try:
+        with st.spinner("실적을 받는 중…"):
+            snap = load_overseas_snapshot(meta["code"])
+    except Exception as exc:  # noqa: BLE001
+        st.markdown(f'<div class="sd-empty">실적을 받지 못했습니다 ({exc})</div>',
+                    unsafe_allow_html=True)
+        return
+    fin = snap.finance
+    if fin is None or fin.empty:
+        st.markdown(
+            '<div class="sd-empty">Yahoo Finance에 이 종목의 분기 실적이 없습니다. '
+            '외국인·기관 수급과 DART 공시는 국내 종목 전용 기능입니다.</div>',
+            unsafe_allow_html=True,
+        )
+        return
+    st.markdown(finance_table_html(fin), unsafe_allow_html=True)
+    try:
+        _mm_plot(build_finance_figure(fin), f"sd_fin_us_{meta['code']}")
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"실적 차트를 그리지 못했습니다: {exc}")
+    st.markdown(
+        '<div class="sd-note">위에서부터 매출 · 순이익 · 순이익률입니다. '
+        f'단위 {fin.unit}, 최근 {len(fin.quarters)}분기 · {len(fin.annuals)}개년 · 출처 Yahoo Finance. '
+        '외국인·기관 수급과 DART 공시는 국내 종목 전용 기능입니다.</div>',
+        unsafe_allow_html=True,
+    )
+    if snap.warnings:
+        st.caption(" · ".join(snap.warnings))
+
+
+def render_supply_and_dart(meta: dict) -> None:
+    """결론 카드 아래에 수급 → DART 공시·실적 섹션을 이어 붙인다."""
+    st.markdown('<hr class="sep">', unsafe_allow_html=True)
+    if meta.get("kind") == "지수":
+        st.markdown(
+            '<div class="sd-empty">📊 외국인·기관 수급과 📑 DART 공시·실적은 개별 종목 기능입니다. '
+            '지수는 제공하지 않습니다.</div>',
+            unsafe_allow_html=True,
+        )
+        return
+    if meta.get("market") != "한국":
+        _render_overseas_earnings(meta)
+        return
+    if meta.get("code"):
+        _render_supply_section(meta)
+        _render_dart_section(meta)
+
+
+# --------------------------------------------------------------------------
 # 탭 1: 종목 결론 카드 (기존 기능)
 # --------------------------------------------------------------------------
 def render_card_tab() -> None:
@@ -693,6 +1000,9 @@ def render_card_tab() -> None:
                 )
             feeds = "·".join(meta.get("news_feeds") or [])
             st.caption(f"제목을 누르면 기사로 이동합니다. 출처: {feeds}. 인용은 제목 수준이며 기사 내용을 요약하지 않습니다.")
+
+    # ---- 📊 외국인·기관 수급 · 📑 DART 공시·실적
+    render_supply_and_dart(meta)
 
     st.markdown('<hr class="sep">', unsafe_allow_html=True)
     with st.expander("카드에 담긴 지표 설명"):
@@ -1402,8 +1712,9 @@ with tab_map:
 
 st.markdown(
     '<div class="foot">국내 주식·ETF는 네이버 금융, 해외 주식·지수는 Yahoo Finance 일봉을 사용하고, '
-    '수급(외국인·기관 순매수)은 네이버 금융 투자자별 매매 동향, PER·EPS는 네이버 금융·Yahoo Finance에서 '
-    '가져옵니다. 뉴스는 Google News·네이버 금융·Yahoo Finance에서 가져옵니다. '
+    '수급(외국인·기관 순매수)은 네이버 금융 투자자별 매매 동향, 공시는 DART 공개 검색(dart.fss.or.kr), '
+    '국내 실적은 네이버 금융 요약 재무(키를 넣으면 Open DART 정기보고서), 미국 실적은 Yahoo Finance, '
+    'PER·EPS는 네이버 금융·Yahoo Finance에서 가져옵니다. 뉴스는 Google News·네이버 금융·Yahoo Finance에서 가져옵니다. '
     '데이터가 지연되거나 휴장일 수 있으며, 이 카드와 검색 결과는 투자 판단을 돕기 위한 참고 자료일 뿐 '
     '매수·매도 권유가 아닙니다.</div>',
     unsafe_allow_html=True,
