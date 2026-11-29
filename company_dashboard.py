@@ -1078,15 +1078,16 @@ def build_us_snapshot(symbol: str, name: str = "") -> CompanySnapshot:
     # ---- 업종 대비
     peers, label = us_peer_pers(snap.industry, snap.sector, symbol)
     if peers:
-        snap.peer_label = label
-        snap.peer_rows = peers
         values = [p for _, p in peers if p is not None and p > 0]
-        snap.peer_count = len(values)
-        snap.peer_median_per = _median(values)
-        snap.peer_position = _percentile(values + ([snap.per] if snap.per else []), snap.per) \
-            if values and snap.per else None
-        if not values:
-            snap.peer_label = ""
+        if len(values) >= 3:
+            snap.peer_label = label
+            snap.peer_rows = peers
+            snap.peer_count = len(values)
+            snap.peer_median_per = _median(values)
+            snap.peer_position = _percentile(values + ([snap.per] if snap.per else []), snap.per) \
+                if snap.per else None
+        else:
+            _warn(snap.warnings, "동종업종 PER 표본이 3개 미만이라 업종 비교를 생략했습니다")
 
     snap.score = compute_score({
         "roe": snap.roe, "op_margin": snap.op_margin,
@@ -1203,13 +1204,13 @@ def build_kr_snapshot(code: str, name: str = "") -> CompanySnapshot:
     # ---- 동종업종 대비
     peers = payload.get("industryCompareInfo") or []
     peer_rows = naver_peer_pers(peers)
-    if peer_rows:
-        values = [p for _, p in peer_rows if p is not None and p > 0]
+    values = [p for _, p in peer_rows if p is not None and p > 0]
+    if len(values) >= 3:
         snap.peer_rows = peer_rows
         snap.peer_count = len(values)
         snap.peer_median_per = _median(values)
         snap.peer_label = f"네이버 동일업종 {len(peer_rows)}종목"
-        if values and snap.per:
+        if snap.per:
             snap.peer_position = _percentile(values + [snap.per], snap.per)
 
     # ---- 목표주가(컨센서스 + 최근 리포트)
