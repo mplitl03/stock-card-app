@@ -36,8 +36,9 @@ from company_dashboard import (
     DashboardError as CompanyError,
     build_snapshot as build_company_snapshot,
 )
-from data_fetcher import DataError, get_stock, search_suggestions
+from data_fetcher import DataError, clear_cache as clear_fetch_cache, get_stock, search_suggestions
 from html_util import clean_html
+from refresh_util import clear_caches, kst_stamp
 from futures_pair import SESSION_NOTE, SPREAD_NOTE, compute_pair_snapshot
 from market_map import (
     QUADRANTS,
@@ -179,6 +180,15 @@ h5 { font-size: .95rem; margin: .5rem 0 .3rem 0; color: #D9E1EE; }
   margin: .3rem 0 1.0rem 0;
 }
 .app-sub b { color: var(--gold); font-weight: 650; }
+
+/* ---- 새로고침 ---- */
+.rf-stamp {
+  text-align: right; color: #5F6B7F; font-size: .68rem; font-weight: 650;
+  letter-spacing: -0.01em; margin: 0 0 .1rem 0; line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.rf-stamp b { color: #B39A5B; font-weight: 800; }
+.rf-foot { border-top: 1px solid var(--line-soft); margin: 1.5rem 0 .55rem 0; }
 
 /* ---- 탭: 알약형 + 금색 밑줄 ---- */
 [data-testid="stTabs"] [data-baseweb="tab-list"] {
@@ -520,6 +530,7 @@ a.sd-disc-link:hover { text-decoration: underline; }
 @media (max-width: 430px) {
   [data-testid="stMainBlockContainer"], .block-container { padding: .85rem .7rem 2.4rem .7rem; }
   .app-title { font-size: 1.3rem; }
+  .rf-stamp { font-size: .64rem; }
   [data-testid="stTabs"] [data-baseweb="tab"] { font-size: .78rem; padding: .4rem .5rem; }
   .mm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mm-idx-price { font-size: 1rem; }
@@ -1209,6 +1220,7 @@ def render_screener_tab() -> None:
         )
 
     clicked = st.button("🔍 지금 조건 검색하기", type="primary", width="stretch", key="screen_search")
+    clicked = _stale_state("screen_state") or clicked
 
     state = st.session_state.get("screen_state")
     if not clicked and state is None:
@@ -1232,6 +1244,7 @@ def render_screener_tab() -> None:
             "at": datetime.now().strftime("%H:%M"),
             "results": results,
             "elapsed": elapsed,
+            "token": data_refresh_token(),
         }
         st.session_state["screen_state"] = state
         # 풀이 바뀌면 이전에 열어 둔 상세 분석도 닫는다
@@ -1534,6 +1547,7 @@ def render_futures_pair_tab() -> None:
 
     clicked = st.button("⚖️ 지금 비율·스프레드 계산", type="primary",
                         width="stretch", key="fp_load")
+    clicked = _stale_state("fp_state") or clicked
     state = st.session_state.get("fp_state")
     if not clicked and state is None:
         st.info(
@@ -1556,7 +1570,8 @@ def render_futures_pair_tab() -> None:
                 with st.expander("오류 자세히 보기"):
                     st.code(traceback.format_exc())
                 return
-        state = {"snap": snap, "at": datetime.now().strftime("%H:%M")}
+        state = {"snap": snap, "at": datetime.now().strftime("%H:%M"),
+                 "token": data_refresh_token()}
         st.session_state["fp_state"] = state
 
     snap = state["snap"]
@@ -1727,6 +1742,7 @@ def render_market_map_tab() -> None:
         )
 
     clicked = st.button("🗺️ 지금 시장 지도 그리기", type="primary", width="stretch", key="mm_load")
+    clicked = _stale_state("mm_state") or clicked
 
     state = st.session_state.get("mm_state")
     if not clicked and state is None:
@@ -1750,7 +1766,8 @@ def render_market_map_tab() -> None:
                 with st.expander("오류 자세히 보기"):
                     st.code(traceback.format_exc())
                 return
-        state = {"market": market, "snap": snap, "at": datetime.now().strftime("%H:%M")}
+        state = {"market": market, "snap": snap, "at": datetime.now().strftime("%H:%M"),
+                 "token": data_refresh_token()}
         st.session_state["mm_state"] = state
 
     snap = state["snap"]
@@ -1803,23 +1820,90 @@ def render_market_map_tab() -> None:
 
 
 # --------------------------------------------------------------------------
+# 🔄 새로고침 — 어느 탭에서든 한 번에 최신 시세로
+# --------------------------------------------------------------------------
+REFRESH_LABEL = "🔄 새로고침"
+REFRESH_HELP = "모든 탭의 주가·지수·수급·환율 캐시를 비우고 지금 값을 다시 받아옵니다."
+REFRESH_TOKEN_KEY = "refresh_token"
+STAMP_KEY = "data_stamp"
+
+
+def data_refresh_token() -> int:
+    """새로고침 횟수. 탭에 저장된 결과가 이 값보다 오래되면 다시 계산한다."""
+    return int(st.session_state.get(REFRESH_TOKEN_KEY, 0))
+
+
+def refresh_data() -> None:
+    """모든 캐시를 비우고 화면을 새로 그린다.
+
+    비운 뒤에는 각 탭이 세션에 저장해 둔 옛 결과(검색·페어·지도)를 버리고 새로 받는다.
+    """
+    st.cache_data.clear()
+    clear_caches(clear_fetch_cache, cd.clear_cache)
+    st.session_state[REFRESH_TOKEN_KEY] = data_refresh_token() + 1
+    st.session_state[STAMP_KEY] = kst_stamp()
+    st.rerun()
+
+
+def _refresh_button(key: str, label: str = REFRESH_LABEL) -> None:
+    if st.button(label, key=key, width="stretch", help=REFRESH_HELP):
+        refresh_data()
+
+
+def _stale_state(key: str) -> bool:
+    """새로고침 뒤에 세션에 남아 있는 옛 결과를 버린다(버렸으면 True).
+
+    토큰이 없는 옛 세션 상태는 이번 실행에서 만든 것으로 본다(토큰 0).
+    """
+    state = st.session_state.get(key)
+    if state is None or state.get("token", 0) == data_refresh_token():
+        return False
+    st.session_state.pop(key, None)
+    return True
+
+
+def _stamp_html() -> str:
+    stamp = st.session_state.get(STAMP_KEY) or kst_stamp()
+    return f'<div class="rf-stamp">🕒 마지막 갱신 <b>{stamp}</b> KST</div>'
+
+
+# --------------------------------------------------------------------------
 # 화면
 # --------------------------------------------------------------------------
+if STAMP_KEY not in st.session_state:
+    st.session_state[STAMP_KEY] = kst_stamp()
+
 md(
     '<div class="app-head"><span class="app-title">📈 종목 분석</span>'
     '<span class="app-tag">STOCK CARD</span></div>')
 
+# 버튼은 헤더 옆이 아니라 '탭 바로 위' 한 줄에 놓아, 좁은 폰에서 제목이 두 줄로 끊기지 않게 한다
+rf_col, stamp_col = st.columns([1.15, 2.0], vertical_alignment="center")
+with rf_col:
+    _refresh_button("refresh_top")
+with stamp_col:
+    md(_stamp_html())
+
 tab_card, tab_screener, tab_pair, tab_map = st.tabs(
     ["📊 종목 분석", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도"]
 )
+# 각 탭 아래에도 같은 새로고침을 둔다 — 스크롤이 긴 화면에서 위로 올라가지 않게
 with tab_card:
     render_card_tab()
+    md('<div class="rf-foot"></div>')
+    _refresh_button("refresh_card")
 with tab_screener:
     render_screener_tab()
+    md('<div class="rf-foot"></div>')
+    _refresh_button("refresh_screener")
 with tab_pair:
     render_futures_pair_tab()
+    md('<div class="rf-foot"></div>')
+    _refresh_button("refresh_pair")
 with tab_map:
     render_market_map_tab()
+    md('<div class="rf-foot"></div>')
+    _refresh_button("refresh_map")
 
 md(
     '<div class="foot">국내 주식·ETF는 네이버 금융, 해외 주식·지수는 Yahoo Finance 일봉을 사용하고, '

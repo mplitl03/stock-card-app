@@ -36,14 +36,19 @@
     뉴스·5개 보기가 그 자리에 펼쳐지고, 보기를 바꿔도 선택 종목이 풀리지 않는다
 29) 2번 탭 상세 분석 버튼: ⭐·3/3·2/3 모든 카드에 붙는지(가짜 데이터)
 30) 탭 1과 2번 탭 상세가 동시에 떠도 위젯 키(cd_*·scr_*)가 부딪히지 않는지
+31) 🔄 새로고침 버튼: 상단 1개 + 네 탭 아래 각 1개, 기준 시각 배지(HH:MM:SS KST)
+32) 🕒 KST 시각 표기·🧹 캐시 비우기 단위 테스트(refresh_util)
+33) 🔄 새로고침을 누르면 세션에 남은 검색·지도 결과를 버리고 새로 계산하는지
+34) 🔄 새로고침 소스 가드: st.cache_data.clear() + st.rerun(), 세 탭 모두 토큰 검사
 """
 
 from __future__ import annotations
 
 import ast
+import re
 import sys
 import traceback
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1386,6 +1391,100 @@ def test_html_indent_guard_card_tab() -> None:
         raise AssertionError("cd-range HTML을 화면에서 찾지 못했습니다")
 
 
+def test_refresh_stamp_kst_unit() -> None:
+    """🕒 서버가 UTC여도 화면 시각은 항상 KST(HH:MM:SS)."""
+    from refresh_util import KST, kst_stamp, now_kst
+
+    assert kst_stamp(datetime(2026, 11, 30, 16, 10, 52, tzinfo=timezone.utc)) == "01:10:52"
+    assert kst_stamp(datetime(2026, 11, 30, 16, 10, 52)) == "01:10:52"      # naive → UTC
+    assert kst_stamp(datetime(2026, 12, 1, 1, 10, 52, tzinfo=KST)) == "01:10:52"
+    assert re.fullmatch(r"\d{2}:\d{2}:\d{2}", kst_stamp()), kst_stamp()
+    assert now_kst().utcoffset() == timedelta(hours=9)
+
+
+def test_refresh_clear_caches_unit() -> None:
+    """🧹 캐시 비우기는 하나가 실패해도 나머지를 계속 비운다."""
+    from refresh_util import clear_caches
+
+    calls: list[str] = []
+
+    def boom() -> None:
+        raise RuntimeError("일부러 실패")
+
+    failed = clear_caches(lambda: calls.append("a"), boom, lambda: calls.append("b"))
+    assert calls == ["a", "b"], calls
+    assert len(failed) == 1 and failed[0].endswith("boom"), failed
+
+
+def test_refresh_source_guard() -> None:
+    """🔄 새로고침 구현: 캐시 전체 비우기 + rerun, 세 스냅샷 탭 모두 토큰 검사."""
+    src = (ROOT / "app.py").read_text()
+    body = src.split("def refresh_data(", 1)[1].split("\ndef ", 1)[0]
+    assert "st.cache_data.clear()" in body, "st.cache_data.clear()가 없습니다"
+    assert "st.rerun()" in body, "st.rerun()이 없습니다"
+    assert "clear_caches(" in body, "모듈 내부 캐시를 비우지 않습니다"
+    for state_key in ("screen_state", "fp_state", "mm_state"):
+        assert f'_stale_state("{state_key}")' in src, f"{state_key}가 새로고침을 따르지 않습니다"
+
+
+def test_refresh_controls() -> None:
+    """🔄 새로고침 버튼 배치(상단 1개·탭마다 아래 1개) + 기준 시각 배지(KST)."""
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.run()
+    _no_exception(at)
+
+    for key in ("refresh_top", "refresh_card", "refresh_screener", "refresh_pair", "refresh_map"):
+        button = at.button(key=key)
+        assert button is not None, f"{key} 버튼이 없습니다"
+        assert "새로고침" in button.label, f"{key} 라벨: {button.label}"
+
+    body = " ".join(str(m.value) for m in at.markdown)
+    assert "rf-stamp" in body and "KST" in body, "기준 시각 배지가 화면에 없습니다"
+    match = re.search(r"마지막 갱신 <b>(\d{2}:\d{2}:\d{2})</b> KST", body)
+    assert match, "배지 형식이 'HH:MM:SS KST'가 아닙니다"
+
+    # 배지가 KST인지: 서버가 UTC로 돌아도 화면에는 KST(UTC+9)가 찍혀야 한다
+    kst_now = datetime.now(timezone.utc) + timedelta(hours=9)
+    shown = int(match.group(1)[:2]) * 60 + int(match.group(1)[3:5])
+    expected = kst_now.hour * 60 + kst_now.minute
+    assert abs(shown - expected) <= 1, (
+        f"배지 {match.group(1)}가 KST 현재 시각({kst_now:%H:%M})과 {abs(shown - expected)}분 차이"
+    )
+
+
+def test_refresh_reloads_snapshot_tabs() -> None:
+    """🔄 새로고침: 세션에 남은 검색·지도 결과를 버리고 새로 계산한다."""
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.selectbox(key="screen_pool").set_value("kr").run()
+    at.button(key="screen_search").click().run()
+    _no_exception(at)
+    before = at.session_state["screen_state"]
+    assert before["token"] == 0, f"검색 결과 토큰: {before['token']}"
+
+    # 상단 새로고침 — 캐시를 비우고 화면을 다시 그린다
+    at.button(key="refresh_top").click().run()
+    _no_exception(at)
+    assert at.session_state["refresh_token"] == 1, at.session_state["refresh_token"]
+    after = at.session_state["screen_state"]
+    assert after["token"] == 1, "새로고침 뒤에도 옛 검색 결과를 그대로 씁니다"
+    assert after["results"] is not before["results"], "검색 결과가 새로 계산되지 않았습니다"
+    assert len(after["results"]) == POOLS["kr"].size
+    assert re.fullmatch(r"\d{2}:\d{2}:\d{2}", at.session_state["data_stamp"])
+
+    # 시장 지도도 같은 규칙으로 다시 그린다
+    at.button(key="mm_load").click().run()
+    _no_exception(at)
+    mm_before = at.session_state["mm_state"]
+    assert mm_before["token"] == 1
+    at.button(key="refresh_map").click().run()
+    _no_exception(at)
+    mm_after = at.session_state["mm_state"]
+    assert at.session_state["refresh_token"] == 2
+    assert mm_after["token"] == 2, "새로고침 뒤에도 옛 시장 지도를 그대로 씁니다"
+    assert mm_after["snap"] is not mm_before["snap"], "시장 지도가 새로 수집되지 않았습니다"
+
+
 def main() -> int:
     print("Streamlit AppTest 점검 시작")
     check("앱 첫 로드(네 탭·자동 실행 없음)", test_initial_load)
@@ -1424,6 +1523,11 @@ def main() -> int:
     check("🧱 HTML 들여쓰기 가드(소스 전수: md() 단일 통로)", test_html_indent_guard_sources)
     check("🧱 HTML 들여쓰기 가드(종합 분석 HTML 조각 전수)", test_html_indent_guard_module_html)
     check("🧱 HTML 들여쓰기 가드(탭1 실제 렌더링)", test_html_indent_guard_card_tab)
+    check("🕒 기준 시각 KST 표기(단위)", test_refresh_stamp_kst_unit)
+    check("🧹 캐시 비우기(단위)", test_refresh_clear_caches_unit)
+    check("🔄 새로고침 소스 가드", test_refresh_source_guard)
+    check("🔄 새로고침 버튼 배치·기준 시각 배지", test_refresh_controls)
+    check("🔄 새로고침이 검색·지도 결과를 새로 계산", test_refresh_reloads_snapshot_tabs)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()
