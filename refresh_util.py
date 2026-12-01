@@ -32,6 +32,18 @@ def kst_stamp(moment: datetime | None = None) -> str:
     return base.astimezone(KST).strftime("%H:%M:%S")
 
 
+def kst_hm(moment: datetime | None = None) -> str:
+    """HH:MM 한국 시간 문자열.
+
+    스냅샷 카드의 '기준·계산' 시각처럼 분까지만 보여 주는 곳에 쓴다.
+    `datetime.now()`(서버=UTC)를 그대로 쓰면 9시간 전 시각이 찍힌다.
+    """
+    base = moment or datetime.now(timezone.utc)
+    if base.tzinfo is None:
+        base = base.replace(tzinfo=timezone.utc)
+    return base.astimezone(KST).strftime("%H:%M")
+
+
 def clear_caches(*clearers: Callable[[], None]) -> list[str]:
     """캐시 비우기 함수를 차례로 호출한다.
 

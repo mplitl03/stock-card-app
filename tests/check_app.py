@@ -40,6 +40,8 @@
 32) 🕒 KST 시각 표기·🧹 캐시 비우기 단위 테스트(refresh_util)
 33) 🔄 새로고침을 누르면 세션에 남은 검색·지도 결과를 버리고 새로 계산하는지
 34) 🔄 새로고침 소스 가드: st.cache_data.clear() + st.rerun(), 세 탭 모두 토큰 검사
+35) 🇰🇷 국내 지수(^KS11·^KQ11·^KS200)는 네이버 금융 우선 · 실패·봉 부족 시 Yahoo 되돌림
+36) 🕒 카드 기준 시각은 KST HH:MM, app.py에 서버(UTC) datetime.now() 금지
 """
 
 from __future__ import annotations
@@ -880,6 +882,11 @@ def test_market_map_tab() -> None:
     assert "mm-legend" in body, "사분면 범례가 없습니다"
     assert body.count('class="mm-idx"') == len(at.session_state["mm_state"]["snap"].indices)
 
+    # 기준 시각은 서버(UTC)가 아니라 KST로 찍힌다 (2026-12-01 09:19 → 00:19 사고)
+    mm_state = at.session_state["mm_state"]
+    assert re.fullmatch(r"\d{2}:\d{2}", mm_state["at"]), mm_state["at"]
+    assert re.search(r"\d{2}:\d{2} KST</b> 기준", body), "시장 지도 기준 시각이 KST로 표기되지 않았습니다"
+
     import json
 
     specs = [json.loads(c.proto.spec) for c in charts]
@@ -1416,6 +1423,123 @@ def test_refresh_clear_caches_unit() -> None:
     assert len(failed) == 1 and failed[0].endswith("boom"), failed
 
 
+def _fake_bars(n: int, last: date = date(2026, 12, 1)) -> list:
+    """테스트용 일봉 n개(날짜는 last에서 거슬러 올라간다)."""
+    from data_fetcher import Bar
+
+    out = []
+    for i in range(n):
+        d = last - timedelta(days=n - 1 - i)
+        out.append(Bar(d, 100.0 + i, 101.0 + i, 99.0 + i, 100.0 + i, 1000.0))
+    return out
+
+
+def test_index_fetch_naver_first_unit() -> None:
+    """국내 지수는 네이버 금융 우선 · 실패·부족할 때만 Yahoo (2026-12-01 수정).
+
+    Yahoo ^KS11·^KQ11이 11-30 봉을 건너뛰어 11-27 종가에 멈추고 등락률이
+    +7%대로 틀리게 나오던 문제의 회귀 방지.
+    """
+    import data_fetcher as df
+
+    calls: list[str] = []
+    naver_bars = _fake_bars(df.MIN_BARS + 10)
+    yahoo_bars = _fake_bars(df.MIN_BARS + 5)
+
+    real_kr, real_yahoo = df.fetch_kr_daily, df.fetch_yahoo_daily
+
+    def fake_kr(code, count=140):
+        calls.append(f"naver:{code}")
+        return list(naver_bars)
+
+    def fake_yahoo(symbol, range_="1y"):
+        calls.append(f"yahoo:{symbol}")
+        return list(yahoo_bars)
+
+    def fake_kr_fail(code, count=140):
+        calls.append(f"naver:{code}")
+        raise RuntimeError("네이버 장애")
+
+    def fake_kr_short(code, count=140):
+        calls.append(f"naver:{code}")
+        return _fake_bars(5)
+
+    def fake_yahoo_fail(symbol, range_="1y"):
+        calls.append(f"yahoo:{symbol}")
+        raise RuntimeError("Yahoo 장애")
+
+    df.fetch_kr_daily, df.fetch_yahoo_daily = fake_kr, fake_yahoo
+    try:
+        # ① 국내 지수: 네이버를 먼저 부르고 Yahoo는 부르지 않는다
+        for symbol, code in (("^KS11", "KOSPI"), ("^KQ11", "KOSDAQ"), ("^KS200", "KPI200")):
+            calls.clear()
+            bars, source = df.fetch_index_daily(symbol)
+            assert source == "네이버 금융", f"{symbol} 출처: {source}"
+            assert calls == [f"naver:{code}"], f"{symbol} 호출 순서: {calls}"
+            assert bars[-1].close == naver_bars[-1].close, symbol
+
+        # ② 네이버가 터지면 Yahoo로 되돌아간다
+        calls.clear()
+        df.fetch_kr_daily = fake_kr_fail
+        bars, source = df.fetch_index_daily("^KS11")
+        assert source == "Yahoo Finance", source
+        assert calls == ["naver:KOSPI", "yahoo:^KS11"], calls
+
+        # ③ 네이버 봉이 모자라도 Yahoo로 되돌아간다
+        calls.clear()
+        df.fetch_kr_daily = fake_kr_short
+        bars, source = df.fetch_index_daily("^KQ11")
+        assert source == "Yahoo Finance", source
+        assert calls == ["naver:KOSDAQ", "yahoo:^KQ11"], calls
+
+        # ④ 해외 지수는 네이버를 건드리지 않는다
+        calls.clear()
+        df.fetch_kr_daily = fake_kr
+        bars, source = df.fetch_index_daily("^GSPC")
+        assert source == "Yahoo Finance", source
+        assert calls == ["yahoo:^GSPC"], calls
+
+        # ⑤ 둘 다 실패하면 두 경로의 시도가 오류 메시지에 남는다
+        df.fetch_kr_daily, df.fetch_yahoo_daily = fake_kr_fail, fake_yahoo_fail
+        try:
+            df.fetch_index_daily("^KS11")
+        except df.DataError as exc:
+            text = str(exc)
+            assert "네이버" in text and "Yahoo" in text, text
+        else:
+            raise AssertionError("두 경로 모두 실패했는데 DataError가 없습니다")
+    finally:
+        df.fetch_kr_daily, df.fetch_yahoo_daily = real_kr, real_yahoo
+
+
+def test_index_fetch_naver_first_real() -> None:
+    """실데이터: 코스피·코스피200·코스닥이 네이버 기준일·종가와 일치하는지."""
+    from data_fetcher import fetch_index_daily, fetch_kr_daily
+
+    for symbol, code in (("^KS11", "KOSPI"), ("^KS200", "KPI200"), ("^KQ11", "KOSDAQ")):
+        bars, source = fetch_index_daily(symbol)
+        ref = fetch_kr_daily(code, count=300)
+        assert source == "네이버 금융", f"{symbol} 출처: {source}"
+        assert bars[-1].date == ref[-1].date, f"{symbol} 기준일 {bars[-1].date} ≠ 네이버 {ref[-1].date}"
+        assert abs(bars[-1].close - ref[-1].close) < 1.0, f"{symbol} 종가 {bars[-1].close} ≠ {ref[-1].close}"
+        assert len(bars) >= 200, f"{symbol} 일봉 {len(bars)}개"
+
+
+def test_kst_hm_source_guard() -> None:
+    """스냅샷 카드 시각은 KST HH:MM — 앱에 서버(UTC) datetime.now() 금지."""
+    from refresh_util import kst_hm
+
+    assert kst_hm(datetime(2026, 12, 1, 0, 19, tzinfo=timezone.utc)) == "09:19"
+    assert kst_hm(datetime(2026, 12, 1, 0, 19)) == "09:19"          # naive → UTC
+    assert kst_hm(datetime(2026, 12, 1, 9, 19, tzinfo=timezone(timedelta(hours=9)))) == "09:19"
+    assert re.fullmatch(r"\d{2}:\d{2}", kst_hm()), kst_hm()
+
+    src = (ROOT / "app.py").read_text()
+    assert "datetime.now()" not in src, "app.py에 서버(UTC) datetime.now()가 남아 있습니다"
+    assert src.count('"at": kst_hm()') == 3, src.count('"at": kst_hm()')
+    assert src.count('{state["at"]} KST</b>') == 3, src.count('{state["at"]} KST</b>')
+
+
 def test_refresh_source_guard() -> None:
     """🔄 새로고침 구현: 캐시 전체 비우기 + rerun, 세 스냅샷 탭 모두 토큰 검사."""
     src = (ROOT / "app.py").read_text()
@@ -1524,6 +1648,9 @@ def main() -> int:
     check("🧱 HTML 들여쓰기 가드(종합 분석 HTML 조각 전수)", test_html_indent_guard_module_html)
     check("🧱 HTML 들여쓰기 가드(탭1 실제 렌더링)", test_html_indent_guard_card_tab)
     check("🕒 기준 시각 KST 표기(단위)", test_refresh_stamp_kst_unit)
+    check("🕒 카드 시각 KST HH:MM + datetime.now 금지 가드", test_kst_hm_source_guard)
+    check("🇰🇷 국내 지수 네이버 우선(단위)", test_index_fetch_naver_first_unit)
+    check("🇰🇷 국내 지수 네이버 기준일·종가(실데이터)", test_index_fetch_naver_first_real)
     check("🧹 캐시 비우기(단위)", test_refresh_clear_caches_unit)
     check("🔄 새로고침 소스 가드", test_refresh_source_guard)
     check("🔄 새로고침 버튼 배치·기준 시각 배지", test_refresh_controls)

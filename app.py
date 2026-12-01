@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 import traceback
-from datetime import datetime
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -38,7 +37,7 @@ from company_dashboard import (
 )
 from data_fetcher import DataError, clear_cache as clear_fetch_cache, get_stock, search_suggestions
 from html_util import clean_html
-from refresh_util import clear_caches, kst_stamp
+from refresh_util import clear_caches, kst_hm, kst_stamp
 from futures_pair import SESSION_NOTE, SPREAD_NOTE, compute_pair_snapshot
 from market_map import (
     QUADRANTS,
@@ -1241,7 +1240,7 @@ def render_screener_tab() -> None:
                 return
         state = {
             "pool": pool_key,
-            "at": datetime.now().strftime("%H:%M"),
+            "at": kst_hm(),
             "results": results,
             "elapsed": elapsed,
             "token": data_refresh_token(),
@@ -1277,7 +1276,7 @@ def render_screener_tab() -> None:
 
     md(
         f'<div class="scr-head"><b>{labels.get(state["pool"], state["pool"])}</b> '
-        f'{len(ok_all)}종목 검사 · <b>{state["at"]}</b> 검색{basis} · {state["elapsed"]:.1f}초 · '
+        f'{len(ok_all)}종목 검사 · <b>{state["at"]} KST</b> 검색{basis} · {state["elapsed"]:.1f}초 · '
         f'⭐ 핵심 <b>{len(core)}</b> · 🎯 3/3 <b>{len([r for r in ok if r.passed == 3])}</b> · '
         f'2/3 <b>{len(two)}</b> · '
         f'1/3 {len(one)} · '
@@ -1570,14 +1569,14 @@ def render_futures_pair_tab() -> None:
                 with st.expander("오류 자세히 보기"):
                     st.code(traceback.format_exc())
                 return
-        state = {"snap": snap, "at": datetime.now().strftime("%H:%M"),
+        state = {"snap": snap, "at": kst_hm(),
                  "token": data_refresh_token()}
         st.session_state["fp_state"] = state
 
     snap = state["snap"]
     md(
         f'<div class="fp-asof">기준일 <b>{snap.asof}</b> 종가 · 출처 {snap.source} · '
-        f'<b>{state["at"]}</b> 계산 · 계약 승수는 CME 마이크로 기준(MNQ ×2 · MES ×5 · MYM ×0.5)</div>')
+        f'<b>{state["at"]} KST</b> 계산 · 계약 승수는 CME 마이크로 기준(MNQ ×2 · MES ×5 · MYM ×0.5)</div>')
 
     rows = ""
     for inst in snap.instruments.values():
@@ -1766,7 +1765,7 @@ def render_market_map_tab() -> None:
                 with st.expander("오류 자세히 보기"):
                     st.code(traceback.format_exc())
                 return
-        state = {"market": market, "snap": snap, "at": datetime.now().strftime("%H:%M"),
+        state = {"market": market, "snap": snap, "at": kst_hm(),
                  "token": data_refresh_token()}
         st.session_state["mm_state"] = state
 
@@ -1778,7 +1777,7 @@ def render_market_map_tab() -> None:
     md(
         f'<div class="fp-asof">기준일 <b>{asof}</b> 종가 · {snap.label} '
         f'<b>{snap.ok_count}종목</b> / {len(snap.sectors)}섹터 · '
-        f'<b>{state["at"]}</b> 기준 · {snap.elapsed:.1f}초 · 출처 {snap.source}</div>')
+        f'<b>{state["at"]} KST</b> 기준 · {snap.elapsed:.1f}초 · 출처 {snap.source}</div>')
 
     # ---- 섹션 A: 지수 현황
     md(_mm_sec_html("주요 지수", "오늘 등락률 · 추세 배지"))

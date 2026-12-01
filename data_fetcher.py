@@ -385,19 +385,16 @@ def fetch_yahoo_daily(symbol: str, range_: str = "1y") -> List[Bar]:
 
 def fetch_index_daily(symbol: str, yahoo_range: str = "2y",
                       naver_count: int = 300) -> Tuple[List[Bar], str]:
-    """지수·선물 일봉. Yahoo를 먼저 보고, 국내 지수는 네이버 지수로 대체한다.
+    """지수·선물 일봉. 국내 지수는 네이버 금융을 먼저 보고 Yahoo로 대체한다.
 
-    ^KS200처럼 Yahoo가 1봉만 주는 심볼이 있어 두 경로를 모두 쓴다.
+    ^KS200처럼 Yahoo가 1봉만 주는 심볼이 있고, 2026-12-01에는 ^KS11·^KQ11의
+    Yahoo 일봉이 2026-11-30 봉을 건너뛰고 11-27 종가에 멈춰 등락률이 +7%대로
+    틀리게 나왔다. 그래서 NAVER_INDEX_SYMBOLS에 있는 국내 지수는 네이버 금융
+    일봉을 먼저 쓰고, 실패하거나 봉이 모자랄 때만 Yahoo로 되돌아간다.
+    해외 지수·선물은 Yahoo만 쓴다.
     반환: (일봉, 출처). 어느 경로로도 부족하면 DataError.
     """
     attempts: List[str] = []
-    try:
-        bars = fetch_yahoo_daily(symbol, yahoo_range)
-        if len(bars) >= MIN_BARS:
-            return bars, "Yahoo Finance"
-        attempts.append(f"Yahoo 일봉 {len(bars)}개")
-    except Exception as exc:  # noqa: BLE001
-        attempts.append(f"Yahoo 실패({exc.__class__.__name__})")
 
     naver_code = NAVER_INDEX_SYMBOLS.get(symbol)
     if naver_code:
@@ -408,6 +405,14 @@ def fetch_index_daily(symbol: str, yahoo_range: str = "2y",
             attempts.append(f"네이버 일봉 {len(bars)}개")
         except Exception as exc:  # noqa: BLE001
             attempts.append(f"네이버 실패({exc.__class__.__name__})")
+
+    try:
+        bars = fetch_yahoo_daily(symbol, yahoo_range)
+        if len(bars) >= MIN_BARS:
+            return bars, "Yahoo Finance"
+        attempts.append(f"Yahoo 일봉 {len(bars)}개")
+    except Exception as exc:  # noqa: BLE001
+        attempts.append(f"Yahoo 실패({exc.__class__.__name__})")
 
     raise DataError(
         "일봉 데이터를 충분히 가져오지 못했습니다. "
