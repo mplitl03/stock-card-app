@@ -12,7 +12,8 @@
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
                        각 후보의 📊 상세 분석을 누르면 탭 1과 같은 전체 분석
                        (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
-탭 3(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI), MNQ·MES·MYM의 명목가치·변동성·일중폭
+탭 3(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI)와 그 위의 20일선 괴리율·RSI 배지,
+                       MNQ·MES·MYM의 명목가치·변동성·일중폭
                        기준 계약 비율, 스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 탭 4(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
                        지금 강한 주도 섹터와 대표주 요약을 한 화면에 모은다(market_map).
@@ -21,6 +22,7 @@
 from __future__ import annotations
 
 import json
+import time
 import traceback
 
 import streamlit as st
@@ -38,7 +40,7 @@ from company_dashboard import (
 from data_fetcher import DataError, clear_cache as clear_fetch_cache, get_stock, search_suggestions
 from html_util import clean_html
 from refresh_util import clear_caches, kst_hm, kst_stamp
-from futures_pair import SESSION_NOTE, SPREAD_NOTE, compute_pair_snapshot
+from futures_pair import SESSION_NOTE, SPREAD_NOTE, compute_pair_badges, compute_pair_snapshot
 from market_map import (
     QUADRANTS,
     MarketMapError,
@@ -108,13 +110,13 @@ TV_DEFAULT = "나스닥100 ↔ 다우 (MNQ)"
 # 무료 위젯에서 주중 24시간 실시간으로 도는 Capital.com CFD 심볼만 쓴다.
 # (비율 심볼 US100/US30은 위젯에서 분봉이 무시되고 일봉으로 떨어져 따로 표시한다)
 TV_CHARTS: dict[str, dict[str, str]] = {
-    "나스닥100 ↔ 다우 (MNQ)": {"symbol": "CAPITALCOM:US100", "compare": "CAPITALCOM:US30", "label": "NAS100"},
-    "S&P500 ↔ 다우 (MES)": {"symbol": "CAPITALCOM:US500", "compare": "CAPITALCOM:US30", "label": "SPX500"},
-    "다우 단독 (MYM)": {"symbol": "CAPITALCOM:US30", "compare": "", "label": "US30"},
-    "나스닥100 단독": {"symbol": "CAPITALCOM:US100", "compare": "", "label": "NAS100"},
-    "S&P500 단독": {"symbol": "CAPITALCOM:US500", "compare": "", "label": "SPX500"},
-    "비율 NAS100/US30 (일봉)": {"symbol": "CAPITALCOM:US100/CAPITALCOM:US30", "compare": "", "label": "NAS100/US30"},
-    "비율 SPX500/US30 (일봉)": {"symbol": "CAPITALCOM:US500/CAPITALCOM:US30", "compare": "", "label": "SPX500/US30"},
+    "나스닥100 ↔ 다우 (MNQ)": {"symbol": "CAPITALCOM:US100", "compare": "CAPITALCOM:US30", "label": "NAS100", "pair": "MNQ"},
+    "S&P500 ↔ 다우 (MES)": {"symbol": "CAPITALCOM:US500", "compare": "CAPITALCOM:US30", "label": "SPX500", "pair": "MES"},
+    "다우 단독 (MYM)": {"symbol": "CAPITALCOM:US30", "compare": "", "label": "US30", "pair": ""},
+    "나스닥100 단독": {"symbol": "CAPITALCOM:US100", "compare": "", "label": "NAS100", "pair": "MNQ"},
+    "S&P500 단독": {"symbol": "CAPITALCOM:US500", "compare": "", "label": "SPX500", "pair": "MES"},
+    "비율 NAS100/US30 (일봉)": {"symbol": "CAPITALCOM:US100/CAPITALCOM:US30", "compare": "", "label": "NAS100/US30", "pair": "MNQ"},
+    "비율 SPX500/US30 (일봉)": {"symbol": "CAPITALCOM:US500/CAPITALCOM:US30", "compare": "", "label": "SPX500/US30", "pair": "MES"},
 }
 
 CSS = """
@@ -398,6 +400,29 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 1.2rem 0 
 }
 .tv-note { color: #66738A; font-size: .73rem; line-height: 1.55; margin: .25rem 0 .9rem 0; }
 .tv-note b { color: #9C8A5C; }
+/* 차트 위 20일선 괴리율·RSI 배지 */
+.fp-gap { display: flex; flex-wrap: wrap; gap: .32rem; margin: .34rem 0 .34rem 0; }
+.fp-gap .g {
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .3rem;
+  padding: .26rem .52rem; border-radius: 10px; font-size: .74rem; line-height: 1.3;
+  border: 1px solid var(--line); background: var(--panel-2);
+}
+.fp-gap .g .t { font-size: .72rem; font-weight: 800; color: #B9C5D6; letter-spacing: .01em; }
+.fp-gap .g b { font-weight: 800; color: #DCE4F0; }
+.fp-gap .g .st {
+  font-size: .66rem; font-weight: 800; padding: .02rem .32rem; border-radius: 999px;
+  border: 1px solid var(--line); color: #8C98AC;
+}
+.fp-gap .g.low { border-color: #2C4A6E; background: rgba(78, 150, 236, .12); }
+.fp-gap .g.low b { color: #93C2F4; }
+.fp-gap .g.low .st { border-color: #2C4A6E; background: rgba(78, 150, 236, .16); color: #93C2F4; }
+.fp-gap .g.high { border-color: #6E2C2C; background: rgba(240, 90, 80, .12); }
+.fp-gap .g.high b { color: #F49E99; }
+.fp-gap .g.high .st { border-color: #6E2C2C; background: rgba(240, 90, 80, .16); color: #F49E99; }
+.fp-gap .g.on { border-color: rgba(231, 188, 85, .55); box-shadow: inset 3px 0 0 var(--gold); }
+.fp-gap .g.off { opacity: .55; }
+.fp-gap-note { color: #66738A; font-size: .7rem; line-height: 1.5; margin: 0 0 .55rem 0; }
+.fp-gap-note b { color: #9C8A5C; }
 
 /* =====================================================================
    🗺️ 시장 지도
@@ -578,6 +603,12 @@ def run_screen(pool_key: str):
 def load_pair_snapshot():
     """마이크로 선물 페어(MNQ·MES·MYM) 분석 묶음. PAIR_CACHE_SECONDS 동안 재사용."""
     return compute_pair_snapshot()
+
+
+@st.cache_data(ttl=PAIR_CACHE_SECONDS, show_spinner=False)
+def load_pair_badges():
+    """차트 위 배지용 — 두 페어(NQ/YM·ES/YM)의 20일선 괴리율·RSI만 계산한다."""
+    return compute_pair_badges()
 
 
 @st.cache_data(ttl=SD_CACHE_SECONDS, max_entries=80, show_spinner=False)
@@ -1414,6 +1445,58 @@ def _embed_html(html: str, height: int) -> None:
     st.iframe(html, height=height)
 
 
+BADGE_RETRY_SECONDS = 90   # 시세 조회가 실패한 뒤 배지 재시도까지 기다리는 시간
+
+
+def _pair_badges_safe():
+    """배지용 페어 요약 — 실패하면 잠시 재시도하지 않고 None을 돌려준다."""
+    failed_at = st.session_state.get("fp_badge_failed_at")
+    if failed_at and time.time() - failed_at < BADGE_RETRY_SECONDS:
+        return None
+    try:
+        data = load_pair_badges()
+    except Exception:  # noqa: BLE001 — 차트·탭 본문은 그대로 그려야 한다
+        st.session_state["fp_badge_failed_at"] = time.time()
+        return None
+    st.session_state.pop("fp_badge_failed_at", None)
+    return data
+
+
+def _gap_badges_html(data, active: str) -> str:
+    """페어별 배지 한 줄 — 지금 차트의 페어를 맨 앞·밝게 보여 준다."""
+    badges = sorted(data.badges.values(), key=lambda b: (b.base != active, b.base))
+    chips = ""
+    for badge in badges:
+        klass = f"g {badge.key}" + (" on" if badge.base == active else " off")
+        chips += (
+            f'<span class="{klass}"><span class="t">{badge.label} 일봉</span>'
+            f'<span>괴리 <b>{badge.dev_pct:+.2f}%</b></span>'
+            f'<span>RSI <b>{badge.rsi:.1f}</b></span>'
+            f'<span class="st">{badge.state}</span></span>'
+        )
+    return f'<div class="fp-gap">{chips}</div>'
+
+
+def _render_gap_badge(active: str) -> None:
+    """실시간 차트 바로 위의 20일선 괴리율·RSI 배지.
+
+    버튼을 누르지 않아도 탭을 열자마자 보이게 하되, 시세 조회가 실패해도
+    차트와 탭 본문은 그대로 렌더링한다.
+    """
+    data = _pair_badges_safe()
+    if data is None or not data.badges:
+        md(
+            '<div class="fp-gap-note">⚠️ 20일선 괴리율·RSI를 지금 불러오지 못했습니다. '
+            '실시간 차트는 그대로 보실 수 있고, 잠시 뒤 <b>🔄 새로고침</b>을 누르면 다시 시도합니다.</div>')
+        return
+    hint = ("차트에 맞는 페어를 맨 앞·밝게 표시" if active
+            else "다우 단독 차트라 두 페어를 참고로만 표시")
+    md(
+        _gap_badges_html(data, active)
+        + f'<div class="fp-gap-note">두 지수 비율(스프레드)의 일봉 {data.asof:%m-%d} 종가 기준 · '
+        f'20일선 대비 괴리와 Wilder RSI(14) · {PAIR_CACHE_SECONDS // 60}분 캐시 · {hint}</div>')
+
+
 def _render_live_chart() -> None:
     """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바로 바꿉니다."""
     md(
@@ -1429,6 +1512,7 @@ def _render_live_chart() -> None:
              "나스닥100 차트에 다우를 비교선(같은 %축)으로 겹쳤고, '비율'은 두 지수의 "
              "비율(스프레드) 차트라 일봉만 열립니다.",
     )
+    _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
     _embed_html(tradingview_chart_html(TV_CHARTS[choice]), TV_HEIGHT)
     md(
         '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 이동평균/RSI 기본 적용). '
@@ -1540,7 +1624,8 @@ def render_futures_pair_tab() -> None:
         '<div class="app-sub">같은 미국 지수를 <b>마이크로 선물</b>로 나눠 담는 양방향 참고판입니다. '
         '명목가치·변동성·일중폭 기준 <b>계약 비율</b>과 스프레드(<b>NQ/YM · ES/YM</b>)의 '
         '20일선 괴리율·RSI로 지금이 어느 쪽으로 눌린 자리인지 봅니다. '
-        '맨 위 <b>실시간 차트</b>는 트레이딩뷰 CFD(무료 24시간)로 바로 띄웁니다. </div>')
+        '맨 위 <b>실시간 차트</b>는 트레이딩뷰 CFD(무료 24시간)로 바로 띄우고, '
+        '차트 바로 위 배지에 지금 20일선 괴리율·RSI가 자동으로 뜹니다. </div>')
 
     _render_live_chart()
 

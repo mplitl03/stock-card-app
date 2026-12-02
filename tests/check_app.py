@@ -42,6 +42,9 @@
 34) 🔄 새로고침 소스 가드: st.cache_data.clear() + st.rerun(), 세 탭 모두 토큰 검사
 35) 🇰🇷 국내 지수(^KS11·^KQ11·^KS200)는 네이버 금융 우선 · 실패·봉 부족 시 Yahoo 되돌림
 36) 🕒 카드 기준 시각은 KST HH:MM, app.py에 서버(UTC) datetime.now() 금지
+37) ⚖️ 차트 위 괴리율·RSI 배지 단위: 두 페어(NQ/YM·ES/YM) 값이 futures_pair 스냅샷과 같은지
+38) ⚖️ 배지 화면: 탭을 열자마자 표시 + 심볼에 맞는 페어 강조(NQ↔ES) + 다우 단독 + 차트 바로 위
+39) ⚖️ 배지 예외 처리: 시세 조회 실패에도 차트·탭 본문 유지 + 재시도 쿨다운
 """
 
 from __future__ import annotations
@@ -686,6 +689,122 @@ def test_live_chart_widget() -> None:
     assert '"hide_legend": true' in doc, "비율 차트에 범례 숨김이 없습니다"
     assert '"hide_volume": true' in doc, "비율 차트에 거래량 숨김이 없습니다"
 
+
+
+BADGE_ON = re.compile(r'<span class="g (low|high|neutral) on"><span class="t">([A-Z]+/YM) 일봉</span>')
+BADGE_ANY = re.compile(r'<span class="g (?:low|high|neutral) (?:on|off)"><span class="t">([A-Z]+/YM) 일봉</span><span>괴리 <b>([+-]\d+\.\d{2})%</b></span><span>RSI <b>(\d+\.\d)</b></span><span class="st">(눌림|과열|중립)</span></span>')
+
+
+def test_pair_badge_module() -> None:
+    """futures_pair.compute_pair_badges — 두 페어 요약이 스냅샷 계산과 같은지."""
+    from futures_pair import BADGE_STATES, compute_pair_badges, compute_pair_snapshot
+
+    badges = compute_pair_badges()
+    assert set(badges.badges) == {"MNQ", "MES"}, sorted(badges.badges)
+    assert badges.source == "Yahoo Finance"
+    snap = compute_pair_snapshot()
+    for base, badge in badges.badges.items():
+        pair = snap.pair(base)
+        assert badge.label == pair.spread_label, f"{base}: {badge.label} != {pair.spread_label}"
+        assert abs(badge.dev_pct - pair.spread_dev_pct) < 1e-9, f"{base} 괴리율 불일치"
+        assert abs(badge.rsi - pair.spread_rsi) < 1e-9, f"{base} RSI 불일치"
+        assert badge.key == pair.verdict_key, f"{base} 판정 불일치"
+        assert badge.state == BADGE_STATES[badge.key], f"{base} 상태 문구 {badge.state}"
+        assert badge.points >= 60, f"{base} 공통 거래일 {badge.points}"
+        assert badge.asof == badges.asof
+        print(f"     · {badge.label} 괴리 {badge.dev_pct:+.2f}% · RSI {badge.rsi:.1f} "
+              f"· {badge.state} (기준일 {badge.asof})")
+
+
+def _gap_badge(at: AppTest) -> str:
+    """화면에 그려진 차트 위 배지 마크다운."""
+    for markdown in at.markdown:
+        text = str(markdown.value)
+        if 'class="fp-gap"' in text:
+            return text
+    raise AssertionError("차트 위 괴리율·RSI 배지가 화면에 없습니다")
+
+
+def test_live_chart_gap_badge() -> None:
+    """⚖️ 차트 위 배지: 탭을 열자마자 표시 + 심볼에 맞는 페어 강조."""
+    at = AppTest.from_file(APP, default_timeout=240)
+    at.run()
+    _no_exception(at)
+
+    # 차트·탭 본문은 그대로이고 배지는 버튼을 누르지 않아도 이미 떠 있다
+    assert len(_iframe_docs(at)) == 1, "실시간 차트 위젯이 사라졌습니다"
+    assert at.button(key="fp_load") is not None, "계산 버튼이 사라졌습니다"
+    assert "fp_state" not in at.session_state, "배지 때문에 페어 전체 계산이 자동 실행됐습니다"
+
+    badge = _gap_badge(at)
+    labels = BADGE_ANY.findall(badge)
+    assert len(labels) == 2, f"배지 {len(labels)}개(기대 2개): {badge[:200]}"
+    on = BADGE_ON.findall(badge)
+    assert len(on) == 1 and on[0][1] == "NQ/YM", f"기본 심볼(나스닥100) 강조가 {on}"
+
+    # 차트 바로 위에 붙어 있는지(소스 순서: 배지 -> 위젯)
+    src = (ROOT / "app.py").read_text()
+    body = src.split("def _render_live_chart(", 1)[1].split("\ndef ", 1)[0]
+    assert body.index("_render_gap_badge(") < body.index("_embed_html("), \
+        "배지가 차트 위젯보다 아래에 그려집니다"
+
+    # S&P500 차트로 바꾸면 ES/YM 이 맨 앞·강조
+    at.selectbox(key="fp_chart_symbol").set_value("S&P500 ↔ 다우 (MES)").run()
+    _no_exception(at)
+    badge = _gap_badge(at)
+    on = BADGE_ON.findall(badge)
+    assert len(on) == 1 and on[0][1] == "ES/YM", f"S&P500 심볼 강조가 {on}"
+    assert badge.index("ES/YM 일봉") < badge.index("NQ/YM 일봉"), "강조 페어가 맨 앞이 아닙니다"
+
+    # 비율 차트(일봉)도 같은 페어를 강조
+    at.selectbox(key="fp_chart_symbol").set_value("비율 NAS100/US30 (일봉)").run()
+    _no_exception(at)
+    on = BADGE_ON.findall(_gap_badge(at))
+    assert len(on) == 1 and on[0][1] == "NQ/YM", f"비율 차트 강조가 {on}"
+
+    # 다우 단독은 두 페어 모두 참고용(강조 없음)
+    at.selectbox(key="fp_chart_symbol").set_value("다우 단독 (MYM)").run()
+    _no_exception(at)
+    badge = _gap_badge(at)
+    assert not BADGE_ON.findall(badge), "다우 단독 차트에 페어를 강조했습니다"
+    assert badge.count(" off") == 2, badge[:200]
+    assert "다우 단독" in badge, "다우 단독 안내가 없습니다"
+    for label, dev, rsi, state in BADGE_ANY.findall(badge):
+        assert label in ("NQ/YM", "ES/YM") and state in ("눌림", "과열", "중립")
+        assert -20 < float(dev) < 20 and 0 <= float(rsi) <= 100, f"{label} {dev} {rsi}"
+
+
+def test_gap_badge_failure_graceful() -> None:
+    """⚖️ 배지 예외 처리: 시세 조회가 실패해도 차트·본문은 그대로, 잠시 재시도 안 함."""
+    import streamlit as st
+
+    import futures_pair
+
+    def boom(*args, **kwargs):  # noqa: ARG001
+        raise futures_pair.DataError("모의 시세 조회 실패")
+
+    original = futures_pair.fetch_contract_bars
+    st.cache_data.clear()
+    futures_pair.fetch_contract_bars = boom
+    try:
+        at = AppTest.from_file(APP, default_timeout=240)
+        at.run()
+        _no_exception(at)
+        body = " ".join(str(m.value) for m in at.markdown)
+        assert "불러오지 못했습니다" in body, "실패 안내가 화면에 없습니다"
+        assert len(_iframe_docs(at)) == 1, "실패 때 실시간 차트까지 사라졌습니다"
+        assert at.button(key="fp_load") is not None, "실패 때 탭 본문이 사라졌습니다"
+        assert "fp_badge_failed_at" in at.session_state, "재시도 쿨다운이 걸리지 않았습니다"
+
+        # 쿨다운 안에서는 다시 네트워크를 때리지 않고 같은 안내를 유지한다
+        before = at.session_state["fp_badge_failed_at"]
+        at.run()
+        _no_exception(at)
+        assert at.session_state["fp_badge_failed_at"] == before, "쿨다운 중에 다시 조회했습니다"
+        assert "불러오지 못했습니다" in " ".join(str(m.value) for m in at.markdown)
+    finally:
+        futures_pair.fetch_contract_bars = original
+        st.cache_data.clear()
 
 
 def test_futures_pair_tab() -> None:
@@ -1628,6 +1747,9 @@ def main() -> int:
     check("마이크로 선물 페어 계산(futures_pair)", test_futures_pair_module)
     check("마이크로 선물 양방향 탭 + 계약 입력기", test_futures_pair_tab)
     check("실시간 차트 위젯(트레이딩뷰 임베드·심볼 전환·범례·거래량 숨김)", test_live_chart_widget)
+    check("⚖️ 차트 위 괴리율·RSI 배지(단위·스냅샷 일치)", test_pair_badge_module)
+    check("⚖️ 배지 표시·심볼 전환 강조·차트 바로 위", test_live_chart_gap_badge)
+    check("⚖️ 배지 예외 처리(시세 실패에도 차트 유지)", test_gap_badge_failure_graceful)
     check("마이크로 선물 별칭 해석", test_micro_aliases)
     check("마이크로 별칭으로 카드 생성", test_card_from_micro_alias)
     check("시장 지도 모듈(지수·섹터·히트맵·RS)", test_market_map_module)

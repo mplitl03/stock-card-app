@@ -53,6 +53,9 @@ DEV_HIGH = 1.0           # 20일선 대비 +1% 이상 = 과열 후보
 RSI_LOW = 42.0
 RSI_HIGH = 62.0
 
+# 배지에 쓰는 자리 이름
+BADGE_STATES = {"low": "눌림", "high": "과열", "neutral": "중립"}
+
 SPREAD_NOTE = "지표 참고용이며 스프레드 손절선·증거금 확인 필수"
 SESSION_NOTE = (
     "아시아장(09시 전후)은 호가 얇음 주의 · 주요 변동은 유럽장 개장(16~17시 KST) 및 "
@@ -173,6 +176,47 @@ class PairView:
     @property
     def title(self) -> str:
         return f"{self.base} ↔ {self.quote}"
+
+
+@dataclass
+class SpreadStat:
+    """한 페어의 스프레드 지표 묶음(차트 없이 숫자만)."""
+
+    dates: List[date]
+    spread: np.ndarray
+    ma: np.ndarray
+    now: float
+    ma20: float
+    dev_pct: float
+    rsi: float
+    key: str                 # low | high | neutral
+    title: str
+    action: str
+    note: str
+
+
+@dataclass
+class PairBadge:
+    """차트 위에 한 줄로 띄우는 페어 요약(20일선 괴리율·RSI)."""
+
+    base: str
+    quote: str
+    label: str               # "ES/YM"
+    dev_pct: float
+    rsi: float
+    key: str                 # low | high | neutral
+    state: str               # 눌림 | 과열 | 중립
+    asof: date
+    points: int
+
+
+@dataclass
+class PairBadges:
+    """탭을 열자마자 띄우는 페어 배지 묶음(계약 코드 -> 배지)."""
+
+    asof: date
+    source: str
+    badges: Dict[str, PairBadge] = field(default_factory=dict)
 
 
 @dataclass
@@ -438,6 +482,51 @@ def _spread_chart(dates: Sequence[date], values: np.ndarray, ma: np.ndarray,
 # --------------------------------------------------------------------------
 # 전체 계산
 # --------------------------------------------------------------------------
+def compute_spread_stat(base: str, quote: str,
+                        bars_by_ticker: Dict[str, List[Bar]]) -> SpreadStat:
+    """페어 한 쌍의 스프레드·20일선 괴리율·Wilder RSI(14)·자리 판정."""
+    cb = CONTRACTS[base]
+    cq = CONTRACTS[quote]
+    dates, spread = _align_ratio(bars_by_ticker[cb.ticker], bars_by_ticker[cq.ticker])
+    ma = _sma(spread, MA_WINDOW)
+    rsi_series = _rsi_wilder(spread, RSI_PERIOD)
+    if not np.isfinite(ma[-1]) or not np.isfinite(rsi_series[-1]):
+        raise DataError(f"{base}/{quote} 스프레드 지표를 계산할 수 없습니다(일봉 부족).")
+    now = float(spread[-1])
+    ma_now = float(ma[-1])
+    dev = (now - ma_now) / ma_now * 100.0 if ma_now else 0.0
+    rsi = float(rsi_series[-1])
+    key, title, action, note = _verdict(cb.index_label, dev, rsi)
+    return SpreadStat(
+        dates=dates, spread=spread, ma=ma,
+        now=now, ma20=ma_now, dev_pct=dev, rsi=rsi,
+        key=key, title=title, action=action, note=note,
+    )
+
+
+def compute_pair_badges() -> PairBadges:
+    """차트 위 배지용 요약 — 두 페어의 20일선 괴리율·RSI만 계산한다(차트 PNG 없음)."""
+    tickers = sorted({c.ticker for c in CONTRACTS.values()})
+    bars_by_ticker: Dict[str, List[Bar]] = {}
+    for ticker in tickers:
+        bars_by_ticker[ticker] = fetch_contract_bars(ticker)
+
+    badges: Dict[str, PairBadge] = {}
+    asof = max(bars[-1].date for bars in bars_by_ticker.values())
+    for base, quote in PAIRS:
+        cb = CONTRACTS[base]
+        cq = CONTRACTS[quote]
+        stat = compute_spread_stat(base, quote, bars_by_ticker)
+        badges[base] = PairBadge(
+            base=base, quote=quote,
+            label=f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}",
+            dev_pct=stat.dev_pct, rsi=stat.rsi,
+            key=stat.key, state=BADGE_STATES.get(stat.key, "중립"),
+            asof=asof, points=len(stat.dates),
+        )
+    return PairBadges(asof=asof, source="Yahoo Finance", badges=badges)
+
+
 def compute_pair_snapshot() -> PairSnapshot:
     """세 계약을 조회해 페어 분석 묶음을 만든다. 실패하면 DataError."""
     tickers = sorted({c.ticker for c in CONTRACTS.values()})
@@ -481,17 +570,10 @@ def compute_pair_snapshot() -> PairSnapshot:
         vol = _best_ratio(ib.dollar_std, iq.dollar_std, base, quote)
         atr = _best_ratio(ib.dollar_atr, iq.dollar_atr, base, quote)
 
-        dates, spread = _align_ratio(bars_by_ticker[cb.ticker], bars_by_ticker[cq.ticker])
-        ma = _sma(spread, MA_WINDOW)
-        rsi_series = _rsi_wilder(spread, RSI_PERIOD)
-        if not np.isfinite(ma[-1]) or not np.isfinite(rsi_series[-1]):
-            raise DataError(f"{base}/{quote} 스프레드 지표를 계산할 수 없습니다(일봉 부족).")
-
-        now = float(spread[-1])
-        ma_now = float(ma[-1])
-        dev = (now - ma_now) / ma_now * 100.0
-        rsi = float(rsi_series[-1])
-        key, title, action, note = _verdict(cb.index_label, dev, rsi)
+        stat = compute_spread_stat(base, quote, bars_by_ticker)
+        dates, spread, ma = stat.dates, stat.spread, stat.ma
+        now, ma_now, dev, rsi = stat.now, stat.ma20, stat.dev_pct, stat.rsi
+        key, title, action, note = stat.key, stat.title, stat.action, stat.note
 
         window = min(SPREAD_WINDOW, len(dates))
         chart = _spread_chart(
