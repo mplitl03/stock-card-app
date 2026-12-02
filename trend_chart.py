@@ -1,15 +1,18 @@
-"""📈 추세 차트 — 알상무 세팅(볼린저 + 이평 + 일목 전환·기준선 + MACD).
+"""📈 추세 차트 — 심플 뷰 + 롱/숏 추세 판정.
 
 2026-12-02 사용자가 알상무 유튜브(지표추적자)의 "차트 세팅 팁"을 보내며
 "우리 앱에 차트 하나 추가해 주면 좋을 것 같아"라고 해 만든 모듈이다.
-영상의 세팅은 네 가지였다.
+처음에는 영상 세팅 그대로 캔들 + 볼린저(3선) + 이평(4선) + 일목(2선)을
+한 화면에 겹쳐 그렸는데, 같은 날 사용자가 **"너무 복잡하고 보기가 어렵다.
+요약만 정리해서 좀 단순하게"** 라고 했고, 이어 **"추세가 롱인지 숏인지
+알려주는 기능"** 을 더 달라고 했다. 그래서 두 층으로 나눴다.
 
-  · 캔들스틱 (한국식 상승 빨강 / 하락 파랑)
-  · 볼린저밴드 (20, 2)
-  · 이동평균선 (5·20·60·120)
-  · 일목균형표는 **전환선(9)·기준선(26)만** — 후행스팬·구름대(선행스팬)는 제거
-  · MACD (12, 26, 9)를 아래 칸에
-  · 주봉을 기본으로, 일봉으로도 전환
+  · 심플 뷰(기본): 캔들 + 20선(굵은 금색) + 볼린저 상·하단(은은한 점선)만.
+    아래 칸 MACD는 히스토그램 막대 위주. 봉 수도 주봉 52개·일봉 90개로 줄여
+    캔들이 굵고 시원하게 보인다. 이평 5·60·120과 전환·기준선은
+    "상세 선 켜기"(기본 꺼짐)로만 나온다.
+  · 롱/숏 판정: 4개 기준(20선 위치 · 60선 추세 · 일목 전환vs기준 · MACD 양/음전)을
+    세어 📈 롱 우위 / 📉 숏 우위 / ⚖️ 중립으로 크게 판정하고, 주봉·일봉을 나란히 본다.
 
 계산은 전부 여기서 하고(네트워크는 data_fetcher), app.py는 화면만 그린다.
 주봉은 네이버·Yahoo 어느 쪽이든 일봉을 받아 월~금을 한 봉으로 묶는다
@@ -18,6 +21,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -36,16 +40,21 @@ MACD_FAST = 12
 MACD_SLOW = 26
 MACD_SIGNAL = 9
 
-DISPLAY_BARS = 120          # 화면에 그리는 봉 수(지표는 그 앞 데이터까지 써서 계산)
-WEEKLY_DAILY_COUNT = 1300   # 주봉 120개 + 120주선을 채우려면 5년치 일봉이 필요하다
+# 심플 뷰 봉 수 — 캔들이 굵게 보이도록 최근 1년(주봉 52) · 약 4개월(일봉 90)만 그린다.
+# 지표는 그 앞 데이터까지 써서 계산하므로 20선·60선·MACD가 끊기지 않는다.
+DISPLAY_BARS: Dict[str, int] = {"주봉": 52, "일봉": 90}
+CHART_HEIGHT = 450          # 요약 카드 + 차트가 폰 한 화면에 들어오는 높이
+WEEKLY_DAILY_COUNT = 1300   # 상세 선(120주선)·MACD를 채우려면 5년치 일봉이 필요하다
 YAHOO_RANGE = "5y"
 MIN_TREND_BARS = 60
+MIN_JUDGE_BARS = 60         # 롱/숏 판정에 필요한 최소 봉 수(60선·MACD 계산)
 
 # ---- 색 (앱 다크 테마) ----
 UP = "#EF4444"              # 상승 빨강
 DOWN = "#3B82F6"            # 하락 파랑
 GRID = "#1B2432"
-MA_COLORS: Dict[int, str] = {5: "#FBBF24", 20: "#38BDF8", 60: "#C084FC", 120: "#34D399"}
+# 기본 화면의 주인공은 20선(굵은 금색). 나머지 이평은 상세 선에서만 쓴다.
+MA_COLORS: Dict[int, str] = {5: "#A78BFA", 20: "#FFD24A", 60: "#38BDF8", 120: "#34D399"}
 BB_COLOR = "#6B7C93"
 TENKAN_COLOR = "#FB923C"
 KIJUN_COLOR = "#F472B6"
@@ -67,20 +76,19 @@ class TrendSymbol:
     yahoo: str = ""         # Yahoo Finance 심볼 (해외, 국내는 대체 경로)
 
 
-# 사용자가 좋아하는 순서: 지수 4 → 국내 대표주 → 미국 대표주
+# 2026-12-02 사용자 요청: 알약에는 **주요 지수만**, 개별 종목은 검색창으로 직접.
+# ("주요 지수는 들어가는데, 종목은 내가 검색하게 할 수는 없나? 거기에 띄워 놓지 말고.")
 TREND_SYMBOLS: Tuple[TrendSymbol, ...] = (
     TrendSymbol("코스피", "국내 지수", naver="KOSPI", yahoo="^KS11"),
     TrendSymbol("코스닥", "국내 지수", naver="KOSDAQ", yahoo="^KQ11"),
+    TrendSymbol("코스피200", "국내 지수", naver="KPI200", yahoo="^KS200"),
     TrendSymbol("나스닥100", "해외 지수", yahoo="^NDX"),
     TrendSymbol("S&P500", "해외 지수", yahoo="^GSPC"),
-    TrendSymbol("삼성전자", "국내", naver="005930", yahoo="005930.KS"),
-    TrendSymbol("SK하이닉스", "국내", naver="000660", yahoo="000660.KS"),
-    TrendSymbol("현대차", "국내", naver="005380", yahoo="005380.KS"),
-    TrendSymbol("NVDA", "해외", yahoo="NVDA"),
-    TrendSymbol("AAPL", "해외", yahoo="AAPL"),
+    TrendSymbol("다우", "해외 지수", yahoo="^DJI"),
 )
 SYMBOL_NAMES: Tuple[str, ...] = tuple(s.name for s in TREND_SYMBOLS)
 TIMEFRAMES: Tuple[str, ...] = ("주봉", "일봉")
+SEARCH_PLACEHOLDER = "종목 직접 검색 — 예: 삼성전자, SK하이닉스, NVDA"
 
 
 def find_symbol(name: str) -> TrendSymbol:
@@ -88,6 +96,39 @@ def find_symbol(name: str) -> TrendSymbol:
         if sym.name == name:
             return sym
     return TREND_SYMBOLS[0]
+
+
+def resolve_trend_symbol(query: str) -> TrendSymbol:
+    """검색어(종목명·티커·6자리 코드)를 차트용 종목으로 바꾼다.
+
+    지수 이름은 TREND_SYMBOLS에서 바로 찾고, 그 밖의 종목은 data_fetcher.resolve
+    (네이버 자동완성)로 해석한다. 일봉 수집은 하지 않으므로 검색 자체는 빠르다.
+    """
+    raw = (query or "").strip()
+    if not raw:
+        raise TrendChartError("종목명을 입력해 주세요.")
+    low = raw.lower()
+    for sym in TREND_SYMBOLS:
+        if sym.name.lower() == low:
+            return sym
+
+    from data_fetcher import NAVER_INDEX_SYMBOLS, DataError, resolve
+
+    try:
+        res = resolve(raw)
+    except DataError as exc:
+        raise TrendChartError(str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise TrendChartError(f"'{raw}' 종목을 찾지 못했습니다: {exc}") from exc
+
+    if res.kind == "index":
+        naver = NAVER_INDEX_SYMBOLS.get(res.symbol, "")
+        return TrendSymbol(res.name, "국내 지수" if res.market == "KR" else "해외 지수",
+                           naver=naver, yahoo=res.symbol)
+    if res.market == "KR":
+        return TrendSymbol(res.name, "국내", naver=res.code,
+                           yahoo=res.yahoo_symbol or "")
+    return TrendSymbol(res.name, "해외", yahoo=res.yahoo_symbol or res.symbol)
 
 
 # --------------------------------------------------------------------------
@@ -250,16 +291,22 @@ def compute_indicators(bars: Sequence[Bar]) -> Dict[str, List[Optional[float]]]:
     return out
 
 
-def legend_items() -> List[Tuple[str, str]]:
-    """차트 범례 (라벨, 색) — app.py가 작은 색점 줄로 그린다(폰에서 높이를 아끼려고)."""
-    items: List[Tuple[str, str]] = [(f"MA{n}", MA_COLORS[n]) for n in MA_PERIODS]
-    items += [
-        (f"볼린저({BOLL_N},{BOLL_K:g})", BB_COLOR),
-        (f"전환선({TENKAN})", TENKAN_COLOR),
-        (f"기준선({KIJUN})", KIJUN_COLOR),
-        (f"MACD({MACD_FAST},{MACD_SLOW},{MACD_SIGNAL})", MACD_COLOR),
-        ("시그널", SIGNAL_COLOR),
-    ]
+def legend_items(detail: bool = False) -> List[Tuple[str, str]]:
+    """차트 범례 (라벨, 색) — app.py가 작은 색점 줄로 그린다(폰에서 높이를 아끼려고).
+
+    심플 뷰는 20선·볼린저 상하단·MACD만, 상세 선을 켜면 나머지도 함께 보여 준다.
+    """
+    items: List[Tuple[str, str]] = [("20선(중심)", MA_COLORS[20]),
+                                    (f"볼린저 상·하단({BOLL_N},{BOLL_K:g})", BB_COLOR),
+                                    ("MACD 히스토그램", UP)]
+    if detail:
+        items = [(f"MA{n}", MA_COLORS[n]) for n in MA_PERIODS] + [
+            (f"볼린저({BOLL_N},{BOLL_K:g})", BB_COLOR),
+            (f"전환선({TENKAN})", TENKAN_COLOR),
+            (f"기준선({KIJUN})", KIJUN_COLOR),
+            (f"MACD({MACD_FAST},{MACD_SLOW},{MACD_SIGNAL})", MACD_COLOR),
+            ("시그널", SIGNAL_COLOR),
+        ]
     return items
 
 
@@ -337,6 +384,248 @@ def pick_timeframe(label: Optional[str]) -> str:
 
 
 # --------------------------------------------------------------------------
+# 롱/숏 추세 판정 — 4개 기준 점수 (2026-12-02 사용자 요청)
+# --------------------------------------------------------------------------
+LONG_EMOJI = "📈"
+SHORT_EMOJI = "📉"
+NEUTRAL_EMOJI = "⚖"
+
+CRITERIA_LABELS: Tuple[str, ...] = ("20선 위치", "60선 추세", "일목 전환·기준", "MACD")
+
+ACTION_TEXT: Dict[str, str] = {
+    "long": "20선 위 흐름 유지 — 눌림에서 분할 매수 우위, 20선 이탈하면 손절",
+    "short": "반등은 분할 매도 기회 — 신규 매수는 20선 회복까지 관망",
+    "neutral": "방향 미확정 — 20선·MACD가 같은 쪽으로 설 때 대응",
+}
+
+
+@dataclass(frozen=True)
+class Criterion:
+    """판정 기준 한 줄 — 이름·상태 문구·색조(롱/숏)·수치."""
+
+    label: str
+    state: str
+    tone: str            # "long" | "short" | "neutral" | "warn" | "none"
+    detail: str = ""
+
+
+@dataclass
+class TrendVerdict:
+    """한 주기의 롱/숏 종합 판정."""
+
+    timeframe: str
+    date: object
+    close: float
+    change: Optional[float]
+    rows: List[Criterion]
+    long: int
+    short: int
+    total: int
+    verdict: str                                  # "long" | "short" | "neutral"
+    headline: str                                 # 예: "📈 롱 우위 (상승 추세)"
+    action: str
+    band: Optional[Criterion] = None
+    partial: bool = False
+
+    @property
+    def score_text(self) -> str:
+        return f"롱 {self.long} / {self.total} · 숏 {self.short} / {self.total}"
+
+    @property
+    def short_label(self) -> str:
+        return {"long": "롱 우위", "short": "숏 우위", "neutral": "중립"}[self.verdict]
+
+
+def _pct_detail(close: float, line: float) -> str:
+    return f"{(close / line - 1) * 100:+.1f}%"
+
+
+def band_position(pct_b: Optional[float]) -> Optional[Criterion]:
+    """볼린저 밴드 안에서의 위치 — 참고용(점수에는 넣지 않는다)."""
+    if pct_b is None:
+        return None
+    if pct_b > 1.0:
+        return Criterion("볼린저 밴드", "상단 돌파 · 과열 주의", "warn", f"%b {pct_b:.0%}")
+    if pct_b >= 0.8:
+        return Criterion("볼린저 밴드", "상단 과열 주의", "warn", f"%b {pct_b:.0%}")
+    if pct_b < 0.0:
+        return Criterion("볼린저 밴드", "하단 이탈 · 반등 시도", "neutral", f"%b {pct_b:.0%}")
+    if pct_b <= 0.2:
+        return Criterion("볼린저 밴드", "하단 반등 시도", "neutral", f"%b {pct_b:.0%}")
+    return Criterion("볼린저 밴드", "중단 안착", "neutral", f"%b {pct_b:.0%}")
+
+
+def judge_trend(bars: Sequence[Bar], timeframe: str = "주봉") -> TrendVerdict:
+    """4가지 기준(20선·60선·일목·MACD)을 세어 롱/숏을 판정한다.
+
+      · 롱 3~4개 → 📈 롱 우위 (상승 추세)
+      · 롱 2개   → ⚖ 중립 · 전환 대기 (관망)
+      · 롱 0~1개 → 📉 숏 우위 (하락 추세)
+
+    점수가 같을 때(2/2)는 "중립"으로 두고, 어느 쪽도 강하게 권하지 않는다.
+    """
+    if not bars:
+        raise TrendChartError("판정할 봉이 없습니다.")
+    if len(bars) < MIN_JUDGE_BARS:
+        raise TrendChartError(
+            f"롱/숏 판정에는 최소 {MIN_JUDGE_BARS}봉이 필요합니다(현재 {len(bars)}봉).")
+    tf = pick_timeframe(timeframe)
+    ind = compute_indicators(bars)
+    i = len(bars) - 1
+    last = bars[i]
+
+    def at(key: str) -> Optional[float]:
+        value = ind[key][i]
+        return None if value is None else float(value)
+
+    close = float(last.close)
+    ma20, ma60 = at("ma20"), at("ma60")
+    tenkan, kijun = at("tenkan"), at("kijun")
+    hist = at("hist")
+    unit = "주" if tf == "주봉" else "일"
+
+    rows: List[Criterion] = []
+
+    # 1. 큰 추세 — 현재가 vs 20선
+    if ma20:
+        up = close >= ma20
+        rows.append(Criterion(
+            "20선 위치",
+            f"20{unit}선 {'위 (상승 우위)' if up else '아래 (돌파 필요)'}",
+            "long" if up else "short", _pct_detail(close, ma20)))
+
+    # 2. 중기 추세 — 현재가 vs 60선
+    if ma60:
+        up = close >= ma60
+        rows.append(Criterion(
+            "60선 추세",
+            f"60{unit}선 {'위 (중기 상승)' if up else '아래 (중기 약세)'}",
+            "long" if up else "short", _pct_detail(close, ma60)))
+
+    # 3. 단기 힘 — 일목 전환선 vs 기준선
+    if tenkan is not None and kijun is not None:
+        up = tenkan >= kijun
+        rows.append(Criterion(
+            "일목 전환·기준",
+            "전환선 > 기준선 (매수세 우위)" if up else "전환선 < 기준선 (조정 압력)",
+            "long" if up else "short", f"{tenkan:,.1f} / {kijun:,.1f}"))
+
+    # 4. 에너지 — MACD 히스토그램 양전/음전
+    if hist is not None:
+        up = hist >= 0
+        rows.append(Criterion(
+            "MACD",
+            "빨강 양전 (상승 힘 붙음)" if up else "파랑 음전 (아직 힘 약함)",
+            "long" if up else "short", f"{hist:+.2f}"))
+
+    long_n = sum(1 for r in rows if r.tone == "long")
+    short_n = sum(1 for r in rows if r.tone == "short")
+    total = len(rows)
+
+    if total == 0:
+        raise TrendChartError("지표를 계산할 봉이 모자라 롱/숏을 판정하지 못했습니다.")
+
+    if long_n >= 3:
+        verdict = "long"
+        headline = f"{LONG_EMOJI} 롱 우위 (상승 추세)"
+    elif short_n >= 3:
+        verdict = "short"
+        headline = f"{SHORT_EMOJI} 숏 우위 (하락 추세)"
+    else:
+        verdict = "neutral"
+        headline = f"{NEUTRAL_EMOJI} 중립 · 전환 대기 (관망)"
+
+    prev_close = bars[i - 1].close if i > 0 else None
+    change = None if not prev_close else (close / prev_close - 1) * 100
+
+    pct_b = None
+    upper, lower = at("bb_upper"), at("bb_lower")
+    if upper is not None and lower is not None and upper > lower:
+        pct_b = (close - lower) / (upper - lower)
+
+    return TrendVerdict(
+        timeframe=tf,
+        date=last.date,
+        close=close,
+        change=change,
+        rows=rows,
+        long=long_n,
+        short=short_n,
+        total=total,
+        verdict=verdict,
+        headline=headline,
+        action=ACTION_TEXT[verdict],
+        band=band_position(pct_b),
+        partial=tf == "주봉" and is_partial_week(bars),
+    )
+
+
+def contrast_line(weekly: TrendVerdict, daily: TrendVerdict) -> Tuple[str, str]:
+    """주봉·일봉을 나란히 놓고 한 줄 해석 — (문구, 색조)."""
+    w, d = weekly.verdict, daily.verdict
+    if w == "long" and d == "long":
+        return "주봉·일봉 모두 롱 — 추세 추종에 유리한 자리", "long"
+    if w == "long" and d == "short":
+        return "주봉 롱 · 일봉 숏 — 상승 추세 속 눌림, 20선 지지 확인", "long"
+    if w == "short" and d == "long":
+        return "주봉 숏 · 일봉 롱 — 단기 반등, 추세 전환은 아직", "neutral"
+    if w == "short" and d == "short":
+        return "주봉·일봉 모두 숏 — 반등은 매도 기회", "short"
+    if w == "neutral" and d == "long":
+        return "주봉 중립 · 일봉 롱 — 단기 반등 시도", "neutral"
+    if w == "neutral" and d == "short":
+        return "주봉 중립 · 일봉 숏 — 단기 조정 압력", "neutral"
+    if w == "long" and d == "neutral":
+        return "주봉 롱 · 일봉 중립 — 조정 중, 20선 지지 확인", "long"
+    if w == "short" and d == "neutral":
+        return "주봉 숏 · 일봉 중립 — 반등 힘이 아직 약함", "short"
+    return "주봉·일봉 모두 중립 — 방향 확인 대기", "neutral"
+
+
+def pair_labels(weekly: TrendVerdict, daily: TrendVerdict) -> Tuple[str, str]:
+    """요약 칩 문구 — (주봉 라벨, 일봉 라벨). 반대 방향이면 '단기 반등/조정'으로 쓴다."""
+    w, d = weekly.verdict, daily.verdict
+    wl = weekly.short_label
+    dl = daily.short_label
+    if w == "short" and d == "long":
+        dl = "단기 롱 반등"
+    elif w == "long" and d == "short":
+        dl = "단기 숏 조정"
+    elif w == "neutral" and d == "long":
+        dl = "단기 롱 시도"
+    return wl, dl
+
+
+def scan_long_short(symbols: Optional[Sequence[str]] = None,
+                    max_workers: int = 6) -> List[dict]:
+    """주요 지수의 주봉·일봉 롱/숏을 한 번에 판독한다(앱에서 버튼을 눌렀을 때만).
+
+    한 종목의 일봉을 한 번만 받아 주봉·일봉 판정을 같이 계산하므로 요청은 지수 수만큼이다.
+    개별 종목은 사용자가 검색창에서 직접 골라 차트로 본다(2026-12-02 사용자 요청).
+    """
+    syms = [find_symbol(n) for n in symbols] if symbols else list(TREND_SYMBOLS)
+
+    def one(sym: TrendSymbol) -> dict:
+        try:
+            daily, source = load_bars(sym)
+            weekly = to_weekly(daily)
+            return {
+                "name": sym.name,
+                "market": sym.market,
+                "source": source,
+                "weekly": judge_trend(weekly, "주봉"),
+                "daily": judge_trend(daily, "일봉"),
+                "error": "",
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {"name": sym.name, "market": sym.market, "source": "",
+                    "weekly": None, "daily": None, "error": str(exc)}
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        return list(pool.map(one, syms))
+
+
+# --------------------------------------------------------------------------
 # 데이터
 # --------------------------------------------------------------------------
 def load_bars(sym: TrendSymbol, count: int = WEEKLY_DAILY_COUNT) -> Tuple[List[Bar], str]:
@@ -367,6 +656,15 @@ def load_bars(sym: TrendSymbol, count: int = WEEKLY_DAILY_COUNT) -> Tuple[List[B
     )
 
 
+def load_timeframes(sym: TrendSymbol) -> Tuple[List[Bar], List[Bar], str]:
+    """한 번 받은 일봉으로 일봉·주봉을 함께 돌려준다(주봉·일봉 판정을 같이 보려고).
+
+    반환: (일봉, 주봉, 출처)
+    """
+    daily, source = load_bars(sym)
+    return daily, to_weekly(daily), source
+
+
 def prepared_bars(sym: TrendSymbol, timeframe: str) -> Tuple[List[Bar], str, str]:
     """고른 주기로 변환한 봉과 출처. 반환: (봉, 출처, 실제 주기)."""
     tf = pick_timeframe(timeframe)
@@ -384,23 +682,30 @@ def _num(value: Optional[float], digits: int = 2) -> Optional[float]:
 
 
 def build_trend_figure(bars: Sequence[Bar], name: str = "",
-                       timeframe: str = "주봉", display: int = DISPLAY_BARS) -> go.Figure:
-    """캔들 + 볼린저·이평·일목(전환·기준) 위, MACD 아래 — 2행 차트."""
+                       timeframe: str = "주봉", detail: bool = False,
+                       display: Optional[int] = None) -> go.Figure:
+    """심플 뷰(기본): 캔들 + 20선 + 볼린저 상·하단, 아래 칸 MACD 히스토그램.
+
+    detail=True면 예전 알상무 세팅 전체(이평 5·20·60·120 · 전환/기준선 · MACD선·시그널)를
+    다시 깔아 준다. 기본 화면은 선 3개(20선·밴드 상·하)만 남겨 모바일에서 캔들이 시원하게 보인다.
+    """
     if not bars:
         raise TrendChartError("차트로 그릴 봉이 없습니다.")
+    tf = pick_timeframe(timeframe)
+    is_weekly = tf == "주봉"
+    if display is None:
+        display = DISPLAY_BARS[tf]
     ind = compute_indicators(bars)
     start = max(0, len(bars) - display)
     view = list(bars)[start:]
     x = [b.date for b in view]
-    tf = pick_timeframe(timeframe)
-    is_weekly = tf == "주봉"
 
     fig = make_subplots(
         rows=2, cols=1, shared_xaxes=True,
-        row_heights=[0.75, 0.25], vertical_spacing=0.05,
+        row_heights=[0.76, 0.24], vertical_spacing=0.06,
     )
 
-    # ---- 위 칸: 캔들 ----
+    # ---- 위 칸: 캔들 (봉을 굵게 — 라인 두께를 줄이고 whisker를 좁힌다) ----
     fig.add_trace(
         go.Candlestick(
             x=x,
@@ -412,13 +717,13 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
             showlegend=False,
             increasing_line_color=UP, increasing_fillcolor=UP,
             decreasing_line_color=DOWN, decreasing_fillcolor=DOWN,
-            line=dict(width=0.8),
-            whiskerwidth=0.35,
+            line=dict(width=0.7),
+            whiskerwidth=0.3,
         ),
         row=1, col=1,
     )
 
-    # ---- 볼린저 (20, 2) — 은은한 반투명 영역 ----
+    # ---- 볼린저 (20, 2) — 은은한 반투명 영역 + 점선 상·하단 ----
     fig.add_trace(
         go.Scatter(
             x=x, y=[_num(v) for v in ind["bb_lower"][start:]],
@@ -439,45 +744,55 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
         row=1, col=1,
     )
 
-    # ---- 이동평균선 5·20·60·120 ----
-    for n in MA_PERIODS:
+    # ---- 20선 — 심플 뷰의 주인공(볼린저 중심선과 같은 값이라 하나로 통합) ----
+    fig.add_trace(
+        go.Scatter(
+            x=x, y=[_num(v) for v in ind["ma20"][start:]],
+            name="MA20", legendgroup="ma20",
+            line=dict(color=MA_COLORS[20], width=2.6),
+            hovertemplate="20선 %{y:,.2f}<extra></extra>",
+        ),
+        row=1, col=1,
+    )
+
+    if detail:
+        # ---- 상세 선: 나머지 이평과 일목 전환/기준선 ----
+        for n in (5, 60, 120):
+            fig.add_trace(
+                go.Scatter(
+                    x=x, y=[_num(v) for v in ind[f"ma{n}"][start:]],
+                    name=f"MA{n}", legendgroup=f"ma{n}",
+                    line=dict(color=MA_COLORS[n], width=1.2),
+                    hovertemplate=f"MA{n} %{{y:,.2f}}<extra></extra>",
+                ),
+                row=1, col=1,
+            )
         fig.add_trace(
             go.Scatter(
-                x=x, y=[_num(v) for v in ind[f"ma{n}"][start:]],
-                name=f"MA{n}", legendgroup=f"ma{n}",
-                line=dict(color=MA_COLORS[n], width=1.2),
-                hovertemplate=f"MA{n} %{{y:,.2f}}<extra></extra>",
+                x=x, y=[_num(v) for v in ind["tenkan"][start:]],
+                name=f"전환선({TENKAN})", legendgroup="tenkan",
+                line=dict(color=TENKAN_COLOR, width=1.2),
+                hovertemplate="전환선 %{y:,.2f}<extra></extra>",
+            ),
+            row=1, col=1,
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=x, y=[_num(v) for v in ind["kijun"][start:]],
+                name=f"기준선({KIJUN})", legendgroup="kijun",
+                line=dict(color=KIJUN_COLOR, width=1.2),
+                hovertemplate="기준선 %{y:,.2f}<extra></extra>",
             ),
             row=1, col=1,
         )
 
-    # ---- 일목균형표: 전환선·기준선만 (후행스팬·구름대 없음) ----
-    fig.add_trace(
-        go.Scatter(
-            x=x, y=[_num(v) for v in ind["tenkan"][start:]],
-            name=f"전환선({TENKAN})", legendgroup="tenkan",
-            line=dict(color=TENKAN_COLOR, width=1.2),
-            hovertemplate="전환선 %{y:,.2f}<extra></extra>",
-        ),
-        row=1, col=1,
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=x, y=[_num(v) for v in ind["kijun"][start:]],
-            name=f"기준선({KIJUN})", legendgroup="kijun",
-            line=dict(color=KIJUN_COLOR, width=1.2),
-            hovertemplate="기준선 %{y:,.2f}<extra></extra>",
-        ),
-        row=1, col=1,
-    )
-
-    # ---- 아래 칸: MACD ----
+    # ---- 아래 칸: MACD — 막대(히스토그램) 위주로 양전/음전만 바로 보이게 ----
     hist = [_num(v) for v in ind["hist"][start:]]
     fig.add_trace(
         go.Bar(
             x=x, y=hist, name="MACD 히스토그램",
             marker_color=[UP if (v or 0) >= 0 else DOWN for v in hist],
-            marker_line_width=0, opacity=0.55,
+            marker_line_width=0, opacity=0.75,
             hovertemplate="히스토그램 %{y:,.2f}<extra></extra>",
         ),
         row=2, col=1,
@@ -486,20 +801,22 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
         go.Scatter(
             x=x, y=[_num(v) for v in ind["macd"][start:]],
             name="MACD", legendgroup="macd",
-            line=dict(color=MACD_COLOR, width=1.2),
+            line=dict(color=MACD_COLOR, width=1.3 if detail else 1.0),
+            opacity=1.0 if detail else 0.85,
             hovertemplate="MACD %{y:,.2f}<extra></extra>",
         ),
         row=2, col=1,
     )
-    fig.add_trace(
-        go.Scatter(
-            x=x, y=[_num(v) for v in ind["signal"][start:]],
-            name="시그널", legendgroup="signal",
-            line=dict(color=SIGNAL_COLOR, width=1.2),
-            hovertemplate="시그널 %{y:,.2f}<extra></extra>",
-        ),
-        row=2, col=1,
-    )
+    if detail:
+        fig.add_trace(
+            go.Scatter(
+                x=x, y=[_num(v) for v in ind["signal"][start:]],
+                name="시그널", legendgroup="signal",
+                line=dict(color=SIGNAL_COLOR, width=1.2),
+                hovertemplate="시그널 %{y:,.2f}<extra></extra>",
+            ),
+            row=2, col=1,
+        )
     fig.add_hline(y=0, line_width=1, line_color="#2A3547", row=2, col=1)
 
     # ---- 축·레이아웃 ----
@@ -511,7 +828,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
     )
     fig.update_yaxes(
         row=2, col=1, gridcolor=GRID, zeroline=False,
-        tickfont=dict(size=8), nticks=4, side="right",
+        tickfont=dict(size=8), nticks=3, side="right",
     )
     fig.update_xaxes(showgrid=True, gridcolor=GRID, zeroline=False, ticks="",
                      tickfont=dict(size=9), nticks=5, tickformat="%y.%m",
@@ -520,15 +837,15 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
     fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])] if not is_weekly else None,
                      rangeslider_visible=False)
     fig.update_layout(
-        height=600,
-        margin=dict(l=2, r=2, t=8, b=2),
+        height=CHART_HEIGHT,
+        margin=dict(l=2, r=2, t=6, b=2),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         font=dict(color="#C9D3E2", size=10),
         hovermode="x unified",
         dragmode="pan",
         showlegend=False,      # 범례는 app.py의 작은 색점 줄(_tc_legend_html)로 대신한다
-        bargap=0.1,
+        bargap=0.25,
     )
     return fig
 

@@ -48,10 +48,12 @@
 40) ⚖️ 실시간 차트 옆 작은 🔄: 제목 줄 배치 · 누르면 배지 캐시·위젯 다시 로드 · 계산 결과 유지
 41) ⚖️ 차트 새로고침 소스 가드(캐시 비우기·rerun·위젯 다시 로드·작은 버튼 CSS)
 42) 📈 추세 차트 지표 단위: SMA·EMA·볼린저(20,2)·MACD(12,26,9)·일목 전환/기준선, 일봉→주봉 묶기
-43) 📈 추세 차트 그림: 캔들(상승 빨강/하락 파랑) + 볼린저·이평(5·20·60·120)·전환/기준선 + MACD 2행,
-    후행스팬·구름대 없음, 최근 120봉, 일봉은 주말 빈칸 제거
-44) 📈 추세 차트 탭: 그리기 → 헤더·배지·색점 범례·차트 1개, 주봉↔일봉·종목 원클릭 재계산, 새로고침 초기화
+43) 📈 심플 차트 그림: 기본은 캔들+20선+볼린저 상·하단+MACD 막대(6 trace·450px·주봉 52봉/일봉 90봉),
+    상세 선을 켜면 예전 알상무 세팅 12 trace(이평 4·전환/기준·시그널), 후행스팬·구름대 없음
+44) 📈 추세 차트 탭: 그리기·주봉↔일봉·지수 알약(6개)·종목 검색·상세 선·새로고침 초기화
 45) 📈 추세 차트 실데이터: 코스피·삼성전자·나스닥100 일봉 → 주봉 변환·지표 순서(하단≤중심≤상단)
+46) 📈 롱/숏 판정: 4기준(20선·60선·일목·MACD) 점수·임계값(3↔1)·주봉/일봉 대조·밴드 위치·행동 한 줄
+47) 📈 롱/숏 스캔: 주요 지수 6개만(개별 종목 제외) 주봉·일봉 판정 + 표 렌더링
 """
 
 from __future__ import annotations
@@ -1908,29 +1910,33 @@ def test_trend_indicators_unit() -> None:
 
 
 def test_trend_figure_unit() -> None:
-    """📈 추세 차트 그림 — 캔들 + 볼린저·이평·일목(전환/기준) 위, MACD 아래 2행."""
+    """📈 심플 차트 — 기본 3선(20선·밴드 상/하) + MACD 막대, 상세 선은 12 trace."""
     from trend_chart import (
-        DISPLAY_BARS, MA_PERIODS, TENKAN, KIJUN, build_trend_figure, legend_items,
-        to_weekly,
+        CHART_HEIGHT, DISPLAY_BARS, MA_PERIODS, TENKAN, KIJUN, build_trend_figure,
+        legend_items, to_weekly,
     )
 
     bars = _trend_bars(420)
     fig = build_trend_figure(bars, "테스트", "주봉")
     kinds = [t.type for t in fig.data]
     assert kinds[0] == "candlestick", kinds
-    assert len(fig.data) == 12, kinds
+    assert len(fig.data) == 6, kinds
 
     candle = fig.data[0]
     assert candle.increasing.fillcolor == "#EF4444", candle.increasing.fillcolor
     assert candle.decreasing.fillcolor == "#3B82F6", candle.decreasing.fillcolor
-    assert len(candle.x) == DISPLAY_BARS, f"화면 봉 수 {len(candle.x)}"
+    assert len(candle.x) == DISPLAY_BARS["주봉"] == 52, f"화면 봉 수 {len(candle.x)}"
 
     names = [t.name for t in fig.data]
-    for n in MA_PERIODS:
-        assert f"MA{n}" in names, f"이평 {n} 없음: {names}"
-    assert any(name.startswith(f"전환선({TENKAN})") for name in names), names
-    assert any(name.startswith(f"기준선({KIJUN})") for name in names), names
+    assert names.count("MA20") == 1, names
+    # 기본 가격 칸의 선은 20선·볼린저 상·하 세 개뿐
+    price_lines = [t for t in fig.data[:4] if t.type == "scatter"]
+    assert len(price_lines) == 3, names
+    assert "MA5" not in names and "MA60" not in names and "MA120" not in names, names
+    assert not any(name.startswith("전환선") for name in names), names
     assert any("볼린저" in name for name in names), names
+    ma20 = [t for t in fig.data if t.name == "MA20"][0]
+    assert ma20.line.width >= 2.4, "20선이 굵지 않습니다"
     # 영상 팁: 후행스팬·구름대(선행스팬)는 트레이스로도 없다
     for banned in ("후행", "구름", "선행", "Chikou", "Senkou"):
         assert not any(banned in str(name) for name in names), f"{banned} 트레이스가 있습니다: {names}"
@@ -1941,20 +1947,78 @@ def test_trend_figure_unit() -> None:
     assert len(bars_trace) == 1 and bars_trace[0].yaxis == "y2", "MACD 히스토그램이 아래 칸에 없습니다"
     assert fig.layout.yaxis2 is not None
     assert fig.layout.showlegend is False, "기본 범례는 끄고 색점 줄로 대신합니다"
+    assert fig.layout.height == CHART_HEIGHT and 420 <= CHART_HEIGHT <= 460, CHART_HEIGHT
 
-    # 범례 항목 — 여덟 가지(이평 4 + 볼린저 + 전환/기준 + MACD 2)
-    assert len(legend_items()) == 9, legend_items()
-    assert dict(legend_items())["MA20"].startswith("#")
+    # 범례 — 심플 3개(20선·밴드·MACD), 상세는 예전 9개
+    simple = legend_items()
+    assert len(simple) == 3, simple
+    assert dict(simple)["20선(중심)"].startswith("#")
+    detail_names = [label for label, _ in legend_items(True)]
+    for n in MA_PERIODS:
+        assert f"MA{n}" in detail_names, detail_names
+    assert len(detail_names) == 9, detail_names
 
-    # 일봉이면 주말 빈칸을 지우고, 주봉이면 그대로 둔다
+    # 상세 선을 켜면 예전 알상무 세팅 전체(12 trace: 캔들+밴드2+이평4+전환/기준+히스토그램+MACD+시그널)
+    full = build_trend_figure(bars, "테스트", "주봉", detail=True)
+    assert len(full.data) == 12, [t.name for t in full.data]
+    full_names = [t.name for t in full.data]
+    for n in MA_PERIODS:
+        assert f"MA{n}" in full_names, full_names
+    assert any(name.startswith(f"전환선({TENKAN})") for name in full_names), full_names
+    assert any(name.startswith(f"기준선({KIJUN})") for name in full_names), full_names
+    assert "시그널" in full_names, full_names
+
+    # 일봉이면 주말 빈칸을 지우고 90봉, 주봉이면 52봉 그대로
     weekly = build_trend_figure(to_weekly(bars), "테스트", "주봉")
     daily = build_trend_figure(bars, "테스트", "일봉")
     assert not weekly.layout.xaxis.rangebreaks, "주봉에 주말 rangebreaks가 걸렸습니다"
     assert daily.layout.xaxis.rangebreaks, "일봉에 주말 빈칸 제거가 없습니다"
+    assert len(daily.data[0].x) == DISPLAY_BARS["일봉"] == 90, len(daily.data[0].x)
+
+
+def test_trend_judge_unit() -> None:
+    """📈 롱/숏 판정 — 4기준 점수·임계값·주봉/일봉 대조·볼린저 위치."""
+    from data_fetcher import Bar
+    from trend_chart import (
+        CRITERIA_LABELS, band_position, contrast_line, judge_trend, pair_labels,
+    )
+
+    up = _trend_bars(420)
+    v = judge_trend(up, "주봉")
+    assert [r.label for r in v.rows] == list(CRITERIA_LABELS), [r.label for r in v.rows]
+    assert v.total == 4 and v.long + v.short == 4, v.score_text
+    assert v.long == 4 and v.short == 0, v.score_text
+    assert v.verdict == "long" and v.headline.startswith("📈"), v.headline
+    assert "롱 4 / 4" in v.score_text and "숏 0 / 4" in v.score_text, v.score_text
+    assert v.action and "분할 매수" in v.action, v.action
+
+    # 같은 지수를 위아래로 뒤집으면(고가↔저가, 종가 대칭 이동) 숏 우위
+    base = up[0].close
+    down = [Bar(b.date, 2 * base - b.open, 2 * base - b.low, 2 * base - b.high,
+                2 * base - b.close, b.volume) for b in up]
+    vd = judge_trend(down, "일봉")
+    assert vd.short == 4 and vd.long == 0, vd.score_text
+    assert vd.verdict == "short" and vd.headline.startswith("📉"), vd.headline
+    assert "분할 매도" in vd.action, vd.action
+
+    # 일봉(위) vs 주봉(아래)이 엇갈리면 대조 문구가 방향을 설명한다
+    line, tone = contrast_line(v, vd)
+    assert "주봉 롱" in line and "일봉 숏" in line and tone == "long", line
+    assert pair_labels(v, vd) == ("롱 우위", "단기 숏 조정"), pair_labels(v, vd)
+    line2, _ = contrast_line(vd, v)
+    assert "단기 반등" in line2, line2
+
+    # 볼린저 위치 — 과열/안착/반등 시도
+    assert band_position(1.2).state.startswith("상단 돌파"), band_position(1.2)
+    assert band_position(0.9).state == "상단 과열 주의", band_position(0.9)
+    assert band_position(0.5).state == "중단 안착", band_position(0.5)
+    assert band_position(0.1).state == "하단 반등 시도", band_position(0.1)
+    assert band_position(None) is None
+    assert v.band is not None and v.band.label == "볼린저 밴드"
 
 
 def test_trend_chart_tab() -> None:
-    """📈 추세 차트 탭 — 그리기 → 헤더·배지·색점 범례·차트, 주기·종목 전환, 새로고침."""
+    """📈 추세 차트 탭 — 그리기 → 판정 카드·심플 차트, 주기·지수 전환, 종목 검색, 새로고침."""
     import json
 
     at = AppTest.from_file(APP, default_timeout=300)
@@ -1962,8 +2026,13 @@ def test_trend_chart_tab() -> None:
     _no_exception(at)
     # 처음에는 아무것도 조회하지 않는다(탭만 열어도 네트워크를 건드리지 않음)
     assert len(at.get("plotly_chart")) == 0, "첫 로드에 추세 차트를 그렸습니다"
-    assert at.session_state["tc_symbol"] == "코스피"
-    assert any("차트 그리기" in str(i.value) for i in at.info), [i.value for i in at.info]
+    # 알약은 주요 지수 6개만 — 개별 종목은 검색창으로
+    pills = at.get("pills")[0]
+    assert list(pills.options) == ["코스피", "코스닥", "코스피200", "나스닥100", "S&P500", "다우"], pills.options
+    assert "삼성전자" not in list(pills.options), "개별 종목 알약이 남아 있습니다"
+    assert at.text_input(key="tc_query").placeholder.startswith("종목 직접 검색"), \
+        at.text_input(key="tc_query").placeholder
+    assert any("차트 그리기" in str(i.value) for i in at.info) or at.session_state.get("tc_state") is None
 
     at.button(key="tc_load").click().run()
     _no_exception(at)
@@ -1971,13 +2040,17 @@ def test_trend_chart_tab() -> None:
     assert len(charts) == 1, f"추세 차트 {len(charts)}개"
     spec = json.loads(charts[0].proto.spec)
     assert spec["data"][0]["type"] == "candlestick", spec["data"][0]["type"]
-    assert len(spec["data"]) == 12, len(spec["data"])
+    assert len(spec["data"]) == 6, len(spec["data"])
+    assert spec["layout"]["height"] == 450, spec["layout"]["height"]
 
     body = " ".join(str(m.value) for m in at.markdown)
-    for token in ("tc-head", "tc-price", "tc-tag", "tc-lg", "볼린저(20,2)",
-                  "전환선(9)", "기준선(26)", "MACD(12,26,9)", "MA120", "코스피"):
+    for token in ("tc-head", "tc-price", "tc-verdict", "tc-vd-title", "tc-vd-action",
+                  "tc-lg", "20선(중심)", "볼린저 상·하단", "롱", "숏",
+                  "20선 위치", "60선 추세", "일목 전환·기준", "MACD",
+                  "볼린저 밴드 위치", "주봉 ·", "일봉 ·", "코스피"):
         assert token in body, f"화면에 '{token}' 없음"
     assert at.session_state["tc_state"]["timeframe"] == "주봉"
+    assert at.session_state["tc_state"]["symbol"] == "코스피"
 
     # 주기를 바꾸면 버튼 없이 바로 다시 계산한다
     at.button_group(key="tc_tf").set_value("일봉").run()
@@ -1987,13 +2060,29 @@ def test_trend_chart_tab() -> None:
     assert daily["layout"]["xaxis"]["rangebreaks"], "일봉인데 주말 빈칸이 남아 있습니다"
     assert "일봉 기준" in " ".join(str(m.value) for m in at.markdown)
 
-    # 종목을 바꾸면 바로 다시 그린다
-    at.pills(key="tc_symbol").set_value("삼성전자").run()
+    # 상세 선을 켜면 예전 알상무 세팅(12 trace)이 나온다
+    at.toggle(key="tc_detail").set_value(True).run()
     _no_exception(at)
-    assert at.session_state["tc_state"]["symbol"] == "삼성전자"
+    detail = json.loads(at.get("plotly_chart")[0].proto.spec)
+    assert len(detail["data"]) == 12, len(detail["data"])
     body = " ".join(str(m.value) for m in at.markdown)
-    assert "삼성전자" in body and "tc-head" in body
-    assert "MA120" in body
+    for token in ("MA5", "MA60", "MA120", "전환선(9)", "기준선(26)", "시그널"):
+        assert token in body, f"상세 선 '{token}' 없음"
+
+    # 개별 종목은 검색창으로 — 입력하면 그 종목의 판정·차트로 바뀐다
+    at.text_input(key="tc_query").set_value("삼성전자").run()
+    _no_exception(at)
+    state = at.session_state["tc_state"]
+    assert state["symbol"] == "삼성전자" and state["mode"] == "search", state
+    body = " ".join(str(m.value) for m in at.markdown)
+    assert "삼성전자" in body and "tc-verdict" in body, body[:200]
+    assert len(at.get("plotly_chart")) == 1
+
+    # 검색 뒤에도 지수 알약을 누르면 그 지수로 돌아온다
+    at.pills(key="tc_pill").set_value("코스닥").run()
+    _no_exception(at)
+    assert at.session_state["tc_state"]["symbol"] == "코스닥"
+    assert at.session_state["tc_state"]["mode"] == "index"
 
     # 새로고침을 누르면 그린 차트를 버리고 다시 그리기 전 상태로 돌아간다
     at.button(key="refresh_trend").click().run()
@@ -2002,15 +2091,46 @@ def test_trend_chart_tab() -> None:
     assert len(at.get("plotly_chart")) == 0, "새로고침 뒤에도 옛 차트가 그려집니다"
 
 
+def test_trend_scan() -> None:
+    """📈 롱/숏 스캔 — 주요 지수 6개만, 주봉·일봉 판정 표."""
+    from trend_chart import SYMBOL_NAMES, TREND_SYMBOLS, scan_long_short
+
+    assert len(TREND_SYMBOLS) == 6, [s.name for s in TREND_SYMBOLS]
+    assert all(s.market.endswith("지수") for s in TREND_SYMBOLS), [s.market for s in TREND_SYMBOLS]
+    rows = scan_long_short()
+    assert len(rows) == 6, len(rows)
+    assert [r["name"] for r in rows] == list(SYMBOL_NAMES), [r["name"] for r in rows]
+    for row in rows:
+        assert row["error"] == "", f"{row['name']} 조회 실패: {row['error']}"
+        for tf in ("weekly", "daily"):
+            v = row[tf]
+            assert v.verdict in {"long", "short", "neutral"}, v.verdict
+            assert v.total == 4 and v.long + v.short == 4, v.score_text
+
+    # 탭에서 토글을 켜면 표로 그린다(5분 캐시)
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.toggle(key="tc_scan_open").set_value(True).run()
+    _no_exception(at)
+    body = " ".join(str(m.value) for m in at.markdown)
+    assert "tc-scan-wrap" in body, "스캔표가 없습니다"
+    table = body[body.find("tc-scan-wrap"):]
+    table = table[:table.find("</table>")]
+    for name in SYMBOL_NAMES:
+        assert name in table, f"스캔표에 {name} 없음"
+    assert "삼성전자" not in table, "스캔표에 개별 종목이 남아 있습니다"
+
+
 def test_trend_chart_real() -> None:
-    """📈 추세 차트 실데이터 — 코스피·삼성전자·나스닥100 일봉 → 주봉·지표."""
+    """📈 추세 차트 실데이터 — 코스피·삼성전자(검색)·나스닥100 일봉 → 주봉·지표·판정."""
     from trend_chart import (
-        MIN_TREND_BARS, compute_indicators, find_symbol, load_bars, summarize,
-        to_weekly,
+        MIN_TREND_BARS, compute_indicators, judge_trend, load_bars, resolve_trend_symbol,
+        summarize, to_weekly,
     )
 
     for name in ("코스피", "삼성전자", "나스닥100"):
-        sym = find_symbol(name)
+        sym = resolve_trend_symbol(name)
+        assert sym.name, name
         bars, source = load_bars(sym)
         assert len(bars) >= MIN_TREND_BARS, f"{name} 일봉 {len(bars)}개"
         assert bars[-1].date >= date.today() - timedelta(days=10), (
@@ -2028,6 +2148,9 @@ def test_trend_chart_real() -> None:
         i = len(weekly) - 1
         assert ind["bb_lower"][i] <= ind["bb_mid"][i] <= ind["bb_upper"][i]
         assert ind["ma5"][i] is not None and ind["tenkan"][i] is not None
+        verdict = judge_trend(weekly, "주봉")
+        assert verdict.total == 4 and verdict.long + verdict.short == 4, verdict.score_text
+        assert verdict.headline[:1] in {"📈", "📉", "⚖"}, verdict.headline
 
 
 def main() -> int:
@@ -2082,8 +2205,10 @@ def main() -> int:
     check("🔄 새로고침 버튼 배치·기준 시각 배지", test_refresh_controls)
     check("🔄 새로고침이 검색·지도 결과를 새로 계산", test_refresh_reloads_snapshot_tabs)
     check("📈 추세 차트 지표(볼린저·이평·일목 전환/기준·MACD·주봉)", test_trend_indicators_unit)
-    check("📈 추세 차트 그림(캔들+지표 2행, 후행·구름 없음)", test_trend_figure_unit)
-    check("📈 추세 차트 탭(그리기·주봉/일봉·종목 전환·새로고침)", test_trend_chart_tab)
+    check("📈 심플 차트 그림(20선·밴드 3선 + MACD, 상세 선 12 trace)", test_trend_figure_unit)
+    check("📈 롱/숏 판정(4기준 점수·임계값·주봉/일봉 대조)", test_trend_judge_unit)
+    check("📈 추세 차트 탭(지수 알약·종목 검색·주기·상세 선·새로고침)", test_trend_chart_tab)
+    check("📈 롱/숏 스캔(주요 지수 6개·표)", test_trend_scan)
     check("📈 추세 차트 실데이터(코스피·삼성전자·나스닥100)", test_trend_chart_real)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)

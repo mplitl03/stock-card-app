@@ -7,10 +7,12 @@
     · 결론 카드 PNG + 참고 뉴스
     · 알약형 세부 메뉴 5개 — 🧭 개요·점수 / 💎 밸류에이션 / 🎯 목표주가 / 📊 수급·공시 / 📑 실적
     (개요·점수·밸류에이션·목표주가는 company_dashboard 담당)
-탭 2(📈 추세 차트): 알상무 세팅 그대로 — 캔들 + 볼린저(20,2) + 이평(5·20·60·120)
-    + 일목 전환선(9)·기준선(26)만(후행스팬·구름대 없음) + 아래 칸 MACD(12,26,9).
-    주봉(기본)/일봉 전환, 코스피·코스닥·나스닥100·S&P500·삼성전자·SK하이닉스·현대차·NVDA·AAPL
-    원클릭(trend_chart 담당).
+탭 2(📈 추세 차트): 롱/숏 판정 + 심플 차트.
+    기본은 캔들 + 20선(굵은 금색) + 볼린저 상·하단만, 아래 칸 MACD는 막대 위주.
+    이평 5·60·120과 일목 전환선(9)·기준선(26)은 '상세 선 켜기'로만 나온다.
+    4기준(20선·60선·일목·MACD)을 세어 📈 롱 우위 / 📉 숏 우위 / ⚖ 중립을 판정하고
+    주봉·일봉을 나란히 보여 준다. 알약은 주요 지수 6개(코스피·코스닥·코스피200·
+    나스닥100·S&P500·다우)만, 개별 종목은 검색창에 이름·티커로(trend_chart 담당).
 탭 3(🎯 눌림목 반등 검색기): 강한 종목 / 눌린 자리 / 반등 확인 세 조건으로
                        국내·미국·ETF·지수·선물 풀을 지금 훑어 후보를 찾고,
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
@@ -86,14 +88,21 @@ from supply_dart import (
 )
 from trend_chart import (
     DISPLAY_BARS,
+    SEARCH_PLACEHOLDER,
     SYMBOL_NAMES,
     TIMEFRAMES,
     TrendChartError,
+    TrendSymbol,
     build_trend_figure,
+    contrast_line,
     find_symbol,
+    judge_trend,
     legend_items,
+    load_timeframes,
+    pair_labels,
     pick_timeframe,
-    prepared_bars,
+    resolve_trend_symbol,
+    scan_long_short,
     summarize,
 )
 
@@ -580,7 +589,7 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .sd-empty { color: #7C889B; font-size: .78rem; line-height: 1.6; margin: .2rem 0 .5rem 0; }
 
 /* =====================================================================
-   📈 추세 차트 — 알상무 세팅(볼린저·이평·일목 전환/기준·MACD)
+   📈 추세 차트 — 롱/숏 판정 카드 + 심플 차트(20선·볼린저·MACD)
    ===================================================================== */
 .tc-head { display: flex; align-items: flex-end; justify-content: space-between; gap: .5rem; margin: .15rem 0 .1rem 0; }
 .tc-head > div { min-width: 0; }
@@ -591,15 +600,6 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-price .chg.up { color: var(--up); }
 .tc-price .chg.down { color: var(--down); }
 .tc-price .chg.flat { color: var(--flat); }
-.tc-tags { display: flex; flex-wrap: wrap; gap: .28rem; margin: .42rem 0 .1rem 0; }
-.tc-tag {
-  font-size: .66rem; font-weight: 700; padding: .13rem .42rem; border-radius: 999px;
-  border: 1px solid #2A3547; color: #9FB0C6; background: var(--panel);
-  font-variant-numeric: tabular-nums; white-space: nowrap;
-}
-.tc-tag.up { color: #F0928C; border-color: #4A2B2B; background: rgba(240, 90, 80, .10); }
-.tc-tag.down { color: #8FB8F0; border-color: #24384F; background: rgba(78, 150, 236, .10); }
-.tc-tag.flat { color: #B39A5B; border-color: #4A4023; background: rgba(231, 188, 85, .10); }
 .tc-meta { color: #66738A; font-size: .69rem; line-height: 1.5; margin: .3rem 0 .05rem 0; }
 .tc-meta b { color: #B39A5B; font-weight: 700; }
 .tc-note { color: #5F6B7F; font-size: .69rem; line-height: 1.55; margin: .1rem 0 .1rem 0; }
@@ -607,6 +607,51 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-lg-row { display: flex; flex-wrap: wrap; gap: .28rem .6rem; margin: .4rem 0 .15rem 0; }
 .tc-lg { display: inline-flex; align-items: center; gap: .22rem; font-size: .63rem; font-weight: 650; color: #8C98AC; white-space: nowrap; }
 .tc-lg i { width: .62rem; height: .17rem; border-radius: 2px; display: inline-block; }
+
+/* 롱/숏 판정 카드 */
+.tc-verdict { border: 1px solid #2A3547; border-radius: 14px; padding: .7rem .8rem .62rem .8rem; margin: .42rem 0 .3rem 0; background: rgba(255, 255, 255, .025); }
+.tc-verdict.long { border-color: #4A2B2B; background: linear-gradient(180deg, rgba(239, 68, 68, .13), rgba(239, 68, 68, .02)); }
+.tc-verdict.short { border-color: #24384F; background: linear-gradient(180deg, rgba(59, 130, 246, .13), rgba(59, 130, 246, .02)); }
+.tc-verdict.neutral { border-color: #4A4023; background: linear-gradient(180deg, rgba(231, 188, 85, .11), rgba(231, 188, 85, .02)); }
+.tc-vd-title { font-size: 1.16rem; font-weight: 850; letter-spacing: -0.02em; line-height: 1.25; }
+.tc-vd-title.long { color: #FF8A80; }
+.tc-vd-title.short { color: #8FB8F0; }
+.tc-vd-title.neutral { color: #E7BC55; }
+.tc-vd-score { font-size: .7rem; font-weight: 700; color: #8C98AC; margin: .18rem 0 .34rem 0; font-variant-numeric: tabular-nums; }
+.tc-vd-score b.long { color: #F0928C; }
+.tc-vd-score b.short { color: #8FB8F0; }
+.tc-crit { display: flex; align-items: baseline; gap: .38rem; padding: .27rem 0; border-top: 1px solid #1B2432; font-size: .74rem; }
+.tc-crit .k { flex: 0 0 4.9rem; color: #8C98AC; font-weight: 700; }
+.tc-crit .v { flex: 1 1 auto; color: #DCE5F2; font-weight: 700; }
+.tc-crit .d { flex: 0 0 auto; color: #7C889B; font-size: .68rem; font-variant-numeric: tabular-nums; }
+.tc-crit.long .v { color: #FF9A90; }
+.tc-crit.short .v { color: #93BCF2; }
+.tc-crit.neutral .v { color: #B9C6D8; }
+.tc-band { font-size: .69rem; color: #8C98AC; margin-top: .34rem; }
+.tc-band b { color: #C9D3E2; }
+.tc-band b.warn { color: #E7BC55; }
+.tc-vd-action { margin-top: .46rem; font-size: .76rem; font-weight: 750; color: #F3F7FD; background: rgba(255, 255, 255, .055); border-radius: 9px; padding: .42rem .55rem; line-height: 1.45; }
+.tc-tf-pair { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .45rem; }
+.tc-tf-chip { font-size: .68rem; font-weight: 800; padding: .2rem .5rem; border-radius: 999px; border: 1px solid #2A3547; color: #C9D3E2; background: #141A24; }
+.tc-tf-chip.long { color: #FF9A90; border-color: #4A2B2B; background: rgba(239, 68, 68, .10); }
+.tc-tf-chip.short { color: #8FB8F0; border-color: #24384F; background: rgba(59, 130, 246, .10); }
+.tc-tf-chip.neutral { color: #E7BC55; border-color: #4A4023; background: rgba(231, 188, 85, .10); }
+.tc-contrast { font-size: .69rem; color: #93A1B7; margin-top: .3rem; line-height: 1.45; }
+.tc-contrast.long { color: #D9A6A0; }
+.tc-contrast.short { color: #9DBBE0; }
+
+/* 롱/숏 스캔표 (주요 지수) */
+.tc-scan { width: 100%; border-collapse: collapse; margin: .3rem 0 .2rem 0; }
+.tc-scan th { font-size: .64rem; font-weight: 700; color: #7C889B; text-align: left; padding: .26rem .3rem; border-bottom: 1px solid #243044; }
+.tc-scan td { font-size: .73rem; padding: .34rem .3rem; border-bottom: 1px solid #161E2B; vertical-align: middle; }
+.tc-scan td.n { font-weight: 800; color: #E6EDF8; white-space: nowrap; }
+.tc-scan .b { font-weight: 800; white-space: nowrap; }
+.tc-scan .b.long { color: #FF8A80; }
+.tc-scan .b.short { color: #8FB8F0; }
+.tc-scan .b.neutral { color: #E7BC55; }
+.tc-scan .s { color: #7C889B; font-size: .64rem; font-weight: 600; margin-left: .18rem; }
+.tc-scan .err { color: #F0928C; font-size: .66rem; }
+.tc-scan-sec { color: #66738A; font-size: .66rem; line-height: 1.5; margin-top: .2rem; }
 
 @media (max-width: 430px) {
   [data-testid="stMainBlockContainer"], .block-container { padding: .85rem .7rem 2.4rem .7rem; }
@@ -617,7 +662,6 @@ a.sd-disc-link:hover { text-decoration: underline; }
   .mm-idx-price { font-size: 1rem; }
   .tc-name { font-size: .96rem; }
   .tc-price { font-size: 1rem; }
-  .tc-tag { font-size: .62rem; }
 }
 </style>
 """
@@ -1281,28 +1325,43 @@ def _tc_price_text(value: float) -> str:
     return f"{value:,.2f}".rstrip("0").rstrip(".")
 
 
-def _tc_store(symbol: str, timeframe: str) -> dict:
-    state = {"symbol": symbol, "timeframe": timeframe, "token": data_refresh_token()}
+def _tc_store(sym: TrendSymbol, timeframe: str, pill: str | None = None) -> dict:
+    """지금 보고 있는 지수·종목과 주기를 세션에 저장한다(새로고침 토큰 포함).
+
+    `pill`은 그때 화면에 선택돼 있던 지수 알약이다. 이 값과 달라지면(사용자가 다른
+    알약을 누르면) 즉시 그 지수로 다시 그린다. 검색으로 들어온 종목은 pill=None으로
+    두어, 다음에 어떤 알약을 눌러도 바로 돌아오게 한다.
+    """
+    state = {
+        "symbol": sym.name, "market": sym.market,
+        "naver": sym.naver, "yahoo": sym.yahoo,
+        "timeframe": timeframe, "token": data_refresh_token(),
+        "mode": "index" if sym.name in SYMBOL_NAMES else "search",
+        "pill": pill,
+    }
     st.session_state[TREND_STATE_KEY] = state
     return state
 
 
-def _tc_tag(item) -> str:
-    label, tone, sub = item
-    return f'<span class="tc-tag {tone}">{label} <b>{sub}</b></span>'
+def _tc_symbol(state: dict) -> TrendSymbol:
+    """세션에 저장한 상태를 다시 종목으로 만든다(검색 종목 포함)."""
+    return TrendSymbol(
+        state.get("symbol", SYMBOL_NAMES[0]), state.get("market", ""),
+        naver=state.get("naver", ""), yahoo=state.get("yahoo", ""),
+    )
 
 
-def _tc_legend_html() -> str:
+def _tc_legend_html(detail: bool = False) -> str:
     """작은 색점 범례 — 플롯리 기본 범례는 폰에서 차트 높이를 너무 먹는다."""
     items = "".join(
         f'<span class="tc-lg"><i style="background:{color}"></i>{label}</span>'
-        for label, color in legend_items()
+        for label, color in legend_items(detail)
     )
     return f'<div class="tc-lg-row">{items}</div>'
 
 
 def _tc_head_html(sym, summary: dict, source: str, timeframe: str) -> str:
-    """차트 위 머리 — 이름·현재가·등락률과 지표 상태 배지."""
+    """차트 위 머리 — 이름·현재가·등락률과 기준 시점(배지는 아래 판정 카드로 옮겼다)."""
     change = summary["change"]
     if change is None:
         tone, chg = "flat", "—"
@@ -1312,84 +1371,210 @@ def _tc_head_html(sym, summary: dict, source: str, timeframe: str) -> str:
     moment = summary["date"]
     when = f"{moment:%Y-%m-%d}({WEEKDAYS[moment.weekday()]})"
     unit = "주" if timeframe == "주봉" else "일"
-    tags = [t for t in (summary["ma_state"], summary["ichimoku_state"],
-                        summary["macd_state"], summary["bb_state"]) if t]
-    tag_html = "".join(_tc_tag(t) for t in tags)
     partial = f" · 이번 {unit} 진행 중" if summary.get("partial") else ""
+    shown = min(DISPLAY_BARS[timeframe], summary["bars"])
     return (
         f'<div class="tc-head">'
         f'<div><div class="tc-name">{sym.name}<span class="mk">{sym.market}</span></div>'
-        f'<div class="tc-meta">{when} {timeframe} 기준{partial} · 전체 {summary["bars"]}봉 중 최근 {min(DISPLAY_BARS, summary["bars"])}봉 · 출처 {source}</div></div>'
+        f'<div class="tc-meta">{when} {timeframe} 기준{partial} · 최근 {shown}봉 · 전체 {summary["bars"]}봉 · 출처 {source}</div></div>'
         f'<div class="tc-price">{_tc_price_text(summary["close"])}'
         f'<span class="chg {tone}">{chg}</span></div></div>'
-        f'<div class="tc-tags">{tag_html}</div>'
-        f'<div class="tc-meta">등락률은 직전 {unit} 종가 대비 · 배지는 왼쪽부터 20{unit}선 · 전환/기준선 · MACD · 볼린저</div>'
+        f'<div class="tc-meta">등락률은 직전 {unit} 종가 대비</div>'
     )
+
+
+def _tc_crit_row(row) -> str:
+    return (
+        f'<div class="tc-crit {row.tone}">'
+        f'<span class="k">{row.label}</span>'
+        f'<span class="v">{row.state}</span>'
+        f'<span class="d">{row.detail}</span></div>'
+    )
+
+
+def _tc_verdict_html(verdict, weekly, daily, timeframe: str) -> str:
+    """롱/숏 종합 판정 카드 — 큰 판정 + 점수 + 4기준 + 행동 한 줄 + 주봉/일봉 대조."""
+    rows = "".join(_tc_crit_row(r) for r in verdict.rows)
+    band = ""
+    if verdict.band is not None:
+        band = (f'<div class="tc-band">볼린저 밴드 위치 '
+                f'<b class="{verdict.band.tone}">{verdict.band.state}</b>'
+                f' <span>{verdict.band.detail}</span></div>')
+    w_label, d_label = pair_labels(weekly, daily)
+    chips = (
+        f'<span class="tc-tf-chip {weekly.verdict}">주봉 · {w_label}</span>'
+        f'<span class="tc-tf-chip {daily.verdict}">일봉 · {d_label}</span>'
+    )
+    line, tone = contrast_line(weekly, daily)
+    unit = "주봉" if timeframe == "주봉" else "일봉"
+    return (
+        f'<div class="tc-verdict {verdict.verdict}">'
+        f'<div class="tc-vd-title {verdict.verdict}">{verdict.headline}</div>'
+        f'<div class="tc-vd-score">{unit} 기준 4개 중 · '
+        f'<b class="long">롱 {verdict.long}</b> / {verdict.total} · '
+        f'<b class="short">숏 {verdict.short}</b> / {verdict.total}</div>'
+        f'<div class="tc-crits">{rows}</div>'
+        f'{band}'
+        f'<div class="tc-vd-action">➜ {verdict.action}</div>'
+        f'<div class="tc-tf-pair">{chips}</div>'
+        f'<div class="tc-contrast {tone}">{line}</div>'
+        f'</div>'
+    )
+
+
+def _tc_scan_html(rows: list) -> str:
+    """주요 지수 6개의 주봉/일봉 롱·숏 스캔표."""
+    body = []
+    for row in rows:
+        weekly, daily = row.get("weekly"), row.get("daily")
+        if weekly is None or daily is None:
+            body.append(
+                f'<tr><td class="n">{row["name"]}</td>'
+                f'<td colspan="2" class="err">조회 실패</td></tr>')
+            continue
+        def cell(v) -> str:
+            head = {"long": "📈 롱", "short": "📉 숏", "neutral": "⚖ 중립"}[v.verdict]
+            return (f'<td><span class="b {v.verdict}">{head}</span>'
+                    f'<span class="s">{v.long}/{v.total}</span></td>')
+        body.append(
+            f'<tr><td class="n">{row["name"]}</td>{cell(weekly)}{cell(daily)}</tr>')
+    head = ('<tr><th>지수</th><th>주봉</th><th>일봉</th></tr>')
+    return (
+        '<div class="tc-scan-wrap">'
+        f'<table class="tc-scan"><thead>{head}</thead><tbody>{"".join(body)}</tbody></table>'
+        '<div class="tc-scan-sec">숫자는 4기준 중 롱 개수입니다(3~4 롱 · 2 중립 · 0~1 숏). '
+        '개별 종목은 아래 검색창에 이름·티커를 넣어 바로 판정합니다.</div></div>'
+    )
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_long_short_scan() -> list:
+    """지수 6개의 주봉/일봉 롱·숏 판독 결과(5분 재사용)."""
+    return scan_long_short()
+
+
+def _tc_mark_search() -> None:
+    """검색창에서 Enter를 누르면(포커스 이동 포함) 조회 대기 플래그를 세운다."""
+    if (st.session_state.get("tc_query") or "").strip():
+        st.session_state["tc_search_pending"] = True
 
 
 def _tc_help() -> None:
     md('<hr class="sep">')
-    with st.expander("차트 읽는 법 · 알상무 세팅"):
+    with st.expander("차트 읽는 법 · 롱/숏 판정"):
         st.markdown(
-            "**이 차트의 지표는 알상무(지표추적자) 영상에서 말한 세팅 그대로입니다.** "
-            "볼린저밴드 · 이동평균선 · 일목균형표의 **전환선·기준선만** · MACD — 이 네 가지면 충분하고, "
-            "**주봉으로 보유 종목을 훑으면 시장 전체 흐름이 다 보인다**는 것이 영상의 핵심이었습니다."
+            "**기본 화면은 캔들 + 20선(굵은 금색) + 볼린저 상·하단만 그립니다.** "
+            "선이 많으면 폰에서 캔들이 안 보여서, 이평 5·60·120과 일목 전환·기준선은 "
+            "**\"상세 선 켜기\"**를 눌렀을 때만 나옵니다. 아래 칸 MACD는 막대 위주라 "
+            "빨강이면 양전(상승 힘), 파랑이면 음전(힘 약함)으로 바로 읽습니다."
         )
         st.markdown(
-            "- **캔들**: 빨강이 상승(종가≥시가), 파랑이 하락. "
-            "- **볼린저(20, 2)**: 20봉 평균 ± 2표준편차. 밴드가 좁아지면 변동성 축소, "
-            "가격이 상단을 뚫으면 강한 추세로 봅니다. "
-            "- **이동평균선**: 5 · 20 · 60 · 120봉 단순평균(주봉이면 주 단위). "
-            "- **일목균형표**: **전환선(9) = 최근 9봉 고·저 평균**, "
-            "**기준선(26) = 최근 26봉 고·저 평균** 두 개만 그립니다. "
-            "영상 팁대로 **후행스팬(Chikou)과 구름대(선행스팬)는 넣지 않았습니다.** "
-            "전환선이 기준선을 위로 뚫으면 단기 상승 신호로 읽습니다. "
-            "- **MACD(12, 26, 9)**: 아래 칸. MACD선이 시그널선을 위로 뚫고 히스토그램이 "
-            "0 위로 커지면 상승 힘이 붙는 구간입니다."
+            "**롱/숏 판정은 네 가지를 세는 방식입니다.** "
+            "① 현재가가 20선 위인지 ② 60선 위인지 ③ 일목 전환선이 기준선 위인지 "
+            "④ MACD가 양전인지 — **롱 3~4개면 📈 롱 우위, 2개면 ⚖ 중립, 0~1개면 📉 숏 우위**입니다. "
+            "같은 기준으로 **주봉(큰 흐름)과 일봉(단기)**을 함께 보여 주므로, "
+            "주봉 롱 · 일봉 숏이면 \"상승 추세 속 눌림\"처럼 읽습니다."
         )
         st.markdown(
-            "주봉은 월~금을 한 봉으로 묶습니다(시가=월요일 시가, 종가=금요일 종가, "
-            "고·저=주중 최고·최저). 그래서 마지막 봉은 금요일 전까지 계속 움직입니다. "
-            "일봉으로 바꾸면 최근 120거래일을 같은 지표로 봅니다. "
+            "- **20선**: 20봉 단순이동평균(볼린저 중심선과 같은 값). 주봉이면 20주선. "
+            "위에 있으면 상승 우위, 아래면 돌파가 필요합니다. "
+            "- **60선**: 중기 추세 기준. "
+            "- **일목 전환(9)·기준(26)**: 전환선이 기준선 위면 매수세 우위, 아래면 조정 압력입니다. "
+            "영상 팁대로 후행스팬과 구름대는 쓰지 않습니다. "
+            "- **MACD(12, 26, 9)**: 히스토그램이 0 위(빨강)면 상승 힘, 아래(파랑)면 힘 약함. "
+            "- **볼린저 밴드 위치**: 상단 근처면 과열 주의, 중단이면 안착, 하단이면 반등 시도로 읽습니다."
+        )
+        st.markdown(
+            "주봉은 월~금을 한 봉으로 묶습니다(시가=월요일 시가, 종가=금요일 종가). "
+            "그래서 마지막 봉은 금요일 전까지 계속 움직입니다. "
             "지표는 종가 기준이라 장중에는 마지막 봉 값이 바뀝니다."
         )
 
 
 def render_trend_chart_tab() -> None:
     md(
-        '<div class="app-sub"><b>주봉</b>으로 지수·대표주를 한 번에 훑는 차트입니다. '
-        '알상무 세팅 그대로 <b>볼린저 + 이평(5·20·60·120) + 일목 전환선·기준선 + MACD</b>, '
-        '아래에 <b>주봉 ↔ 일봉</b> 전환을 두었습니다. 지수나 종목을 누르면 바로 바뀝니다.</div>')
+        '<div class="app-sub">지수를 누르거나 <b>종목을 검색</b>하면 그 자리에서 '
+        '<b>📈 롱 / 📉 숏 판정</b>과 <b>심플 차트</b>(캔들 + 20선 + 볼린저 밴드)를 보여 줍니다. '
+        '판정은 20선·60선·일목 전환/기준·MACD 네 가지를 세고, <b>주봉(큰 흐름)과 일봉(단기)</b>을 나란히 봅니다.</div>')
 
     picked = st.pills(
-        "지수·종목", SYMBOL_NAMES, default=SYMBOL_NAMES[0],
-        selection_mode="single", key="tc_symbol", label_visibility="collapsed",
-    ) or SYMBOL_NAMES[0]
+        "지수", SYMBOL_NAMES, default=None,
+        selection_mode="single", key="tc_pill", label_visibility="collapsed",
+    )
     tf = pick_timeframe(st.segmented_control(
         "주기", list(TIMEFRAMES), default=TIMEFRAMES[0],
         key="tc_tf", label_visibility="collapsed",
     ))
 
-    if st.button("📈 차트 그리기", type="primary", width="stretch", key="tc_load"):
-        _tc_store(picked, tf)
+    q_col, b_col = st.columns([3.2, 1], vertical_alignment="bottom")
+    with q_col:
+        st.text_input(
+            "종목 직접 검색", key="tc_query", placeholder=SEARCH_PLACEHOLDER,
+            label_visibility="collapsed", on_change=_tc_mark_search,
+        )
+    with b_col:
+        search_clicked = st.button("🔎 조회", key="tc_search", width="stretch")
+
+    st.toggle("🔎 지수 롱/숏 한눈에 보기", key="tc_scan_open",
+              help="주요 지수 6개의 주봉·일봉 판정을 한 표로 봅니다(5분 캐시).")
+    if st.session_state.get("tc_scan_open"):
+        with st.spinner("지수 6개의 주봉·일봉을 판독하는 중…"):
+            try:
+                scan_rows = load_long_short_scan()
+            except Exception as exc:  # noqa: BLE001
+                scan_rows = []
+                st.warning(f"지수 판독을 불러오지 못했습니다: {exc}")
+        if scan_rows:
+            md(_tc_scan_html(scan_rows))
+
+    draw_clicked = st.button("📈 차트 그리기", type="primary", width="stretch", key="tc_load")
 
     state = st.session_state.get(TREND_STATE_KEY)
     if state is not None and _stale_state(TREND_STATE_KEY):
         state = None
+
+    pending = bool(st.session_state.pop("tc_search_pending", False)) or search_clicked
+    if pending:
+        query = (st.session_state.get("tc_query") or "").strip()
+        try:
+            state = _tc_store(resolve_trend_symbol(query), tf)
+        except TrendChartError as exc:
+            st.warning(str(exc))
+    elif draw_clicked:
+        if picked:
+            state = _tc_store(find_symbol(picked), tf, pill=picked)
+        elif state is not None:
+            # 알약을 고르지 않고 다시 누르면 지금 보고 있는 지수·종목을 그대로 다시 그린다
+            state = _tc_store(_tc_symbol(state), tf, pill=state.get("pill"))
+        else:
+            state = _tc_store(find_symbol(SYMBOL_NAMES[0]), tf)
+    elif state is not None:
+        if state.get("timeframe") != tf:
+            # 주기를 바꾸면 같은 지수·종목으로 바로 다시 그린다
+            state = _tc_store(_tc_symbol(state), tf, pill=state.get("pill"))
+        elif picked and picked != state.get("pill"):
+            # 사용자가 다른 지수 알약을 누르면(검색 종목을 보던 중이어도) 즉시 그 지수로
+            state = _tc_store(find_symbol(picked), tf, pill=picked)
+
     if state is None:
-        st.info("지수나 종목을 고르고 **📈 차트 그리기**를 누르면 주봉 차트가 열립니다.")
+        st.info(
+            "지수 알약을 고르고 **📈 차트 그리기**를 누르거나, "
+            "검색창에 종목명(예: 삼성전자)·티커(예: NVDA)를 넣어 보세요.")
         _tc_help()
         return
-    if state.get("symbol") != picked or state.get("timeframe") != tf:
-        # 한 번 그린 뒤에는 다른 지수·종목이나 주기를 누르는 즉시 다시 그린다
-        state = _tc_store(picked, tf)
 
-    sym = find_symbol(state["symbol"])
+    sym = _tc_symbol(state)
+    tf = pick_timeframe(state.get("timeframe"))
     try:
         with st.spinner("일봉을 받아 지표를 계산하는 중…"):
-            bars, source, tf = prepared_bars(sym, state["timeframe"])
+            daily, weekly, source = load_timeframes(sym)
+            bars = weekly if tf == "주봉" else daily
             summary = summarize(bars, tf)
-            fig = build_trend_figure(bars, sym.name, tf)
+            verdict = judge_trend(bars, tf)
+            if tf == "주봉":
+                weekly_verdict, daily_verdict = verdict, judge_trend(daily, "일봉")
+            else:
+                weekly_verdict, daily_verdict = judge_trend(weekly, "주봉"), verdict
     except TrendChartError as exc:
         st.error(str(exc))
         return
@@ -1400,14 +1585,21 @@ def render_trend_chart_tab() -> None:
         return
 
     md(_tc_head_html(sym, summary, source, tf))
-    md(_tc_legend_html())
+    md(_tc_verdict_html(verdict, weekly_verdict, daily_verdict, tf))
+
+    detail = st.toggle("상세 선 켜기 — 이평 5·60·120 · 일목 전환·기준",
+                       value=False, key="tc_detail")
+    try:
+        fig = build_trend_figure(bars, sym.name, tf, detail=detail)
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"차트를 그리지 못했습니다: {exc}")
+        return
+
+    md(_tc_legend_html(detail))
     _mm_plot(fig, key="tc_plot")
-    if tf == "주봉":
-        note = ("주봉 = 월~금 한 봉(마지막 봉은 이번 주 진행 값). "
-                "주봉 기준 120주선까지 보이도록 최근 120봉을 그립니다.")
-    else:
-        note = "일봉 = 최근 120거래일. 밴드·이평·전환/기준선·MACD 모두 일 단위로 계산합니다."
-    md(f'<div class="tc-note">{note} 손가락으로 끌어서 이동·확대할 수 있습니다.</div>')
+    shown = min(DISPLAY_BARS[tf], summary["bars"])
+    unit = "주봉(월~금 한 봉, 마지막 봉은 이번 주 진행 값)" if tf == "주봉" else "일봉"
+    md(f'<div class="tc-note">{unit} 최근 {shown}봉. 위·아래 칸 모두 손가락으로 끌어 이동·확대할 수 있습니다.</div>')
     _tc_help()
 
 
