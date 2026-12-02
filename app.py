@@ -12,7 +12,7 @@
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
                        각 후보의 📊 상세 분석을 누르면 탭 1과 같은 전체 분석
                        (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
-탭 3(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI)와 그 위의 20일선 괴리율·RSI 배지,
+탭 3(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI · 제목 옆 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
                        MNQ·MES·MYM의 명목가치·변동성·일중폭
                        기준 계약 비율, 스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 탭 4(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
@@ -118,6 +118,12 @@ TV_CHARTS: dict[str, dict[str, str]] = {
     "비율 NAS100/US30 (일봉)": {"symbol": "CAPITALCOM:US100/CAPITALCOM:US30", "compare": "", "label": "NAS100/US30", "pair": "MNQ"},
     "비율 SPX500/US30 (일봉)": {"symbol": "CAPITALCOM:US500/CAPITALCOM:US30", "compare": "", "label": "SPX500/US30", "pair": "MES"},
 }
+
+# ---- 실시간 차트 제목 옆 작은 새로고침 ----
+CHART_REFRESH_KEY = "fp_chart_refresh"      # 버튼 위젯 키(좁은 칸에서도 제목과 한 줄)
+CHART_RELOAD_KEY = "fp_chart_reload"        # 누를 때마다 +1 → 위젯 HTML이 바뀌어 다시 로드
+CHART_REFRESH_HELP = ("괴리율·RSI 배지와 실시간 차트를 지금 값으로 다시 불러옵니다. "
+                      "아래에 계산해 둔 계약 비율·스프레드 결과는 그대로 둡니다.")
 
 CSS = """
 <style>
@@ -400,6 +406,12 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 1.2rem 0 
 }
 .tv-note { color: #66738A; font-size: .73rem; line-height: 1.55; margin: .25rem 0 .9rem 0; }
 .tv-note b { color: #9C8A5C; }
+/* 실시간 차트 제목 옆 작은 새로고침 — 좁은 폰에서도 제목·배지와 한 줄에 들어가게 */
+div.st-key-fp_chart_refresh { display: flex; justify-content: flex-end; }
+div.st-key-fp_chart_refresh div.stButton > button {
+  width: auto; min-height: 0; height: 1.9rem; padding: 0 .45rem;
+  border-radius: 10px; font-size: .85rem; line-height: 1; color: #B9C5D6;
+}
 /* 차트 위 20일선 괴리율·RSI 배지 */
 .fp-gap { display: flex; flex-wrap: wrap; gap: .32rem; margin: .34rem 0 .34rem 0; }
 .fp-gap .g {
@@ -1395,8 +1407,12 @@ def _usd(value: float, digits: int = 0) -> str:
     return f"${value:,.{digits}f}"
 
 
-def tradingview_chart_html(spec: dict[str, str]) -> str:
-    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·SMA+RSI 기본·범례·거래량 숨김)."""
+def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0) -> str:
+    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·SMA+RSI 기본·범례·거래량 숨김).
+
+    `reload_count`는 제목 옆 🔄를 누를 때마다 +1 된다. 값이 HTML에 실려 문서가
+    바뀌므로, 위젯 iframe이 새 문서로 다시 뜨면서 최신 시세를 다시 받아온다.
+    """
     options: dict[str, object] = {
         "autosize": True,
         "symbol": spec["symbol"],
@@ -1419,11 +1435,31 @@ def tradingview_chart_html(spec: dict[str, str]) -> str:
         options["compareSymbols"] = [{"symbol": spec["compare"], "position": "SameScale"}]
     config = json.dumps(options, ensure_ascii=False)
     return f"""<style>html,body{{height:100%;margin:0;padding:0;background:#0E1117;overflow:hidden;}}</style>
-<div class="tradingview-widget-container" style="height:100%;width:100%;">
+<div class="tradingview-widget-container" data-reload="{reload_count}" style="height:100%;width:100%;">
   <div class="tradingview-widget-container__widget" style="height:calc(100% - 32px);width:100%;"></div>
   <div class="tradingview-widget-copyright"><a href="https://kr.tradingview.com/" rel="noopener nofollow" target="_blank"><span class="blue-text">{spec["label"]}</span></a><span class="trademark"> by TradingView</span></div>
   <script type="text/javascript" src="{TV_EMBED_SRC}" async>{config}</script>
 </div>"""
+
+
+def chart_reload_count() -> int:
+    """실시간 차트를 다시 로드한 횟수 — 위젯 HTML에 실어 iframe을 새로 띄운다."""
+    return int(st.session_state.get(CHART_RELOAD_KEY, 0))
+
+
+def refresh_live_chart() -> None:
+    """실시간 차트 제목 옆 🔄 — 배지·선물 시세 캐시를 비우고 차트 위젯까지 다시 띄운다.
+
+    전체 새로고침(`refresh_data`)과 같은 캐시 비우기를 쓰되, 탭에서 이미 계산해 둔
+    계약 비율·스프레드 결과(`fp_state`)는 그대로 둔다 — 차트와 그 위 배지만 가볍게
+    새로 본다. 배지 시세 조회가 실패해 재시도 쿨다운이 걸렸어도 같이 풀어 준다.
+    """
+    st.session_state.pop("fp_badge_failed_at", None)
+    st.session_state[CHART_RELOAD_KEY] = chart_reload_count() + 1
+    st.cache_data.clear()
+    clear_caches(clear_fetch_cache, cd.clear_cache)
+    st.session_state[STAMP_KEY] = kst_stamp()
+    st.rerun()
 
 
 def _embed_html(html: str, height: int) -> None:
@@ -1498,10 +1534,15 @@ def _render_gap_badge(active: str) -> None:
 
 
 def _render_live_chart() -> None:
-    """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바로 바꿉니다."""
-    md(
-        '<div class="tv-head"><span class="tv-title">📈 실시간 차트</span>'
-        '<span class="tv-live">LIVE CFD</span></div>')
+    """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바꾸고, 제목 옆 🔄로 배지·차트를 다시 띄웁니다."""
+    head_col, reload_col = st.columns([3.5, 1.0], vertical_alignment="center")
+    with head_col:
+        md(
+            '<div class="tv-head"><span class="tv-title">📈 실시간 차트</span>'
+            '<span class="tv-live">LIVE CFD</span></div>')
+    with reload_col:
+        if st.button("🔄", key=CHART_REFRESH_KEY, help=CHART_REFRESH_HELP):
+            refresh_live_chart()
     choice = st.selectbox(
         "실시간 차트 심볼",
         options=list(TV_CHARTS),
@@ -1513,7 +1554,7 @@ def _render_live_chart() -> None:
              "비율(스프레드) 차트라 일봉만 열립니다.",
     )
     _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
-    _embed_html(tradingview_chart_html(TV_CHARTS[choice]), TV_HEIGHT)
+    _embed_html(tradingview_chart_html(TV_CHARTS[choice], chart_reload_count()), TV_HEIGHT)
     md(
         '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 이동평균/RSI 기본 적용). '
         '트레이딩뷰 앱에서 직접 비율 차트를 보시려면 검색창에 <b>US100/US30</b> 또는 '

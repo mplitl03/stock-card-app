@@ -45,6 +45,8 @@
 37) ⚖️ 차트 위 괴리율·RSI 배지 단위: 두 페어(NQ/YM·ES/YM) 값이 futures_pair 스냅샷과 같은지
 38) ⚖️ 배지 화면: 탭을 열자마자 표시 + 심볼에 맞는 페어 강조(NQ↔ES) + 다우 단독 + 차트 바로 위
 39) ⚖️ 배지 예외 처리: 시세 조회 실패에도 차트·탭 본문 유지 + 재시도 쿨다운
+40) ⚖️ 실시간 차트 옆 작은 🔄: 제목 줄 배치 · 누르면 배지 캐시·위젯 다시 로드 · 계산 결과 유지
+41) ⚖️ 차트 새로고침 소스 가드(캐시 비우기·rerun·위젯 다시 로드·작은 버튼 CSS)
 """
 
 from __future__ import annotations
@@ -805,6 +807,80 @@ def test_gap_badge_failure_graceful() -> None:
     finally:
         futures_pair.fetch_contract_bars = original
         st.cache_data.clear()
+
+
+def test_chart_refresh_button() -> None:
+    """⚖️ 실시간 차트 옆 작은 🔄: 제목 줄에 있고, 누르면 배지 캐시·차트 위젯을 다시 띄운다."""
+    import streamlit as st
+
+    import futures_pair
+
+    calls = {"n": 0}
+    original = futures_pair.fetch_contract_bars
+
+    def counting(*args, **kwargs):  # noqa: ARG001
+        calls["n"] += 1
+        return original(*args, **kwargs)
+
+    st.cache_data.clear()
+    futures_pair.fetch_contract_bars = counting
+    try:
+        at = AppTest.from_file(APP, default_timeout=300)
+        at.run()
+        _no_exception(at)
+
+        button = at.button(key="fp_chart_refresh")
+        assert button is not None, "실시간 차트 옆 새로고침 버튼이 없습니다"
+        assert "🔄" in button.label, f"버튼 라벨: {button.label}"
+        assert len(_iframe_docs(at)) == 1, "실시간 차트 위젯이 사라졌습니다"
+        assert 'data-reload="0"' in _iframe_docs(at)[0], "위젯에 다시 로드 표식이 없습니다"
+        assert calls["n"] > 0, "배지 시세를 한 번도 불러오지 않았습니다"
+
+        # 탭에서 계산해 둔 계약 비율 표는 이 버튼으로 지우지 않는다
+        at.button(key="fp_load").click().run()
+        _no_exception(at)
+        state = at.session_state["fp_state"]
+        before = calls["n"]
+
+        at.button(key="fp_chart_refresh").click().run()
+        _no_exception(at)
+
+        assert at.session_state["fp_chart_reload"] == 1, "다시 로드 횟수가 오르지 않았습니다"
+        assert 'data-reload="1"' in _iframe_docs(at)[0], "차트 위젯 HTML이 새 문서로 바뀌지 않았습니다"
+        assert calls["n"] > before, "배지·선물 시세 캐시를 비우지 않았습니다"
+        assert len(BADGE_ANY.findall(_gap_badge(at))) == 2, "새로고침 뒤 배지가 사라졌습니다"
+        assert "fp_badge_failed_at" not in at.session_state, "배지 재시도 쿨다운이 남아 있습니다"
+        assert at.session_state.get("fp_state") is state, "탭의 계약 비율 결과까지 지웠습니다"
+        assert at.session_state.get("refresh_token", 0) == 0, "전체 새로고침 토큰까지 올렸습니다"
+
+        # 두 번째로 눌러도 예외 없이 또 한 번 다시 띄운다
+        at.button(key="fp_chart_refresh").click().run()
+        _no_exception(at)
+        assert at.session_state["fp_chart_reload"] == 2
+        assert 'data-reload="2"' in _iframe_docs(at)[0]
+    finally:
+        futures_pair.fetch_contract_bars = original
+        st.cache_data.clear()
+
+
+def test_chart_refresh_source_guard() -> None:
+    """⚖️ 차트 새로고침 구현: 제목 줄의 버튼·캐시 비우기·위젯 다시 로드·좁은 화면 CSS."""
+    src = (ROOT / "app.py").read_text()
+    body = src.split("def refresh_live_chart(", 1)[1].split("\ndef ", 1)[0]
+    for token in ('st.cache_data.clear()', "clear_caches(", "st.rerun()",
+                  "CHART_RELOAD_KEY", '"fp_badge_failed_at"'):
+        assert token in body, f"refresh_live_chart에 {token} 이(가) 없습니다"
+    assert "REFRESH_TOKEN_KEY" not in body, "차트 새로고침이 전체 토큰까지 올립니다"
+
+    head = src.split("def _render_live_chart(", 1)[1].split("\ndef ", 1)[0]
+    assert "CHART_REFRESH_KEY" in head, "제목 줄에 새로고침 버튼이 없습니다"
+    assert head.index("CHART_REFRESH_KEY") < head.index("_render_gap_badge(") < head.index("_embed_html("), \
+        "버튼·배지·차트 순서가 아닙니다"
+    assert "chart_reload_count()" in head, "위젯에 다시 로드 횟수를 넘기지 않습니다"
+
+    widget = src.split("def tradingview_chart_html(", 1)[1].split("\ndef ", 1)[0]
+    assert "data-reload=" in widget, "위젯 HTML에 다시 로드 표식이 없습니다"
+    assert ".st-key-fp_chart_refresh" in src, "좁은 화면용 작은 버튼 CSS가 없습니다"
 
 
 def test_futures_pair_tab() -> None:
@@ -1750,6 +1826,8 @@ def main() -> int:
     check("⚖️ 차트 위 괴리율·RSI 배지(단위·스냅샷 일치)", test_pair_badge_module)
     check("⚖️ 배지 표시·심볼 전환 강조·차트 바로 위", test_live_chart_gap_badge)
     check("⚖️ 배지 예외 처리(시세 실패에도 차트 유지)", test_gap_badge_failure_graceful)
+    check("⚖️ 실시간 차트 옆 작은 🔄(배지·위젯 다시 로드)", test_chart_refresh_button)
+    check("⚖️ 차트 새로고침 소스 가드", test_chart_refresh_source_guard)
     check("마이크로 선물 별칭 해석", test_micro_aliases)
     check("마이크로 별칭으로 카드 생성", test_card_from_micro_alias)
     check("시장 지도 모듈(지수·섹터·히트맵·RS)", test_market_map_module)
