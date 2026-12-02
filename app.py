@@ -1,4 +1,4 @@
-"""종목 분석(결론 카드 + 종목 종합) · 눌림목 반등 검색기 · 마이크로 선물 양방향 · 시장 지도 - Streamlit 모바일 앱.
+"""종목 분석(결론 카드 + 종목 종합) · 추세 차트 · 눌림목 반등 검색기 · 마이크로 선물 양방향 · 시장 지도 - Streamlit 모바일 앱.
 
 실행: streamlit run app.py
 
@@ -7,15 +7,19 @@
     · 결론 카드 PNG + 참고 뉴스
     · 알약형 세부 메뉴 5개 — 🧭 개요·점수 / 💎 밸류에이션 / 🎯 목표주가 / 📊 수급·공시 / 📑 실적
     (개요·점수·밸류에이션·목표주가는 company_dashboard 담당)
-탭 2(🎯 눌림목 반등 검색기): 강한 종목 / 눌린 자리 / 반등 확인 세 조건으로
+탭 2(📈 추세 차트): 알상무 세팅 그대로 — 캔들 + 볼린저(20,2) + 이평(5·20·60·120)
+    + 일목 전환선(9)·기준선(26)만(후행스팬·구름대 없음) + 아래 칸 MACD(12,26,9).
+    주봉(기본)/일봉 전환, 코스피·코스닥·나스닥100·S&P500·삼성전자·SK하이닉스·현대차·NVDA·AAPL
+    원클릭(trend_chart 담당).
+탭 3(🎯 눌림목 반등 검색기): 강한 종목 / 눌린 자리 / 반등 확인 세 조건으로
                        국내·미국·ETF·지수·선물 풀을 지금 훑어 후보를 찾고,
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
                        각 후보의 📊 상세 분석을 누르면 탭 1과 같은 전체 분석
                        (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
-탭 3(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI · 제목 옆 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
+탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI · 제목 옆 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
                        MNQ·MES·MYM의 명목가치·변동성·일중폭
                        기준 계약 비율, 스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
-탭 4(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
+탭 5(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
                        지금 강한 주도 섹터와 대표주 요약을 한 화면에 모은다(market_map).
 """
 
@@ -79,6 +83,18 @@ from supply_dart import (
     fetch_supply,
     finance_table_html,
     format_shares,
+)
+from trend_chart import (
+    DISPLAY_BARS,
+    SYMBOL_NAMES,
+    TIMEFRAMES,
+    TrendChartError,
+    build_trend_figure,
+    find_symbol,
+    legend_items,
+    pick_timeframe,
+    prepared_bars,
+    summarize,
 )
 
 st.set_page_config(
@@ -563,6 +579,35 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .sd-note b { color: #9C8A5C; }
 .sd-empty { color: #7C889B; font-size: .78rem; line-height: 1.6; margin: .2rem 0 .5rem 0; }
 
+/* =====================================================================
+   📈 추세 차트 — 알상무 세팅(볼린저·이평·일목 전환/기준·MACD)
+   ===================================================================== */
+.tc-head { display: flex; align-items: flex-end; justify-content: space-between; gap: .5rem; margin: .15rem 0 .1rem 0; }
+.tc-head > div { min-width: 0; }
+.tc-name { font-size: 1.04rem; font-weight: 800; color: #F3F7FD; letter-spacing: -0.02em; line-height: 1.2; }
+.tc-name .mk { font-size: .62rem; font-weight: 700; color: #66738A; margin-left: .35rem; letter-spacing: 0; }
+.tc-price { font-size: 1.06rem; font-weight: 800; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.tc-price .chg { font-size: .72rem; font-weight: 700; margin-left: .28rem; }
+.tc-price .chg.up { color: var(--up); }
+.tc-price .chg.down { color: var(--down); }
+.tc-price .chg.flat { color: var(--flat); }
+.tc-tags { display: flex; flex-wrap: wrap; gap: .28rem; margin: .42rem 0 .1rem 0; }
+.tc-tag {
+  font-size: .66rem; font-weight: 700; padding: .13rem .42rem; border-radius: 999px;
+  border: 1px solid #2A3547; color: #9FB0C6; background: var(--panel);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.tc-tag.up { color: #F0928C; border-color: #4A2B2B; background: rgba(240, 90, 80, .10); }
+.tc-tag.down { color: #8FB8F0; border-color: #24384F; background: rgba(78, 150, 236, .10); }
+.tc-tag.flat { color: #B39A5B; border-color: #4A4023; background: rgba(231, 188, 85, .10); }
+.tc-meta { color: #66738A; font-size: .69rem; line-height: 1.5; margin: .3rem 0 .05rem 0; }
+.tc-meta b { color: #B39A5B; font-weight: 700; }
+.tc-note { color: #5F6B7F; font-size: .69rem; line-height: 1.55; margin: .1rem 0 .1rem 0; }
+.tc-note b { color: #9C8A5C; }
+.tc-lg-row { display: flex; flex-wrap: wrap; gap: .28rem .6rem; margin: .4rem 0 .15rem 0; }
+.tc-lg { display: inline-flex; align-items: center; gap: .22rem; font-size: .63rem; font-weight: 650; color: #8C98AC; white-space: nowrap; }
+.tc-lg i { width: .62rem; height: .17rem; border-radius: 2px; display: inline-block; }
+
 @media (max-width: 430px) {
   [data-testid="stMainBlockContainer"], .block-container { padding: .85rem .7rem 2.4rem .7rem; }
   .app-title { font-size: 1.3rem; }
@@ -570,6 +615,9 @@ a.sd-disc-link:hover { text-decoration: underline; }
   [data-testid="stTabs"] [data-baseweb="tab"] { font-size: .78rem; padding: .4rem .5rem; }
   .mm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mm-idx-price { font-size: 1rem; }
+  .tc-name { font-size: .96rem; }
+  .tc-price { font-size: 1rem; }
+  .tc-tag { font-size: .62rem; }
 }
 </style>
 """
@@ -1220,7 +1268,151 @@ def render_card_tab() -> None:
 
 
 # --------------------------------------------------------------------------
-# 탭 2: 눌림목 반등 검색기
+# 탭 2: 📈 추세 차트 (알상무 세팅 — 볼린저·이평·일목 전환/기준·MACD, 주봉/일봉)
+# --------------------------------------------------------------------------
+TREND_STATE_KEY = "tc_state"
+WEEKDAYS = "월화수목금토일"
+
+
+def _tc_price_text(value: float) -> str:
+    """가격 표기 — 10,000 이상은 정수, 그 아래는 소수 둘째 자리(꼬리 0은 덜어 냄)."""
+    if abs(value) >= 10000:
+        return f"{value:,.0f}"
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
+def _tc_store(symbol: str, timeframe: str) -> dict:
+    state = {"symbol": symbol, "timeframe": timeframe, "token": data_refresh_token()}
+    st.session_state[TREND_STATE_KEY] = state
+    return state
+
+
+def _tc_tag(item) -> str:
+    label, tone, sub = item
+    return f'<span class="tc-tag {tone}">{label} <b>{sub}</b></span>'
+
+
+def _tc_legend_html() -> str:
+    """작은 색점 범례 — 플롯리 기본 범례는 폰에서 차트 높이를 너무 먹는다."""
+    items = "".join(
+        f'<span class="tc-lg"><i style="background:{color}"></i>{label}</span>'
+        for label, color in legend_items()
+    )
+    return f'<div class="tc-lg-row">{items}</div>'
+
+
+def _tc_head_html(sym, summary: dict, source: str, timeframe: str) -> str:
+    """차트 위 머리 — 이름·현재가·등락률과 지표 상태 배지."""
+    change = summary["change"]
+    if change is None:
+        tone, chg = "flat", "—"
+    else:
+        tone = "up" if change > 0 else ("down" if change < 0 else "flat")
+        chg = f"{change:+.2f}%"
+    moment = summary["date"]
+    when = f"{moment:%Y-%m-%d}({WEEKDAYS[moment.weekday()]})"
+    unit = "주" if timeframe == "주봉" else "일"
+    tags = [t for t in (summary["ma_state"], summary["ichimoku_state"],
+                        summary["macd_state"], summary["bb_state"]) if t]
+    tag_html = "".join(_tc_tag(t) for t in tags)
+    partial = f" · 이번 {unit} 진행 중" if summary.get("partial") else ""
+    return (
+        f'<div class="tc-head">'
+        f'<div><div class="tc-name">{sym.name}<span class="mk">{sym.market}</span></div>'
+        f'<div class="tc-meta">{when} {timeframe} 기준{partial} · 전체 {summary["bars"]}봉 중 최근 {min(DISPLAY_BARS, summary["bars"])}봉 · 출처 {source}</div></div>'
+        f'<div class="tc-price">{_tc_price_text(summary["close"])}'
+        f'<span class="chg {tone}">{chg}</span></div></div>'
+        f'<div class="tc-tags">{tag_html}</div>'
+        f'<div class="tc-meta">등락률은 직전 {unit} 종가 대비 · 배지는 왼쪽부터 20{unit}선 · 전환/기준선 · MACD · 볼린저</div>'
+    )
+
+
+def _tc_help() -> None:
+    md('<hr class="sep">')
+    with st.expander("차트 읽는 법 · 알상무 세팅"):
+        st.markdown(
+            "**이 차트의 지표는 알상무(지표추적자) 영상에서 말한 세팅 그대로입니다.** "
+            "볼린저밴드 · 이동평균선 · 일목균형표의 **전환선·기준선만** · MACD — 이 네 가지면 충분하고, "
+            "**주봉으로 보유 종목을 훑으면 시장 전체 흐름이 다 보인다**는 것이 영상의 핵심이었습니다."
+        )
+        st.markdown(
+            "- **캔들**: 빨강이 상승(종가≥시가), 파랑이 하락. "
+            "- **볼린저(20, 2)**: 20봉 평균 ± 2표준편차. 밴드가 좁아지면 변동성 축소, "
+            "가격이 상단을 뚫으면 강한 추세로 봅니다. "
+            "- **이동평균선**: 5 · 20 · 60 · 120봉 단순평균(주봉이면 주 단위). "
+            "- **일목균형표**: **전환선(9) = 최근 9봉 고·저 평균**, "
+            "**기준선(26) = 최근 26봉 고·저 평균** 두 개만 그립니다. "
+            "영상 팁대로 **후행스팬(Chikou)과 구름대(선행스팬)는 넣지 않았습니다.** "
+            "전환선이 기준선을 위로 뚫으면 단기 상승 신호로 읽습니다. "
+            "- **MACD(12, 26, 9)**: 아래 칸. MACD선이 시그널선을 위로 뚫고 히스토그램이 "
+            "0 위로 커지면 상승 힘이 붙는 구간입니다."
+        )
+        st.markdown(
+            "주봉은 월~금을 한 봉으로 묶습니다(시가=월요일 시가, 종가=금요일 종가, "
+            "고·저=주중 최고·최저). 그래서 마지막 봉은 금요일 전까지 계속 움직입니다. "
+            "일봉으로 바꾸면 최근 120거래일을 같은 지표로 봅니다. "
+            "지표는 종가 기준이라 장중에는 마지막 봉 값이 바뀝니다."
+        )
+
+
+def render_trend_chart_tab() -> None:
+    md(
+        '<div class="app-sub"><b>주봉</b>으로 지수·대표주를 한 번에 훑는 차트입니다. '
+        '알상무 세팅 그대로 <b>볼린저 + 이평(5·20·60·120) + 일목 전환선·기준선 + MACD</b>, '
+        '아래에 <b>주봉 ↔ 일봉</b> 전환을 두었습니다. 지수나 종목을 누르면 바로 바뀝니다.</div>')
+
+    picked = st.pills(
+        "지수·종목", SYMBOL_NAMES, default=SYMBOL_NAMES[0],
+        selection_mode="single", key="tc_symbol", label_visibility="collapsed",
+    ) or SYMBOL_NAMES[0]
+    tf = pick_timeframe(st.segmented_control(
+        "주기", list(TIMEFRAMES), default=TIMEFRAMES[0],
+        key="tc_tf", label_visibility="collapsed",
+    ))
+
+    if st.button("📈 차트 그리기", type="primary", width="stretch", key="tc_load"):
+        _tc_store(picked, tf)
+
+    state = st.session_state.get(TREND_STATE_KEY)
+    if state is not None and _stale_state(TREND_STATE_KEY):
+        state = None
+    if state is None:
+        st.info("지수나 종목을 고르고 **📈 차트 그리기**를 누르면 주봉 차트가 열립니다.")
+        _tc_help()
+        return
+    if state.get("symbol") != picked or state.get("timeframe") != tf:
+        # 한 번 그린 뒤에는 다른 지수·종목이나 주기를 누르는 즉시 다시 그린다
+        state = _tc_store(picked, tf)
+
+    sym = find_symbol(state["symbol"])
+    try:
+        with st.spinner("일봉을 받아 지표를 계산하는 중…"):
+            bars, source, tf = prepared_bars(sym, state["timeframe"])
+            summary = summarize(bars, tf)
+            fig = build_trend_figure(bars, sym.name, tf)
+    except TrendChartError as exc:
+        st.error(str(exc))
+        return
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"차트를 그리는 중 문제가 생겼습니다: {exc}")
+        with st.expander("오류 자세히 보기"):
+            st.code(traceback.format_exc())
+        return
+
+    md(_tc_head_html(sym, summary, source, tf))
+    md(_tc_legend_html())
+    _mm_plot(fig, key="tc_plot")
+    if tf == "주봉":
+        note = ("주봉 = 월~금 한 봉(마지막 봉은 이번 주 진행 값). "
+                "주봉 기준 120주선까지 보이도록 최근 120봉을 그립니다.")
+    else:
+        note = "일봉 = 최근 120거래일. 밴드·이평·전환/기준선·MACD 모두 일 단위로 계산합니다."
+    md(f'<div class="tc-note">{note} 손가락으로 끌어서 이동·확대할 수 있습니다.</div>')
+    _tc_help()
+
+
+# --------------------------------------------------------------------------
+# 탭 3: 눌림목 반등 검색기
 # --------------------------------------------------------------------------
 def render_screener_tab() -> None:
     md(
@@ -1401,7 +1593,7 @@ def _render_condition_help() -> None:
 
 
 # --------------------------------------------------------------------------
-# 탭 3: 마이크로 선물 양방향
+# 탭 4: 마이크로 선물 양방향
 # --------------------------------------------------------------------------
 def _usd(value: float, digits: int = 0) -> str:
     return f"${value:,.{digits}f}"
@@ -1735,7 +1927,7 @@ def render_futures_pair_tab() -> None:
 
 
 # --------------------------------------------------------------------------
-# 탭 4: 🗺️ 시장 지도
+# 탭 5: 🗺️ 시장 지도
 # --------------------------------------------------------------------------
 MM_CACHE_SECONDS = 300       # 시장 지도 데이터를 5분 재사용
 
@@ -2009,14 +2201,18 @@ with rf_col:
 with stamp_col:
     md(_stamp_html())
 
-tab_card, tab_screener, tab_pair, tab_map = st.tabs(
-    ["📊 종목 분석", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도"]
+tab_card, tab_trend, tab_screener, tab_pair, tab_map = st.tabs(
+    ["📊 종목 분석", "📈 추세 차트", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도"]
 )
 # 각 탭 아래에도 같은 새로고침을 둔다 — 스크롤이 긴 화면에서 위로 올라가지 않게
 with tab_card:
     render_card_tab()
     md('<div class="rf-foot"></div>')
     _refresh_button("refresh_card")
+with tab_trend:
+    render_trend_chart_tab()
+    md('<div class="rf-foot"></div>')
+    _refresh_button("refresh_trend")
 with tab_screener:
     render_screener_tab()
     md('<div class="rf-foot"></div>')
@@ -2037,5 +2233,6 @@ md(
     '수급(외국인·기관 순매수)은 네이버 금융 투자자별 매매 동향, 공시는 DART 공개 검색(dart.fss.or.kr), '
     '국내 실적은 네이버 금융 요약 재무(키를 넣으면 Open DART 정기보고서), 미국 실적은 Yahoo Finance, '
     'PER·EPS는 네이버 금융·Yahoo Finance에서 가져옵니다. 뉴스는 Google News·네이버 금융·Yahoo Finance에서 가져옵니다. '
+    '추세 차트의 주봉은 같은 일봉을 월~금으로 묶어 계산하고, 볼린저·이평·일목 전환/기준선·MACD도 모두 종가·고저 기준으로 직접 계산한 값입니다. '
     '데이터가 지연되거나 휴장일 수 있으며, 이 카드와 검색 결과는 투자 판단을 돕기 위한 참고 자료일 뿐 '
     '매수·매도 권유가 아닙니다.</div>')
