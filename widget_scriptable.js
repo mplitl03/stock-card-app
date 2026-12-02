@@ -86,6 +86,7 @@ async function createWidget() {
   }
 
   widget.url = APP_URL;
+  widget.refreshAfterDate = new Date(Date.now() + 1000 * 60 * 15);
   return widget;
 }
 
