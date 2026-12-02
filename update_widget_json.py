@@ -44,6 +44,9 @@ def main():
     if not items:
         raise RuntimeError("No index items fetched for widget JSON")
 
+    order = {"코스피": 0, "S&P500": 1, "나스닥100": 2, "다우": 3, "코스닥": 4, "코스피200": 5}
+    items.sort(key=lambda x: order.get(x["name"], 99))
+
     data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
     os.makedirs(data_dir, exist_ok=True)
     out_path = os.path.join(data_dir, "trend_widget.json")
