@@ -658,11 +658,23 @@ def test_live_chart_widget() -> None:
         '"hide_top_toolbar": false',
         '"hide_legend": true',
         '"hide_volume": true',
-        '"STD;SMA"',
-        '"STD;RSI"',
+        '"MASimple@tv-basicstudies"',
+        '"length": 20',
+        '"length": 60',
+        '"VWAP@tv-basicstudies"',
+        '"RSI@tv-basicstudies"',
     )
     for token in required:
         assert token in doc, f"위젯 설정에 {token} 이(가) 없습니다"
+
+    # 문자열 id("STD;SMA")는 기간을 못 실어 9이평선에 고정된다(2026-12-03 실측)
+    assert '"STD;SMA"' not in doc and '"STD;RSI"' not in doc, \
+        "기간을 실을 수 없는 문자열 지표 id가 남아 있습니다"
+    # studies_overrides 는 이 무료 위젯에서 지표를 통째로 지워 버린다
+    assert "studies_overrides" not in doc, \
+        "studies_overrides가 들어가면 차트 지표가 모두 사라집니다"
+    # 20·60 이평선이 각각 한 번씩, 같은 개체형으로 실렸는지
+    assert doc.count('"id": "MASimple@tv-basicstudies"') == 2, "이평선이 20·60 두 개가 아닙니다"
 
     # iframe 높이·스크롤 설정(있으면 확인)
     for el in at.get("iframe"):
@@ -671,7 +683,7 @@ def test_live_chart_widget() -> None:
 
     # 안내 1줄
     body = " ".join(str(m.value) for m in at.markdown)
-    for token in ("실시간 CFD 참고 차트", "이동평균/RSI", "US100/US30", "US500/US30"):
+    for token in ("실시간 CFD 참고 차트", "20·60 이평선", "VWAP", "US100/US30", "US500/US30"):
         assert token in body, f"차트 안내 문구에 '{token}' 없음"
 
     # 셀렉트박스로 심볼을 바꾸면 위젯 설정이 바뀐다

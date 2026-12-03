@@ -18,7 +18,7 @@
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
                        각 후보의 📊 상세 분석을 누르면 탭 1과 같은 전체 분석
                        (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
-탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·SMA/RSI · 제목 옆 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
+탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·20/60 이평선+VWAP+RSI · 제목 옆 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
                        MNQ·MES·MYM의 명목가치·변동성·일중폭
                        기준 계약 비율, 스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 탭 5(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
@@ -1792,7 +1792,7 @@ def _usd(value: float, digits: int = 0) -> str:
 
 
 def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0) -> str:
-    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·SMA+RSI 기본·범례·거래량 숨김).
+    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·20/60 이평선+VWAP+RSI·범례·거래량 숨김).
 
     `reload_count`는 제목 옆 🔄를 누를 때마다 +1 된다. 값이 HTML에 실려 문서가
     바뀌므로, 위젯 iframe이 새 문서로 다시 뜨면서 최신 시세를 다시 받아온다.
@@ -1812,7 +1812,15 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0) -> str:
         "hide_legend": True,             # 범례(심볼명·Indicative data·시고저종·지표 값) 숨김 → 모바일에서 차트 왼쪽 위 가림 방지
         "hide_volume": True,             # 거래량 막대·'227.05K' 박스 숨김 → 모바일에서 캔들 아래쪽 가림 방지
         "withdateranges": True,
-        "studies": ["STD;SMA", "STD;RSI"],
+        # 지표 기본값 — 문자열 id("STD;SMA")로는 기간을 못 바꿔 9이평선에 고정되고,
+        # {"id": ..., "inputs": {...}} 개체형만 기간이 먹는다(2026-12-03 위젯 실측).
+        # studies_overrides 는 이 위젯에서 지표를 통째로 지워 버려 색·굵기 지정에 못 쓴다.
+        "studies": [
+            {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # 20이평선(단기 추세·눌림 기준)
+            {"id": "MASimple@tv-basicstudies", "inputs": {"length": 60}},   # 60이평선(중기 추세·역배열 저항)
+            {"id": "VWAP@tv-basicstudies"},                                   # 당일 세션 VWAP(기관·알고리즘 기준선)
+            {"id": "RSI@tv-basicstudies"},                                    # RSI 14(기본값)
+        ],
         "support_host": "https://www.tradingview.com",
     }
     if spec.get("compare"):
@@ -1940,7 +1948,7 @@ def _render_live_chart() -> None:
     _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
     _embed_html(tradingview_chart_html(TV_CHARTS[choice], chart_reload_count()), TV_HEIGHT)
     md(
-        '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 이동평균/RSI 기본 적용). '
+        '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 20·60 이평선 + VWAP + RSI 기본 적용). '
         '트레이딩뷰 앱에서 직접 비율 차트를 보시려면 검색창에 <b>US100/US30</b> 또는 '
         '<b>US500/US30</b>을 입력하세요.</div>')
 
