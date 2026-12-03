@@ -18,7 +18,7 @@
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
                        각 후보의 📊 상세 분석을 누르면 탭 1과 같은 전체 분석
                        (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
-탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·20/60 이평선+VWAP+RSI · 제목 옆 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
+탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·20/60 이평선+RSI · 제목 오른쪽 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
                        MNQ·MES·MYM의 명목가치·변동성·일중폭
                        기준 계약 비율, 스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 탭 5(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
@@ -151,8 +151,8 @@ CHART_REFRESH_HELP = ("괴리율·RSI 배지와 실시간 차트를 지금 값�
                       "아래에 계산해 둔 계약 비율·스프레드 결과는 그대로 둡니다.")
 CHART_LEGEND_BTN_KEY = "fp_chart_legend_btn"   # 🏷️ 버튼 위젯 키
 CHART_LEGEND_KEY = "fp_chart_legend"           # 범례 켜짐 상태(버튼 키와 따로 둔다)
-CHART_LEGEND_HELP = ("차트 왼쪽 위에 지표 이름과 지금 값(MA 20 · MA 60 · VWAP · RSI)을 켜고 끕니다. "
-                     "트레이딩뷰가 이평선·VWAP 색을 모두 같은 파란색으로 고정해 두어 색만으로는 "
+CHART_LEGEND_HELP = ("차트 왼쪽 위에 지표 이름과 지금 값(MA 20 · MA 60 · RSI)을 켜고 끕니다. "
+                     "트레이딩뷰가 두 이평선 색을 모두 같은 파란색으로 고정해 두어 색만으로는 "
                      "구분이 안 되니, 어느 선이 어느 것인지 확인할 때만 켜 보세요(켜면 캔들 위쪽을 가립니다).")
 
 CSS = """
@@ -436,11 +436,29 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 1.2rem 0 
 }
 .tv-note { color: #66738A; font-size: .73rem; line-height: 1.55; margin: .25rem 0 .9rem 0; }
 .tv-note b { color: #9C8A5C; }
-/* 실시간 차트 제목 옆 작은 새로고침 — 좁은 폰에서도 제목·배지와 한 줄에 들어가게 */
-div.st-key-fp_chart_refresh { display: flex; justify-content: flex-end; }
-div.st-key-fp_chart_refresh div.stButton > button {
-  width: auto; min-height: 0; height: 1.9rem; padding: 0 .45rem;
-  border-radius: 10px; font-size: .85rem; line-height: 1; color: #B9C5D6;
+/* 실시간 차트 헤더 — 좁은 폰에서도 제목은 왼쪽, 🔄·🏷️는 오른쪽 끝에 작게 나란히(한 줄 고정).
+   Streamlit은 폰 폭에서 st.columns를 세로로 쌓으므로, 이 헤더 줄만 골라
+   (컨테이너 키 fp_chart_head) 다시 가로 한 줄로 되돌린다. */
+div.st-key-fp_chart_refresh, div.st-key-fp_chart_legend_btn { display: flex; justify-content: flex-end; }
+div.st-key-fp_chart_head [data-testid="stHorizontalBlock"] {
+  flex-direction: row !important; flex-wrap: nowrap !important;
+  align-items: center !important; gap: .35rem !important; width: 100% !important;
+}
+/* Streamlit은 폰 폭에서 칸마다 min-width: calc(100% - 24px) 를 넣어 쌓는다 — 여기서만 풀어 준다 */
+div.st-key-fp_chart_head [data-testid="stColumn"] {
+  width: auto !important; min-width: 0 !important; max-width: none !important;
+  flex: 0 0 auto !important;
+}
+div.st-key-fp_chart_head [data-testid="stColumn"]:first-child { flex: 1 1 auto !important; }
+div.st-key-fp_chart_head [data-testid="stVerticalBlock"] { gap: 0 !important; }
+div.st-key-fp_chart_head .tv-head { margin: 0 !important; }
+div.st-key-fp_chart_head [data-testid="stButton"] { margin: 0 !important; }
+div.st-key-fp_chart_head [data-testid="stButton"] button {
+  width: 2rem !important; height: 2rem !important; min-height: 2rem !important;
+  padding: 0 !important; border-radius: 9px !important;
+  font-size: .95rem !important; line-height: 1 !important;
+  display: flex !important; align-items: center !important; justify-content: center !important;
+  color: #B9C5D6;
 }
 /* 차트 위 20일선 괴리율·RSI 배지 */
 .fp-gap { display: flex; flex-wrap: wrap; gap: .32rem; margin: .34rem 0 .34rem 0; }
@@ -1797,9 +1815,9 @@ def _usd(value: float, digits: int = 0) -> str:
 
 
 def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_legend: bool = False) -> str:
-    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·20/60 이평선+VWAP+RSI(시그널선)).
+    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·20/60 이평선+RSI(시그널선)).
 
-    `reload_count`는 제목 옆 🔄를 누를 때마다 +1 된다. 값이 HTML에 실려 문서가
+    `reload_count`는 제목 오른쪽 🔄를 누를 때마다 +1 된다. 값이 HTML에 실려 문서가
     바뀌므로, 위젯 iframe이 새 문서로 다시 뜨면서 최신 시세를 다시 받아온다.
     `show_legend`는 🏷️ 버튼 — 켜면 차트 왼쪽 위에 지표 이름·값이 뜬다(기본 꺼짐: 캔들을 가리지 않게).
     """
@@ -1826,7 +1844,6 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_leg
         "studies": [
             {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # 20이평선(단기 추세·눌림 기준)
             {"id": "MASimple@tv-basicstudies", "inputs": {"length": 60}},   # 60이평선(중기 추세·역배열 저항)
-            {"id": "VWAP@tv-basicstudies"},                                   # 당일 세션 VWAP(기관·알고리즘 기준선)
             {"id": "STD;RSI"},                                                # RSI 14 + 노란 시그널선(RSI 14 SMA, 기본값)
         ],
         "support_host": "https://www.tradingview.com",
@@ -1939,20 +1956,21 @@ def _render_gap_badge(active: str) -> None:
 
 
 def _render_live_chart() -> None:
-    """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바꾸고, 제목 옆 🔄로 배지·차트를,
+    """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바꾸고, 제목 오른쪽 🔄로 배지·차트를,
     🏷️로 지표 이름·값 범례를 켜고 끕니다."""
-    head_col, reload_col, legend_col = st.columns([3.0, 0.85, 0.85], vertical_alignment="center")
-    with head_col:
-        md(
-            '<div class="tv-head"><span class="tv-title">📈 실시간 차트</span>'
-            '<span class="tv-live">LIVE CFD</span></div>')
-    with reload_col:
-        if st.button("🔄", key=CHART_REFRESH_KEY, help=CHART_REFRESH_HELP):
-            refresh_live_chart()
-    with legend_col:
-        if st.button("🏷️", key=CHART_LEGEND_BTN_KEY, help=CHART_LEGEND_HELP):
-            st.session_state[CHART_LEGEND_KEY] = not chart_legend_on()
-            st.rerun()
+    with st.container(key="fp_chart_head"):
+        head_col, reload_col, legend_col = st.columns([3.0, 0.85, 0.85], vertical_alignment="center")
+        with head_col:
+            md(
+                '<div class="tv-head"><span class="tv-title">📈 실시간 차트</span>'
+                '<span class="tv-live">LIVE CFD</span></div>')
+        with reload_col:
+            if st.button("🔄", key=CHART_REFRESH_KEY, help=CHART_REFRESH_HELP):
+                refresh_live_chart()
+        with legend_col:
+            if st.button("🏷️", key=CHART_LEGEND_BTN_KEY, help=CHART_LEGEND_HELP):
+                st.session_state[CHART_LEGEND_KEY] = not chart_legend_on()
+                st.rerun()
     choice = st.selectbox(
         "실시간 차트 심볼",
         options=list(TV_CHARTS),
@@ -1966,9 +1984,9 @@ def _render_live_chart() -> None:
     _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
     _embed_html(tradingview_chart_html(TV_CHARTS[choice], chart_reload_count(), chart_legend_on()), TV_HEIGHT)
     md(
-        '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 20·60 이평선 + VWAP + RSI 14(노란 시그널선 포함) 기본 적용). '
-        '이평선·VWAP은 트레이딩뷰가 색을 모두 파란색 계열로 고정해 두어 색만으로는 구분이 안 됩니다 — '
-        '제목 오른쪽 <b>🏷️</b>를 누르면 차트 왼쪽 위에 <b>MA 20 · MA 60 · VWAP</b> 이름과 지금 값이 떠서 어느 선인지 확인할 수 있습니다. '
+        '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 20·60 이평선 + RSI 14(노란 시그널선 포함) 기본 적용). '
+        '두 이평선은 트레이딩뷰가 색을 모두 파란색 계열로 고정해 두어 색만으로는 구분이 안 됩니다 — '
+        '제목 오른쪽 <b>🏷️</b>를 누르면 차트 왼쪽 위에 <b>MA 20 · MA 60 · RSI</b> 이름과 지금 값이 떠서 어느 선인지 확인할 수 있습니다. '
         '트레이딩뷰 앱에서 직접 비율 차트를 보시려면 검색창에 <b>US100/US30</b> 또는 '
         '<b>US500/US30</b>을 입력하세요.</div>')
 

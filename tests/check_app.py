@@ -661,12 +661,14 @@ def test_live_chart_widget() -> None:
         '"MASimple@tv-basicstudies"',
         '"length": 20',
         '"length": 60',
-        '"VWAP@tv-basicstudies"',
         # RSI는 개체형 "STD;RSI"만 노란 시그널선까지 그린다(2026-12-03 위젯 실측)
         '"id": "STD;RSI"',
     )
     for token in required:
         assert token in doc, f"위젯 설정에 {token} 이(가) 없습니다"
+
+    # 2026-12-03 사용자 선택: 차트 선은 20·60 이평선 두 개만 — VWAP은 빼 둔다
+    assert '"VWAP@tv-basicstudies"' not in doc, "VWAP 지표가 아직 붙어 있습니다"
 
     # RSI@tv-basicstudies(구 기본 지표)는 보라 RSI 한 줄만 그린다 → 시그널선이 사라진다
     assert '"RSI@tv-basicstudies"' not in doc, \
@@ -691,9 +693,10 @@ def test_live_chart_widget() -> None:
 
     # 안내 1줄
     body = " ".join(str(m.value) for m in at.markdown)
-    for token in ("실시간 CFD 참고 차트", "20·60 이평선", "VWAP", "노란 시그널선",
-                  "MA 20", "MA 60", "US100/US30", "US500/US30"):
+    for token in ("실시간 CFD 참고 차트", "20·60 이평선", "노란 시그널선",
+                  "MA 20", "MA 60", "MA 20 · MA 60 · RSI", "US100/US30", "US500/US30"):
         assert token in body, f"차트 안내 문구에 '{token}' 없음"
+    assert "VWAP" not in body, "빼기로 한 VWAP이 안내 문구에 남아 있습니다"
 
     # 🏷️ 버튼 — 누르면 범례(지표 이름·값)가 켜지고 다시 누르면 꺼진다
     assert '"hide_legend": true' in doc, "기본값은 범례 숨김이어야 합니다"
