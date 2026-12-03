@@ -662,14 +662,22 @@ def test_live_chart_widget() -> None:
         '"length": 20',
         '"length": 60',
         '"VWAP@tv-basicstudies"',
-        '"RSI@tv-basicstudies"',
+        # RSI는 개체형 "STD;RSI"만 노란 시그널선까지 그린다(2026-12-03 위젯 실측)
+        '"id": "STD;RSI"',
     )
     for token in required:
         assert token in doc, f"위젯 설정에 {token} 이(가) 없습니다"
 
-    # 문자열 id("STD;SMA")는 기간을 못 실어 9이평선에 고정된다(2026-12-03 실측)
-    assert '"STD;SMA"' not in doc and '"STD;RSI"' not in doc, \
-        "기간을 실을 수 없는 문자열 지표 id가 남아 있습니다"
+    # RSI@tv-basicstudies(구 기본 지표)는 보라 RSI 한 줄만 그린다 → 시그널선이 사라진다
+    assert '"RSI@tv-basicstudies"' not in doc, \
+        "시그널선이 없는 구 RSI 지표가 남아 있습니다"
+    # 문자열 id("STD;SMA")는 기간을 못 실어 9이평선에 고정되고, 문자열을 하나라도 섞으면
+    # 그 뒤 지표가 통째로 빠진다(2026-12-03 실측)
+    assert '"STD;SMA"' not in doc, "기간을 실을 수 없는 문자열 이평선 id가 남아 있습니다"
+    assert '"MASimple@tv-basicstudies"' in doc, "이평선이 개체형으로 실리지 않았습니다"
+    # 지표 배열에 맨 문자열이 섞이면 위젯이 뒤 지표를 버린다
+    assert '"studies": ["' not in doc and '", "STD;RSI"' not in doc, \
+        "지표 배열에 맨 문자열이 섞이면 뒤 지표가 사라집니다"
     # studies_overrides 는 이 무료 위젯에서 지표를 통째로 지워 버린다
     assert "studies_overrides" not in doc, \
         "studies_overrides가 들어가면 차트 지표가 모두 사라집니다"
@@ -683,8 +691,20 @@ def test_live_chart_widget() -> None:
 
     # 안내 1줄
     body = " ".join(str(m.value) for m in at.markdown)
-    for token in ("실시간 CFD 참고 차트", "20·60 이평선", "VWAP", "US100/US30", "US500/US30"):
+    for token in ("실시간 CFD 참고 차트", "20·60 이평선", "VWAP", "노란 시그널선",
+                  "MA 20", "MA 60", "US100/US30", "US500/US30"):
         assert token in body, f"차트 안내 문구에 '{token}' 없음"
+
+    # 🏷️ 버튼 — 누르면 범례(지표 이름·값)가 켜지고 다시 누르면 꺼진다
+    assert '"hide_legend": true' in doc, "기본값은 범례 숨김이어야 합니다"
+    at.button(key="fp_chart_legend_btn").click().run()
+    _no_exception(at)
+    doc = _iframe_docs(at)[0]
+    assert '"hide_legend": false' in doc, "🏷️를 눌렀는데 범례가 켜지지 않았습니다"
+    at.button(key="fp_chart_legend_btn").click().run()
+    _no_exception(at)
+    doc = _iframe_docs(at)[0]
+    assert '"hide_legend": true' in doc, "🏷️를 다시 눌렀는데 범례가 꺼지지 않았습니다"
 
     # 셀렉트박스로 심볼을 바꾸면 위젯 설정이 바뀐다
     at.selectbox(key="fp_chart_symbol").set_value("S&P500 ↔ 다우 (MES)").run()

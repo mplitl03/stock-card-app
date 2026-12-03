@@ -149,6 +149,11 @@ CHART_REFRESH_KEY = "fp_chart_refresh"      # 버튼 위젯 키(좁은 칸에서
 CHART_RELOAD_KEY = "fp_chart_reload"        # 누를 때마다 +1 → 위젯 HTML이 바뀌어 다시 로드
 CHART_REFRESH_HELP = ("괴리율·RSI 배지와 실시간 차트를 지금 값으로 다시 불러옵니다. "
                       "아래에 계산해 둔 계약 비율·스프레드 결과는 그대로 둡니다.")
+CHART_LEGEND_BTN_KEY = "fp_chart_legend_btn"   # 🏷️ 버튼 위젯 키
+CHART_LEGEND_KEY = "fp_chart_legend"           # 범례 켜짐 상태(버튼 키와 따로 둔다)
+CHART_LEGEND_HELP = ("차트 왼쪽 위에 지표 이름과 지금 값(MA 20 · MA 60 · VWAP · RSI)을 켜고 끕니다. "
+                     "트레이딩뷰가 이평선·VWAP 색을 모두 같은 파란색으로 고정해 두어 색만으로는 "
+                     "구분이 안 되니, 어느 선이 어느 것인지 확인할 때만 켜 보세요(켜면 캔들 위쪽을 가립니다).")
 
 CSS = """
 <style>
@@ -1791,11 +1796,12 @@ def _usd(value: float, digits: int = 0) -> str:
     return f"${value:,.{digits}f}"
 
 
-def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0) -> str:
-    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·20/60 이평선+VWAP+RSI·범례·거래량 숨김).
+def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_legend: bool = False) -> str:
+    """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·20/60 이평선+VWAP+RSI(시그널선)).
 
     `reload_count`는 제목 옆 🔄를 누를 때마다 +1 된다. 값이 HTML에 실려 문서가
     바뀌므로, 위젯 iframe이 새 문서로 다시 뜨면서 최신 시세를 다시 받아온다.
+    `show_legend`는 🏷️ 버튼 — 켜면 차트 왼쪽 위에 지표 이름·값이 뜬다(기본 꺼짐: 캔들을 가리지 않게).
     """
     options: dict[str, object] = {
         "autosize": True,
@@ -1809,17 +1815,19 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0) -> str:
         "gridColor": "rgba(42, 50, 66, 0.35)",
         "allow_symbol_change": True,
         "hide_top_toolbar": False,
-        "hide_legend": True,             # 범례(심볼명·Indicative data·시고저종·지표 값) 숨김 → 모바일에서 차트 왼쪽 위 가림 방지
+        "hide_legend": not show_legend,  # 🏷️ 기본은 숨김(심볼명·시고저종·지표 값이 모바일 차트를 가림) — 누르면 켜서 지표 이름 확인
         "hide_volume": True,             # 거래량 막대·'227.05K' 박스 숨김 → 모바일에서 캔들 아래쪽 가림 방지
         "withdateranges": True,
         # 지표 기본값 — 문자열 id("STD;SMA")로는 기간을 못 바꿔 9이평선에 고정되고,
         # {"id": ..., "inputs": {...}} 개체형만 기간이 먹는다(2026-12-03 위젯 실측).
         # studies_overrides 는 이 위젯에서 지표를 통째로 지워 버려 색·굵기 지정에 못 쓴다.
+        # 같은 이유로 지표 배열에 문자열을 하나라도 섞으면 그 뒤 지표가 통째로 빠지므로,
+        # RSI도 개체형({"id": "STD;RSI"})으로 넣는다 — 이 개체형만 노란 시그널선(RSI 14 SMA)까지 그린다.
         "studies": [
             {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # 20이평선(단기 추세·눌림 기준)
             {"id": "MASimple@tv-basicstudies", "inputs": {"length": 60}},   # 60이평선(중기 추세·역배열 저항)
             {"id": "VWAP@tv-basicstudies"},                                   # 당일 세션 VWAP(기관·알고리즘 기준선)
-            {"id": "RSI@tv-basicstudies"},                                    # RSI 14(기본값)
+            {"id": "STD;RSI"},                                                # RSI 14 + 노란 시그널선(RSI 14 SMA, 기본값)
         ],
         "support_host": "https://www.tradingview.com",
     }
@@ -1837,6 +1845,11 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0) -> str:
 def chart_reload_count() -> int:
     """실시간 차트를 다시 로드한 횟수 — 위젯 HTML에 실어 iframe을 새로 띄운다."""
     return int(st.session_state.get(CHART_RELOAD_KEY, 0))
+
+
+def chart_legend_on() -> bool:
+    """🏷️ 지표 이름·값 범례가 켜져 있는지(기본 꺼짐)."""
+    return bool(st.session_state.get(CHART_LEGEND_KEY, False))
 
 
 def refresh_live_chart() -> None:
@@ -1926,8 +1939,9 @@ def _render_gap_badge(active: str) -> None:
 
 
 def _render_live_chart() -> None:
-    """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바꾸고, 제목 옆 🔄로 배지·차트를 다시 띄웁니다."""
-    head_col, reload_col = st.columns([3.5, 1.0], vertical_alignment="center")
+    """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바꾸고, 제목 옆 🔄로 배지·차트를,
+    🏷️로 지표 이름·값 범례를 켜고 끕니다."""
+    head_col, reload_col, legend_col = st.columns([3.0, 0.85, 0.85], vertical_alignment="center")
     with head_col:
         md(
             '<div class="tv-head"><span class="tv-title">📈 실시간 차트</span>'
@@ -1935,6 +1949,10 @@ def _render_live_chart() -> None:
     with reload_col:
         if st.button("🔄", key=CHART_REFRESH_KEY, help=CHART_REFRESH_HELP):
             refresh_live_chart()
+    with legend_col:
+        if st.button("🏷️", key=CHART_LEGEND_BTN_KEY, help=CHART_LEGEND_HELP):
+            st.session_state[CHART_LEGEND_KEY] = not chart_legend_on()
+            st.rerun()
     choice = st.selectbox(
         "실시간 차트 심볼",
         options=list(TV_CHARTS),
@@ -1946,9 +1964,11 @@ def _render_live_chart() -> None:
              "비율(스프레드) 차트라 일봉만 열립니다.",
     )
     _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
-    _embed_html(tradingview_chart_html(TV_CHARTS[choice], chart_reload_count()), TV_HEIGHT)
+    _embed_html(tradingview_chart_html(TV_CHARTS[choice], chart_reload_count(), chart_legend_on()), TV_HEIGHT)
     md(
-        '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 20·60 이평선 + VWAP + RSI 기본 적용). '
+        '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 20·60 이평선 + VWAP + RSI 14(노란 시그널선 포함) 기본 적용). '
+        '이평선·VWAP은 트레이딩뷰가 색을 모두 파란색 계열로 고정해 두어 색만으로는 구분이 안 됩니다 — '
+        '왼쪽 위 <b>🏷️</b>를 누르면 차트에 <b>MA 20 · MA 60 · VWAP</b> 이름과 지금 값이 떠서 어느 선인지 확인할 수 있습니다. '
         '트레이딩뷰 앱에서 직접 비율 차트를 보시려면 검색창에 <b>US100/US30</b> 또는 '
         '<b>US500/US30</b>을 입력하세요.</div>')
 
