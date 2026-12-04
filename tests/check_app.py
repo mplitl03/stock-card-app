@@ -2798,10 +2798,25 @@ def test_widget_json_m15_unit() -> None:
     assert "lineLimit = 1" in src and "minimumScaleFactor" in src, "줄바꿈 방지가 없습니다"
     assert "refreshAfterDate" in src and "Script.setWidget" in src and "Script.complete()" in src
 
+    # 중간 위젯(2단) — 오른쪽 페어 괴리율은 위젯이 야후 차트를 직접 받아 계산한다
+    for label in ('"S&P/나스"', '"나스/다우"', '"S&P/다우"'):
+        assert label in src, f"한글 페어명이 없습니다: {label}"
+    assert 'PAIR_ROWS' in src and 'SPOT_SYMBOLS' in src and 'FUT_SYMBOLS' in src
+    assert '"^GSPC"' in src and '"^NDX"' in src and '"^DJI"' in src, "현물 지수 심볼이 없습니다"
+    assert "query1.finance.yahoo.com/v8/finance/chart/" in src, "야후 차트 조회가 없습니다"
+    assert "Promise.all" in src, "세 심볼 병렬 조회가 없습니다"
+    assert "function rsiWilder(" in src and "MA_WINDOW = 20" in src and "RSI_PERIOD = 14" in src
+    assert "GAP_LOW = -1.0" in src and "GAP_HIGH = 1.0" in src, "눌림·과열 기준선이 없습니다"
+    assert "RSI_LOW = 35" in src and "RSI_HIGH = 65" in src, "RSI 강조 기준이 없습니다"
+    assert "usRegularSession" in src and "spotFresh" in src, "본장 현물 자동 전환이 없습니다"
+    assert "시세 대기" in src, "네트워크 실패 문구가 없습니다"
+    assert "w.presentMedium()" in src and "presentSmall" not in src, "미리보기는 medium"
 
-# Scriptable API 목 — 위젯 스크립트를 실제로 돌려 트리(행·칸 폭·색)를 확인한다
+
+# Scriptable API 목 — 위젯 스크립트를 실제로 돌려 트리(행·칸 폭·색·글자)를 확인한다
 WIDGET_SHIM = r"""
 var __W = null;
+var __REQS = [];
 class Size { constructor(w, h) { this.width = w; this.height = h; } }
 class Color {
   constructor(hex, alpha) { this.hex = String(hex); this.alpha = alpha === undefined ? 1 : alpha; }
@@ -2814,6 +2829,7 @@ class Font {
   static mediumSystemFont(s) { return new Font(s, "medium", false); }
   static semiboldSystemFont(s) { return new Font(s, "semibold", false); }
   static boldSystemFont(s) { return new Font(s, "bold", false); }
+  static heavySystemFont(s) { return new Font(s, "heavy", false); }
   static regularMonospacedSystemFont(s) { return new Font(s, "regular", true); }
   static mediumMonospacedSystemFont(s) { return new Font(s, "medium", true); }
   static semiboldMonospacedSystemFont(s) { return new Font(s, "semibold", true); }
@@ -2826,6 +2842,7 @@ class Node {
     this.center = false; this.dir = kind === "widget" ? "v" : "h"; this._size = null;
     this.bg = null; this.grad = null; this.cornerRadius = 0; this.borderWidth = 0; this.border = null;
     this.text = null; this.font = null; this.tc = null; this.lineLimit = 0; this.scale = 1;
+    this.align = kind === "text" ? "left" : null;
   }
   get backgroundColor() { return this.bg; } set backgroundColor(v) { this.bg = v; }
   get backgroundGradient() { return this.grad; } set backgroundGradient(v) { this.grad = v; }
@@ -2836,10 +2853,14 @@ class Node {
   centerAlignContent() { this.center = true; }
   layoutHorizontally() { this.dir = "h"; }
   layoutVertically() { this.dir = "v"; }
+  centerAlignText() { this.align = "center"; }
+  leftAlignText() { this.align = "left"; }
+  rightAlignText() { this.align = "right"; }
   addStack() { const n = new Node("stack"); this.children.push(n); return n; }
   addText(s) {
     const n = new Node("text");
     n.text = String(s); n.font = Font.systemFont(12); n.tc = new Color("#ffffff");
+    n.align = this.dir === "v" ? "left" : "center";
     this.children.push(n); return n;
   }
   addSpacer(len) {
@@ -2851,18 +2872,30 @@ class Node {
 }
 class ListWidget extends Node { constructor() { super("widget"); this.dir = "v"; } }
 class Request {
-  constructor(url) { this.url = url; this.timeoutInterval = 0; }
-  async loadJSON() { return __DATA; }
+  constructor(url) { this.url = url; this.timeoutInterval = 0; this.headers = {}; }
+  async loadJSON() {
+    const m = String(this.url).match(/\/chart\/([^?]+)/);
+    if (m) {
+      __REQS.push(this.url);
+      const sym = decodeURIComponent(m[1]);
+      if (!Object.prototype.hasOwnProperty.call(__CHARTS, sym)) throw new Error("no data " + sym);
+      return __CHARTS[sym];
+    }
+    return __DATA;
+  }
 }
 var Script = { setWidget(w) { __W = w; }, complete() {} };
 var config = { widgetFamily: __FAMILY, runsInWidget: true };
 var __DATA = __PAYLOAD;
+var __CHARTS = __CHARTS_JSON;
+if (__NOW_MS) { Date.now = function () { return __NOW_MS; }; }
 function flat(n, out) {
   out.push({
     kind: n.kind, dir: n.dir, w: n.size ? n.size.width : 0, h: n.size ? n.size.height : 0,
     pad: n.pad, bg: n.bg ? n.bg.hex : null, alpha: n.bg ? n.bg.alpha : null,
     grad: n.grad ? n.grad.colors.map((c) => c.hex) : null,
     radius: n.cornerRadius, text: n.text, color: n.tc ? n.tc.hex : null,
+    f: n.font ? n.font.size : null, align: n.align,
   });
   for (const c of n.children) flat(c, out);
   return out;
@@ -2870,8 +2903,84 @@ function flat(n, out) {
 """
 
 
+# ── 중간 위젯 검증용 가짜 일봉 (결정적 · 눌림/과열/중립 세 자리를 모두 만든다) ──
+def _widget_pair_arrays() -> dict:
+    """지수 세 개의 종가 64개 — 페어 세 쌍이 눌림·과열·중립에 하나씩 걸리게 만든다."""
+    import math
+
+    n = 64
+
+    def ratio(kick: float, amp: float) -> list:
+        out = []
+        for i in range(n):
+            v = 1 + amp * math.sin(i * 1.3)
+            if i >= n - 5:
+                v += kick * (i - (n - 5) + 1) / 5
+            out.append(v)
+        return out
+
+    q = ratio(0.018, 0.0015)     # 나스/다우 — 끝에서 +1.5% 튀어 과열·RSI 높음
+    s = ratio(-0.004, 0.0012)    # S&P/다우 — 끝에서 -0.3% 내려 중립
+    ym = [round(47000 * (1 + 0.004 * math.sin(i * 0.7)), 2) for i in range(n)]
+    nq = [round(y * r, 2) for y, r in zip(ym, q)]
+    sp = [round(y * r, 2) for y, r in zip(ym, s)]
+    return {"^GSPC": sp, "^NDX": nq, "^DJI": ym, "ES=F": sp, "NQ=F": nq, "YM=F": ym}
+
+
+def _widget_chart(closes: list, market_time: int, start: int = 1764000000) -> dict:
+    """야후 chart 응답 모양 — 일봉 64개 + meta.regularMarketTime."""
+    times = [start + i * 86400 for i in range(len(closes))]
+    return {
+        "chart": {
+            "result": [{
+                "meta": {
+                    "symbol": "MOCK",
+                    "regularMarketTime": market_time,
+                    "currentTradingPeriod": {
+                        "regular": {"start": market_time - 3600, "end": market_time + 3600},
+                    },
+                },
+                "timestamp": times,
+                "indicators": {"quote": [{"close": list(closes)}]},
+            }],
+            "error": None,
+        }
+    }
+
+
+def _wilder_rsi(values: list, period: int = 14) -> float:
+    """futures_pair._rsi_wilder와 같은 식 — 위젯 계산과 대조한다."""
+    gains = [max(values[i] - values[i - 1], 0.0) for i in range(1, period + 1)]
+    losses = [max(values[i - 1] - values[i], 0.0) for i in range(1, period + 1)]
+    avg_gain = sum(gains) / period
+    avg_loss = sum(losses) / period
+    for i in range(period + 1, len(values)):
+        diff = values[i] - values[i - 1]
+        avg_gain = (avg_gain * (period - 1) + max(diff, 0.0)) / period
+        avg_loss = (avg_loss * (period - 1) + max(-diff, 0.0)) / period
+    if avg_loss <= 0:
+        return 100.0 if avg_gain > 0 else 50.0
+    return 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+
+
+def _pair_expected(base: list, quote: list) -> tuple:
+    """20일선 괴리율·Wilder RSI(14)·상태·강조 여부 (futures_pair 기준)."""
+    ratio = [a / b for a, b in zip(base, quote)]
+    ma20 = sum(ratio[-20:]) / 20
+    gap = (ratio[-1] / ma20 - 1) * 100
+    rsi = _wilder_rsi(ratio)
+    if gap <= -1.0:
+        state = "눌림"
+    elif gap >= 1.0:
+        state = "과열"
+    else:
+        state = "중립"
+    hot = (state == "눌림" and rsi <= 35) or (state == "과열" and rsi >= 65)
+    return gap, rsi, state, hot
+
+
 def test_widget_script_runs() -> None:
-    """📱 위젯 스크립트 실행 검증 — small 4행·medium 6행, 가격 유무, 칸 폭 고정, 틴트 색·알파."""
+    """📱 위젯 스크립트 실행 — small 그대로, medium은 2단(지수 4줄 + 페어 3장)."""
     try:
         import quickjs
     except ImportError:
@@ -2879,54 +2988,142 @@ def test_widget_script_runs() -> None:
         return
 
     import json as _json
+    import urllib.parse
+    from datetime import datetime, timezone
 
     src = (ROOT / "widget_scriptable.js").read_text(encoding="utf-8")
     payload = (ROOT / "data" / "trend_widget.json").read_text(encoding="utf-8")
     data = _json.loads(payload)
-    names = {i["name"] for i in data["items"]}
     short = {"나스닥100": "나스닥", "S&P500": "S&P", "코스피200": "K200"}
 
-    def run(family: str):
+    def run(family: str, charts=None, now_ms=None):
         ctx = quickjs.Context()
         ctx.set_time_limit(30)
-        ctx.eval(WIDGET_SHIM.replace("__PAYLOAD", payload).replace("__FAMILY", _json.dumps(family)))
+        init = (
+            WIDGET_SHIM.replace("__PAYLOAD", payload)
+            .replace("__CHARTS_JSON", _json.dumps(charts or {}, ensure_ascii=False))
+            .replace("__FAMILY", _json.dumps(family))
+            .replace("__NOW_MS", str(int(now_ms)) if now_ms else "null")
+        )
+        ctx.eval(init)
         ctx.eval("(async () => {\n" + src + "\n})();")
-        for _ in range(30):
+        for _ in range(80):
             ctx.execute_pending_job()
-        return _json.loads(ctx.eval("JSON.stringify(flat(__W, []))"))
+        nodes = _json.loads(ctx.eval("JSON.stringify(flat(__W, []))"))
+        reqs = [urllib.parse.unquote(r) for r in _json.loads(ctx.eval("JSON.stringify(__REQS)"))]
+        return nodes, reqs
 
-    tint = {"#F04452", "#3182F6", "#334155", "#1E293B"}
-    for family, rows, badge_w in (("small", 4, 28), ("medium", 6, 30)):
-        nodes = run(family)
-        assert nodes[0]["grad"] == ["#0A0E17", "#121926"], nodes[0]
-        want = names if family != "small" else {short.get(n, n) for n in names}
-        shown = [n["text"] for n in nodes if n["kind"] == "text" and n["text"] in want]
-        assert len(shown) == rows, (family, shown)
-        badges = [n for n in nodes if n["kind"] == "stack" and n["bg"] in tint and n["h"] > 1]
-        assert len(badges) == rows * 3, (family, len(badges))
-        assert {n["w"] for n in badges} == {badge_w}, (family, {n["w"] for n in badges})
-        assert {n["h"] for n in badges} == {18 if family == "small" else 14}, family
-        labels = {n["text"] for n in nodes if n["kind"] == "text" and n["text"] in {"▲4", "▲3", "▼3", "▼4", "—", "-"}}
-        assert labels, family
-        assert all(n["radius"] > 0 for n in badges), "캡슐 모서리가 없습니다"
-        texts = [n["text"] for n in nodes if n["kind"] == "text"]
-        assert ("5,241.55" in texts) == (family != "small"), family
-        assert ("-5.01%" in texts) == (family != "small"), family
+    def texts(nodes):
+        return [n["text"] for n in nodes if n["kind"] == "text"]
 
-    nodes = run("medium")
-    by_label = {}
-    for n in nodes:
-        if n["kind"] == "text" and n["text"] in {"▲4", "▲3", "▼3", "▼4", "—", "-"}:
-            by_label.setdefault(n["text"], set()).add(n["color"])
-    assert by_label["▼4"] == {"#4DA1FF"} and by_label["▼3"] == {"#7AB3FF"}, by_label
-    assert "▲3" in by_label and by_label["▲3"] == {"#FF8A93"}, by_label
-    alphas = {}
-    for n in nodes:
-        if n["kind"] == "stack" and n["bg"] in tint and n["h"] > 1:
-            alphas.setdefault(n["bg"], set()).add(n["alpha"])
-    assert alphas["#3182F6"] == {0.14, 0.28}, alphas
-    # 지금 데이터엔 롱3(▲3)만 있어 레드 알파는 0.14 — 롱4(0.26)는 정적 검사에서 막는다
-    assert alphas["#F04452"] == {0.14}, alphas
+    def caps(nodes, w, h):
+        return [n for n in nodes if n["kind"] == "stack" and n["w"] == w and n["h"] == h]
+
+    # ── small: 4행·배지 30×21·가격 없음 (기존 큰 글씨 버전 유지) ──
+    nodes, reqs = run("small")
+    assert reqs == [], reqs
+    assert nodes[0]["grad"] == ["#0A0E17", "#121926"], nodes[0]
+    shown = [t for t in texts(nodes) if t in {short.get(i["name"], i["name"]) for i in data["items"]}]
+    assert len(shown) == 4, shown
+    badges = caps(nodes, 30, 21)
+    assert len(badges) == 12, len(badges)
+    assert all(n["radius"] > 0 for n in badges), "캡슐 모서리가 없습니다"
+    assert not any(t.endswith("%") and t[0].isdigit() for t in texts(nodes)), "small엔 가격이 없습니다"
+    assert {n["f"] for n in nodes if n["kind"] == "text" and n["text"] in {"지수 추세"}} == {12.5}
+
+    # ── medium: 2단 대시보드 ──
+    arr = _widget_pair_arrays()
+    now = datetime(2026, 12, 3, 15, 0, tzinfo=timezone.utc)     # 목 10:00 ET = 본장
+    now_ms = int(now.timestamp() * 1000)
+    fresh = int(now.timestamp()) - 60
+    live_charts = {sym: _widget_chart(arr[sym], fresh) for sym in arr}
+
+    med, reqs = run("medium", live_charts, now_ms=now_ms)
+    assert med[0]["grad"] == ["#0A0E17", "#121926"], med[0]
+    t = texts(med)
+    assert "지수 추세" in t and "페어 괴리율" in t, t[:6]
+
+    # 왼쪽 패널 — 코스피·S&P·나스닥·다우 4행 + 주·일·15 배지 3칸 × 4행
+    for name in ("코스피", "S&P", "나스닥", "다우"):
+        assert name in t, (name, t)
+    assert "코스닥" not in t and "코스피200" not in t, "medium 왼쪽은 네 지수만"
+    assert len(caps(med, 27, 17)) == 12, len(caps(med, 27, 17))
+    assert "주" in t and "일" in t and "15" in t
+
+    # 가운데 1pt 세로 구분선
+    lines = [n for n in med if n["kind"] == "stack" and n["bg"] == "#1E293B" and n["w"] == 1]
+    assert lines and lines[0]["h"] == 120, lines
+
+    # 오른쪽 패널 — 카드 3장(높이 35) + 한글 페어명
+    cards = [n for n in med if n["kind"] == "stack" and n["bg"] == "#141C29"]
+    assert len(cards) == 3 and {c["h"] for c in cards} == {35}, cards
+    labels = ("S&P/나스", "나스/다우", "S&P/다우")
+    assert all(lb in t for lb in labels), t
+    assert "ES/NQ" not in " ".join(t) and "NQ/YM" not in " ".join(t), "영문 티커 표기가 남았습니다"
+
+    # 위젯이 직접 계산한 괴리율·RSI가 파이썬 기준식과 같은지
+    pairs = {"S&P/나스": ("^GSPC", "^NDX"), "나스/다우": ("^NDX", "^DJI"),
+             "S&P/다우": ("^GSPC", "^DJI")}
+    expects = {lb: _pair_expected(arr[a], arr[b]) for lb, (a, b) in pairs.items()}
+    for lb, (gap, rsi, state, _hot) in expects.items():
+        gap_text = f"{gap:+.2f}%"
+        assert gap_text in t, (lb, gap_text, [x for x in t if x.endswith("%")])
+    rsi_texts = [x for x in t if x.startswith("RSI ")]
+    assert len(rsi_texts) == 3, rsi_texts
+    for got, (gap, rsi, state, hot) in zip(rsi_texts, expects.values()):
+        assert abs(float(got.split()[1]) - rsi) < 0.06, (got, rsi)
+    states = [x for x in t if x in {"눌림", "과열", "중립"}]
+    assert states == [v[2] for v in expects.values()], (states, expects)
+    assert [s for s in states] == ["눌림", "과열", "중립"], states
+
+    # 상태 캡슐 색·알파(강조) — 눌림 블루·과열 레드·중립 그레이
+    pair_caps = caps(med, 32, 19)
+    assert len(pair_caps) == 3, pair_caps
+    wants = []
+    for _gap, _rsi, state, hot in expects.values():
+        wants.append(({"눌림": ("#3182F6", 0.36), "과열": ("#F04452", 0.36),
+                       "중립": ("#334155", 0.35)}[state]))
+    for cap, (bg, alpha) in zip(pair_caps, wants):
+        assert cap["bg"] == bg and abs(cap["alpha"] - alpha) < 1e-6, (cap["bg"], cap["alpha"], bg, alpha)
+    fg = {n["text"]: n["color"] for n in med if n["kind"] == "text" and n["text"] in {"눌림", "과열", "중립"}}
+    assert fg["눌림"] == "#7AB3FF" and fg["과열"] == "#FF8A93" and fg["중립"] == "#94A3B8", fg
+
+    # 글씨 크기 — 괴리율 16pt 굵은 mono, 페어명 12pt, 상태 9.5pt
+    gap_nodes = [n for n in med if n["kind"] == "text" and n["text"].endswith("%")]
+    assert {n["f"] for n in gap_nodes} == {16}, {n["f"] for n in gap_nodes}
+    name_nodes = [n for n in med if n["kind"] == "text" and n["text"] in labels]
+    assert {n["f"] for n in name_nodes} == {12}, name_nodes
+    assert {n["f"] for n in med if n["kind"] == "text" and n["text"] == "눌림"} == {9.5}
+
+    # 본장 실시간 표시 + 현물 세 심볼만 조회
+    assert any(x.startswith("● 실시간 ") for x in t), t
+    assert sorted(r.rsplit("/", 1)[-1].split("?")[0] for r in reqs) == ["^DJI", "^GSPC", "^NDX"], reqs
+
+    # ── 장외(토요일)엔 선물 세 개 ──
+    weekend = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    fut_charts = {sym: _widget_chart(arr[sym], int(weekend.timestamp()) - 600) for sym in arr}
+    med2, reqs2 = run("medium", fut_charts, now_ms=int(weekend.timestamp() * 1000))
+    assert sorted(r.rsplit("/", 1)[-1].split("?")[0] for r in reqs2) == ["ES=F", "NQ=F", "YM=F"], reqs2
+    assert any(x.startswith("● 선물 ") for x in texts(med2)), texts(med2)
+    # 장외에도 계산은 같다
+    assert f"{expects['S&P/나스'][0]:+.2f}%" in texts(med2)
+
+    # ── 본장인데 현물 시세가 낡으면 선물로 fallback ──
+    stale = {sym: _widget_chart(arr[sym], int(now.timestamp()) - 3600) for sym in arr}
+    med3, reqs3 = run("medium", stale, now_ms=now_ms)
+    assert len(reqs3) == 6, reqs3
+    assert any("ES=F" in r for r in reqs3), reqs3
+    assert any(x.startswith("● 선물 ") for x in texts(med3)), texts(med3)
+
+    # ── 시세 실패: 오른쪽 패널에 '시세 대기', 왼쪽은 그대로 ──
+    med4, reqs4 = run("medium", {}, now_ms=now_ms)
+    t4 = texts(med4)
+    assert "시세 대기" in t4 and "페어 괴리율" in t4, t4
+    assert len([x for x in t4 if x in {"코스피", "S&P", "나스닥", "다우"}]) == 4, t4
+    assert len(caps(med4, 32, 19)) == 0, "시세가 없으면 페어 카드를 그리지 않는다"
+
+    # ── 가운데 위젯 쓰는 사용자: 앱에서 실행하면 medium 미리보기 ──
+    assert "w.presentMedium()" in src and "presentSmall" not in src, "Scriptable 미리보기는 medium"
 
 
 def main() -> int:
