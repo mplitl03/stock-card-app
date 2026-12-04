@@ -83,7 +83,7 @@ function layoutFor(family) {
       pad: [8, 8, 8, 8],
       title: 12.5, time: 9.5,
       headFont: 10, headH: 12, headGapBefore: 3, headGapAfter: 3,
-      rowH: 23, rowGap: 3, name: 12.5,
+      rowH: 23, rowGap: 3, name: 12.5, nameW: 40,
       cellW: 32, cellGap: 2, badgeW: 30, badgeH: 21, badgeFont: 11, badgeRadius: 5,
       showPrice: false, divider: false, maxRows: 4,
       priceW: 0, chgW: 0, price: 10, chg: 10,
@@ -105,7 +105,7 @@ function layoutFor(family) {
 const MED_LEFT = {
   title: 13, time: 8.5,
   headFont: 9.5, headH: 11, headGapBefore: 5, headGapAfter: 3,
-  rowH: 24, rowGap: 1.5, name: 12.5,
+  rowH: 24, rowGap: 1.5, name: 12.5, nameW: 45,
   cellW: 27, cellGap: 2, badgeW: 27, badgeH: 17, badgeFont: 9, badgeRadius: 5,
 };
 
@@ -162,6 +162,19 @@ function addHeadCell(row, label, L) {
   t.textColor = new Color(C.faint);
   t.lineLimit = 1;
   closeCell(cell);
+}
+
+// 왼쪽 이름 칸 — 폭을 고정해 아래 배지 칸(주·일·15)의 시작 위치를 모든 줄에서 같게 맞춘다.
+function addNameCell(row, label, L) {
+  const cell = row.addStack();
+  cell.size = new Size(L.nameW, L.rowH);
+  cell.centerAlignContent();
+  const t = cell.addText(label);
+  t.font = Font.semiboldSystemFont(L.name);
+  t.textColor = new Color(C.text);
+  t.lineLimit = 1;
+  t.minimumScaleFactor = 0.7;
+  t.leftAlignText();
 }
 
 function addBadgeCell(row, verdict, score, preset, L) {
@@ -441,13 +454,17 @@ async function buildList(widget, family, data) {
     const row = widget.addStack();
     row.centerAlignContent();
 
-    const name = row.addText(isSmall ? (SHORT_NAMES[item.name] || item.name) : item.name);
-    name.font = Font.semiboldSystemFont(L.name);
-    name.textColor = new Color(C.text);
-    name.lineLimit = 1;
-    name.minimumScaleFactor = 0.75;
-
-    row.addSpacer();
+    if (isSmall) {
+      addNameCell(row, SHORT_NAMES[item.name] || item.name, L);
+      row.addSpacer();
+    } else {
+      const name = row.addText(item.name);
+      name.font = Font.semiboldSystemFont(L.name);
+      name.textColor = new Color(C.text);
+      name.lineLimit = 1;
+      name.minimumScaleFactor = 0.75;
+      row.addSpacer();
+    }
 
     if (L.showPrice) {
       // 현재가는 오른쪽 정렬 — 앞 스페이서가 남는 폭을 모두 가져간다
@@ -469,7 +486,7 @@ async function buildList(widget, family, data) {
 
       row.addSpacer(10);
     } else {
-      row.addSpacer(2);
+      row.addSpacer();
     }
 
     addBadgeCell(row, item.weekly, item.weekly_score, item.weekly_strength, L);
@@ -547,13 +564,8 @@ function buildTrendPanel(panel, data) {
     const row = panel.addStack();
     row.centerAlignContent();
 
-    const name = row.addText(SHORT_NAMES[item.name] || item.name);
-    name.font = Font.semiboldSystemFont(L.name);
-    name.textColor = new Color(C.text);
-    name.lineLimit = 1;
-    name.minimumScaleFactor = 0.7;
-
-    row.addSpacer(4);
+    addNameCell(row, SHORT_NAMES[item.name] || item.name, L);
+    row.addSpacer();
 
     addBadgeCell(row, item.weekly, item.weekly_score, item.weekly_strength, L);
     row.addSpacer(L.cellGap);
