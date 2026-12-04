@@ -631,11 +631,11 @@ STRENGTH_STRONG_SHORT = TrendStrength("strong_short", "강한 숏", "숏4", 4, "
 STRENGTH_EMOJI: Dict[str, str] = {"strong_long": "🔥", "strong_short": "❄️"}
 
 STRENGTH_TAIL: Dict[str, str] = {
-    "strong_long": "상승 추세 · 추세 추종 우위",
+    "strong_long": "상승 추세",
     "long": "상승 우위",
     "neutral": "전환 대기 (관망)",
     "short": "하락 우위",
-    "strong_short": "하락 추세 · 반등은 매도 기회",
+    "strong_short": "하락 추세",
     "none": "판정할 지표 없음",
 }
 
@@ -643,8 +643,8 @@ STRENGTH_TAIL: Dict[str, str] = {
 def headline_for(long: int, total: int) -> str:
     """점수 → 판정 카드 제목.
 
-    예: 4/4 → '📈🔥 강한 롱 (4/4) — 상승 추세 · 추세 추종 우위',
-        3/4 → '📈 롱 (3/4) — 상승 우위', 0/4 → '📉❄️ 강한 숏 (0/4) — …'.
+    예: 4/4 → '📈🔥 강한 롱 (4/4) — 상승 추세',
+        3/4 → '📈 롱 (3/4) — 상승 우위', 0/4 → '📉❄️ 강한 숏 (0/4) — 하락 추세'.
     """
     s = strength_of(long, total)
     emoji = {"long": LONG_EMOJI, "short": SHORT_EMOJI,
