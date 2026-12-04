@@ -219,13 +219,18 @@ def _session() -> requests.Session:
     return sess
 
 
-def _cache_get(key: str) -> Any:
+def _cache_get(key: str, max_age: Optional[float] = None) -> Any:
+    """캐시에서 꺼낸다. max_age(초)를 주면 그보다 오래된 값은 없는 것으로 본다.
+
+    기본은 CACHE_TTL(120초)이고, 1분마다 갱신하는 실시간 차트 배지처럼 더 짧은
+    신선도가 필요한 쪽은 max_age로 창을 좁혀 쓴다.
+    """
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
     if hit is None:
         return None
     stamp, value = hit
-    if time.time() - stamp > CACHE_TTL:
+    if time.time() - stamp > (CACHE_TTL if max_age is None else max_age):
         return None
     return value
 
@@ -233,6 +238,19 @@ def _cache_get(key: str) -> Any:
 def _cache_put(key: str, value: Any) -> None:
     with _CACHE_LOCK:
         _CACHE[key] = (time.time(), value)
+
+
+_KEY_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _key_lock(key: str) -> threading.Lock:
+    """키 하나에 대한 잠금 — 같은 시세를 여러 스레드·세션이 동시에 부를 때
+    한 번만 네트워크로 나가고 나머지는 방금 받은 값을 쓰게 한다."""
+    with _CACHE_LOCK:
+        lock = _KEY_LOCKS.get(key)
+        if lock is None:
+            lock = _KEY_LOCKS[key] = threading.Lock()
+        return lock
 
 
 def clear_cache() -> None:
@@ -339,12 +357,30 @@ def fetch_kr_daily(code: str, count: int = 140) -> List[Bar]:
     return bars
 
 
-def fetch_yahoo_daily(symbol: str, range_: str = "1y") -> List[Bar]:
-    """Yahoo Finance chart API로 일봉을 가져온다."""
+def fetch_yahoo_daily(symbol: str, range_: str = "1y",
+                      max_age: Optional[float] = None) -> List[Bar]:
+    """Yahoo Finance chart API로 일봉을 가져온다.
+
+    max_age(초)를 주면 그 시간 안에 받아 둔 캐시만 재사용한다 — 실시간 차트 위
+    괴리율·RSI 배지처럼 1분마다 새 시세가 필요한 곳이 기본 120초 캐시에 막히지
+    않게 하려고 열어 둔 창이다. 캐시가 비었으면 키별 잠금으로 한 번만 조회한다.
+    """
     cache_key = f"yahoo-daily:{symbol}:{range_}"
-    cached = _cache_get(cache_key)
+    cached = _cache_get(cache_key, max_age)
     if cached is not None:
         return list(cached)
+    with _key_lock(cache_key):
+        cached = _cache_get(cache_key, max_age)
+        if cached is not None:
+            return list(cached)
+        bars = _fetch_yahoo_daily_uncached(symbol, range_)
+        if bars:
+            _cache_put(cache_key, list(bars))
+        return bars
+
+
+def _fetch_yahoo_daily_uncached(symbol: str, range_: str) -> List[Bar]:
+    """캐시를 보지 않고 Yahoo Finance에서 일봉을 받아 온다(캐시 저장은 호출부)."""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(symbol)}"
     resp = _get(url, {"range": range_, "interval": "1d", "includePrePost": "false"})
     payload = resp.json()
@@ -378,8 +414,6 @@ def fetch_yahoo_daily(symbol: str, range_: str = "1y") -> List[Bar]:
         d = datetime.fromtimestamp(int(ts), tz=timezone.utc).date()
         bars.append(Bar(d, float(o), float(h), float(l), float(c), float(v or 0)))
     bars.sort(key=lambda b: b.date)
-    if bars:
-        _cache_put(cache_key, list(bars))
     return bars
 
 

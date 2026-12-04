@@ -56,6 +56,11 @@ RSI_HIGH = 62.0
 # 배지에 쓰는 자리 이름
 BADGE_STATES = {"low": "눌림", "high": "과열", "neutral": "중립"}
 
+# 차트 위 배지(1분 자동 갱신)가 믿는 일봉 캐시 시간(초).
+# 갱신 주기 60초보다 짧아야 매번 새 시세를 받아 온다. data_fetcher 기본 캐시(120초)를
+# 그대로 두면 1분마다 다시 계산해도 같은 값이 나온다(2026-12-05 사용자 지적).
+PAIR_BADGE_CACHE_SECONDS = 50
+
 SPREAD_NOTE = "지표 참고용이며 스프레드 손절선·증거금 확인 필수"
 SESSION_NOTE = (
     "아시아장(09시 전후)은 호가 얇음 주의 · 주요 변동은 유럽장 개장(16~17시 KST) 및 "
@@ -239,13 +244,18 @@ class PairSnapshot:
 # --------------------------------------------------------------------------
 # 조회
 # --------------------------------------------------------------------------
-def fetch_contract_bars(ticker: str, period: str = "1y") -> List[Bar]:
-    """계약의 일봉을 가져온다(1년 -> 2년 순으로 재시도, 최소 60봉)."""
+def fetch_contract_bars(ticker: str, period: str = "1y",
+                        max_age: Optional[float] = None) -> List[Bar]:
+    """계약의 일봉을 가져온다(1년 -> 2년 순으로 재시도, 최소 60봉).
+
+    max_age(초)는 캐시를 믿을 시간 — 차트 위 배지는 1분마다 새 값이 필요해
+    짧은 창(PAIR_BADGE_CACHE_SECONDS)을 넘긴다.
+    """
     attempts: List[str] = []
     ranges = [period] + (["2y"] if period != "2y" else [])
     for span in ranges:
         try:
-            bars = fetch_yahoo_daily(ticker, span)
+            bars = fetch_yahoo_daily(ticker, span, max_age=max_age)
         except Exception as exc:  # noqa: BLE001
             attempts.append(f"{span} 실패({exc.__class__.__name__})")
             continue
@@ -509,15 +519,18 @@ def compute_spread_stat(base: str, quote: str,
     )
 
 
-def compute_pair_badges() -> PairBadges:
+def compute_pair_badges(max_age: Optional[float] = None) -> PairBadges:
     """차트 위 배지용 요약 — 세 페어의 20일선 괴리율·RSI만 계산한다(차트 PNG 없음).
 
     배지는 페어 라벨(NQ/YM · ES/YM · ES/NQ)을 키로 담는다(기준 코드는 MES가 겹친다).
+    max_age를 주면 그 시간 안의 일봉 캐시만 쓴다 — 1분 자동 갱신 배지는
+    PAIR_BADGE_CACHE_SECONDS를 넘겨 매번 새 시세를 받되, 바로 옆 세션·클릭에는
+    같은 조회를 나눠 쓴다.
     """
     tickers = sorted({c.ticker for c in CONTRACTS.values()})
     bars_by_ticker: Dict[str, List[Bar]] = {}
     for ticker in tickers:
-        bars_by_ticker[ticker] = fetch_contract_bars(ticker)
+        bars_by_ticker[ticker] = fetch_contract_bars(ticker, max_age=max_age)
 
     badges: Dict[str, PairBadge] = {}
     asof = max(bars[-1].date for bars in bars_by_ticker.values())

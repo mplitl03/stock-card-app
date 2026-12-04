@@ -19,7 +19,7 @@
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
                        각 후보의 📊 상세 분석을 누르면 탭 1과 같은 전체 분석
                        (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
-탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·20/60 이평선+RSI · 제목 오른쪽 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
+탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·20/60 이평선+RSI · 제목 오른쪽 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지(1분마다 저절로 다시 계산),
                        MNQ·MES·MYM의 명목가치·변동성·일중폭
                        기준 계약 비율, 스프레드(NQ/YM·ES/YM·ES/NQ) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 탭 5(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
@@ -48,7 +48,13 @@ from company_dashboard import (
 from data_fetcher import DataError, clear_cache as clear_fetch_cache, get_stock, search_suggestions
 from html_util import clean_html
 from refresh_util import clear_caches, kst_hm, kst_stamp
-from futures_pair import SESSION_NOTE, SPREAD_NOTE, compute_pair_badges, compute_pair_snapshot
+from futures_pair import (
+    PAIR_BADGE_CACHE_SECONDS,
+    SESSION_NOTE,
+    SPREAD_NOTE,
+    compute_pair_badges,
+    compute_pair_snapshot,
+)
 from market_map import (
     QUADRANTS,
     MarketMapError,
@@ -134,6 +140,10 @@ def md(html: str) -> None:
 EXAMPLES = ["삼성전자", "NVDA", "AAPL", "현대차", "S&P 500", "나스닥"]
 SCREEN_CACHE_SECONDS = 300   # 검색 결과를 이 시간 동안 재사용(같은 풀 반복 클릭 시 즉시)
 PAIR_CACHE_SECONDS = 300     # 마이크로 선물 페어 계산도 5분 재사용
+
+# ---- 차트 위 괴리율·RSI 배지의 자동 갱신 ----
+BADGE_REFRESH_SECONDS = 60   # 배지 블록만 다시 계산하는 주기(fragment run_every)
+BADGE_CACHE_SECONDS = 55     # 배지 요약 캐시 — 갱신 주기보다 짧아 매번 새 값이 나온다
 
 # ---- 트레이딩뷰 실시간 차트 위젯 ----
 TV_EMBED_SRC = "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js"
@@ -761,10 +771,15 @@ def load_pair_snapshot():
     return compute_pair_snapshot()
 
 
-@st.cache_data(ttl=PAIR_CACHE_SECONDS, show_spinner=False)
+@st.cache_data(ttl=BADGE_CACHE_SECONDS, show_spinner=False)
 def load_pair_badges():
-    """차트 위 배지용 — 세 페어(NQ/YM·ES/YM·ES/NQ)의 20일선 괴리율·RSI만 계산한다."""
-    return compute_pair_badges()
+    """차트 위 배지용 — 세 페어(NQ/YM·ES/YM·ES/NQ)의 20일선 괴리율·RSI만 계산한다.
+
+    1분마다 fragment가 다시 부르므로 결과는 BADGE_CACHE_SECONDS(55초)만 재사용하고,
+    일봉도 PAIR_BADGE_CACHE_SECONDS(50초) 안에 받아 둔 것만 믿는다 — 그래야 1분마다
+    실제로 새 시세로 다시 계산한다(동시에 여러 세션이 불러도 조회는 한 번만 나간다).
+    """
+    return compute_pair_badges(max_age=PAIR_BADGE_CACHE_SECONDS)
 
 
 @st.cache_data(ttl=SD_CACHE_SECONDS, max_entries=80, show_spinner=False)
@@ -1980,13 +1995,16 @@ def chart_legend_on() -> bool:
 def refresh_live_chart() -> None:
     """실시간 차트 제목 옆 🔄 — 배지·선물 시세 캐시를 비우고 차트 위젯까지 다시 띄운다.
 
-    전체 새로고침(`refresh_data`)과 같은 캐시 비우기를 쓰되, 탭에서 이미 계산해 둔
-    계약 비율·스프레드 결과(`fp_state`)는 그대로 둔다 — 차트와 그 위 배지만 가볍게
-    새로 본다. 배지 시세 조회가 실패해 재시도 쿨다운이 걸렸어도 같이 풀어 준다.
+    배지는 1분마다 저절로 갱신되지만(→ `_render_gap_badge`), 기다리지 않고 지금
+    값을 보고 싶을 때 누른다. 배지 요약 캐시와 시세 캐시를 함께 비워 바로 새 값을
+    계산하게 하되, 탭에서 이미 계산해 둔 계약 비율·스프레드 결과(`fp_state`)는
+    그대로 둔다 — 차트와 그 위 배지만 가볍게 새로 본다. 배지 시세 조회가 실패해
+    재시도 쿨다운이 걸렸어도 같이 풀어 준다.
     """
     st.session_state.pop("fp_badge_failed_at", None)
     st.session_state[CHART_RELOAD_KEY] = chart_reload_count() + 1
     st.cache_data.clear()
+    load_pair_badges.clear()
     clear_caches(clear_fetch_cache, cd.clear_cache)
     st.session_state[STAMP_KEY] = kst_stamp()
     st.rerun()
@@ -2044,24 +2062,28 @@ def _gap_badges_html(data, active: str) -> str:
     return f'<div class="fp-gap">{chips}</div>'
 
 
+@st.fragment(run_every=BADGE_REFRESH_SECONDS)
 def _render_gap_badge(active: str) -> None:
-    """실시간 차트 바로 위의 20일선 괴리율·RSI 배지.
+    """실시간 차트 바로 위의 20일선 괴리율·RSI 배지 — 1분마다 스스로 다시 계산한다.
 
-    버튼을 누르지 않아도 탭을 열자마자 보이게 하되, 시세 조회가 실패해도
-    차트와 탭 본문은 그대로 렌더링한다.
+    fragment로 감싸 두어 자동 갱신 때는 이 블록만 다시 돌고, 아래 트레이딩뷰
+    차트 위젯(iframe)과 탭 본문은 다시 그리지 않는다(깜박임 없음). 사용자가
+    차트 옆 🔄를 누르면 캐시가 비워져 재계산값이 바로 뜬다.
+    시세 조회가 실패해도 차트와 탭 본문은 그대로 렌더링한다.
     """
     data = _pair_badges_safe()
     if data is None or not data.badges:
         md(
             '<div class="fp-gap-note">⚠️ 20일선 괴리율·RSI를 지금 불러오지 못했습니다. '
-            '실시간 차트는 그대로 보실 수 있고, 잠시 뒤 <b>🔄 새로고침</b>을 누르면 다시 시도합니다.</div>')
+            '실시간 차트는 그대로 보실 수 있고, <b>다음 자동 갱신</b>이나 <b>🔄 새로고침</b>에 다시 시도합니다.</div>')
         return
     hint = ("차트에 맞는 페어를 맨 앞·밝게 표시" if active
             else "다우 단독 차트라 세 페어를 참고로만 표시")
     md(
         _gap_badges_html(data, active)
         + f'<div class="fp-gap-note">세 페어 지수 비율(스프레드)의 일봉 {data.asof:%m-%d} 종가 기준 · '
-        f'20일선 대비 괴리와 Wilder RSI(14) · {PAIR_CACHE_SECONDS // 60}분 캐시 · {hint}</div>')
+        f'20일선 대비 괴리와 Wilder RSI(14) · {BADGE_REFRESH_SECONDS // 60}분마다 자동 갱신'
+        f'(시세는 약 10분 지연) · {hint}</div>')
 
 
 def _render_live_chart() -> None:
@@ -2207,7 +2229,7 @@ def render_futures_pair_tab() -> None:
         '명목가치·변동성·일중폭 기준 <b>계약 비율</b>과 스프레드(<b>NQ/YM · ES/YM · ES/NQ</b>)의 '
         '20일선 괴리율·RSI로 지금이 어느 쪽으로 눌린 자리인지 봅니다. '
         '맨 위 <b>실시간 차트</b>는 트레이딩뷰 CFD(무료 24시간)로 바로 띄우고, '
-        '차트 바로 위 배지에 지금 20일선 괴리율·RSI가 자동으로 뜹니다. </div>')
+        '차트 바로 위 배지에 지금 20일선 괴리율·RSI가 뜨고, <b>1분마다 저절로</b> 다시 계산합니다. </div>')
 
     _render_live_chart()
 

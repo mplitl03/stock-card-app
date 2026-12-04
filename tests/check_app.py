@@ -47,6 +47,9 @@
 39) ⚖️ 배지 예외 처리: 시세 조회 실패에도 차트·탭 본문 유지 + 재시도 쿨다운
 40) ⚖️ 실시간 차트 옆 작은 🔄: 제목 줄 배치 · 누르면 배지 캐시·위젯 다시 로드 · 계산 결과 유지
 41) ⚖️ 차트 새로고침 소스 가드(캐시 비우기·rerun·위젯 다시 로드·작은 버튼 CSS)
+41-1) ⚖️ 차트 위 배지 1분 자동 갱신: 배지 함수가 fragment(run_every) · 배지 캐시 < 갱신 주기 ·
+    시세는 짧은 창(PAIR_BADGE_CACHE_SECONDS)만 믿음 · 안내 문구 '1분마다 자동 갱신'
+41-2) ⚖️ 배지 시세 신선도 창(단위): 창 안 재사용 / 창 밖 새 조회
 42) 📈 추세 차트 지표 단위: SMA·EMA·볼린저(20,2)·MACD(12,26,9)·일목 전환/기준선, 일봉→주봉 묶기
 43) 📈 심플 차트 그림: 기본 캔들+20선+볼린저+MACD+RSI(14) 세 칸(580px·주봉 52봉/일봉 90봉),
     상세 선을 켜면 예전 알상무 세팅 + RSI, 후행스팬·구름대 없음
@@ -985,6 +988,77 @@ def test_chart_refresh_source_guard() -> None:
     widget = src.split("def tradingview_chart_html(", 1)[1].split("\ndef ", 1)[0]
     assert "data-reload=" in widget, "위젯 HTML에 다시 로드 표식이 없습니다"
     assert ".st-key-fp_chart_refresh" in src, "좁은 화면용 작은 버튼 CSS가 없습니다"
+
+
+def test_badge_auto_refresh_source_guard() -> None:
+    """⚖️ 차트 위 배지 1분 자동 갱신: fragment(run_every) + 갱신 주기보다 짧은 캐시 + 안내 문구."""
+    src = (ROOT / "app.py").read_text()
+
+    def const(name: str) -> int:
+        found = re.search(rf"^{name}\s*=\s*(\d+)", src, re.M)
+        assert found, f"{name} 상수가 없습니다"
+        return int(found.group(1))
+
+    period = const("BADGE_REFRESH_SECONDS")
+    cache = const("BADGE_CACHE_SECONDS")
+    assert 30 <= period <= 120, f"자동 갱신 주기 {period}초"
+    assert 0 < cache < period, \
+        f"배지 캐시 {cache}초가 갱신 주기 {period}초보다 길면 1분마다 다시 계산해도 같은 값이 나옵니다"
+
+    # 배지 함수 자체가 fragment — 자동 갱신 때 아래 트레이딩뷰 위젯(iframe)은 다시 그리지 않는다
+    parts = src.split("@st.fragment(run_every=BADGE_REFRESH_SECONDS)", 1)
+    assert len(parts) == 2, "배지에 @st.fragment(run_every=...)가 없습니다"
+    assert parts[1].lstrip().startswith("def _render_gap_badge("), "fragment가 배지 함수에 붙지 않았습니다"
+
+    # 배지 요약은 배지 전용 캐시를 쓰고, 시세도 짧은 창(PAIR_BADGE_CACHE_SECONDS)만 믿는다
+    head, loader = src.split("def load_pair_badges(", 1)
+    assert "@st.cache_data(ttl=BADGE_CACHE_SECONDS" in head[-300:], "배지 캐시 TTL이 배지 전용 값이 아닙니다"
+    assert "compute_pair_badges(max_age=PAIR_BADGE_CACHE_SECONDS)" in loader.split("\ndef ", 1)[0], \
+        "배지 시세가 data_fetcher 기본 캐시(120초)에 막힙니다"
+
+    # 배지 안내 문구도 실제 동작(1분 자동 갱신)에 맞는다
+    badge = src.split("def _render_gap_badge(", 1)[1].split("\ndef ", 1)[0]
+    assert "분마다 자동 갱신" in badge, "배지 안내에 자동 갱신 주기가 없습니다"
+    assert "분 캐시" not in badge, "배지 안내가 아직 '5분 캐시'로 되어 있습니다"
+
+
+def test_pair_badge_fresh_fetch_window() -> None:
+    """⚖️ 배지 시세 창(단위): 창 안이면 캐시 재사용, 넘으면 새 조회(동시 조회는 한 번만)."""
+    import inspect
+
+    import data_fetcher as df
+    import futures_pair as fp
+
+    window = fp.PAIR_BADGE_CACHE_SECONDS
+    assert 30 <= window <= 59, f"배지 시세 창 {window}초(1분 갱신보다 짧아야)"
+    assert "max_age" in inspect.signature(df.fetch_yahoo_daily).parameters, "일봉 조회에 max_age 창이 없습니다"
+    assert "max_age" in inspect.signature(fp.fetch_contract_bars).parameters
+    assert "max_age" in inspect.signature(fp.compute_pair_badges).parameters
+
+    calls = {"n": 0}
+    real = df._fetch_yahoo_daily_uncached
+
+    def counting(symbol, range_):  # noqa: ARG001 — 세는 것만 본다
+        calls["n"] += 1
+        return real(symbol, range_)
+
+    df._fetch_yahoo_daily_uncached = counting
+    try:
+        df.clear_cache()
+        df.fetch_yahoo_daily("NQ=F", "1y", max_age=window)
+        df.fetch_yahoo_daily("NQ=F", "1y", max_age=window)
+        assert calls["n"] == 1, f"같은 창 안에서 {calls['n']}번 조회했습니다(기대 1번)"
+
+        key = "yahoo-daily:NQ=F:1y"
+        with df._CACHE_LOCK:
+            stamp, value = df._CACHE[key]
+            df._CACHE[key] = (stamp - (window + 5), value)   # 창을 넘긴 오래된 값
+        df.fetch_yahoo_daily("NQ=F", "1y", max_age=window)
+        assert calls["n"] == 2, "창을 넘긴 값으로 그대로 계산했습니다(새 조회 없음)"
+        print(f"     · 배지 시세 창 {window}초 · 창 안 재사용 1회 / 창 밖 재조회 {calls['n'] - 1}회")
+    finally:
+        df._fetch_yahoo_daily_uncached = real
+        df.clear_cache()
 
 
 def test_futures_pair_tab() -> None:
@@ -2699,6 +2773,8 @@ def main() -> int:
     check("⚖️ 배지 예외 처리(시세 실패에도 차트 유지)", test_gap_badge_failure_graceful)
     check("⚖️ 실시간 차트 옆 작은 🔄(배지·위젯 다시 로드)", test_chart_refresh_button)
     check("⚖️ 차트 새로고침 소스 가드", test_chart_refresh_source_guard)
+    check("⚖️ 차트 위 배지 1분 자동 갱신(fragment·캐시·안내)", test_badge_auto_refresh_source_guard)
+    check("⚖️ 배지 시세 신선도 창(단위)", test_pair_badge_fresh_fetch_window)
     check("마이크로 선물 별칭 해석", test_micro_aliases)
     check("마이크로 별칭으로 카드 생성", test_card_from_micro_alias)
     check("시장 지도 모듈(지수·섹터·히트맵·RS)", test_market_map_module)
