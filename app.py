@@ -21,7 +21,7 @@
                        (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
 탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·20/60 이평선+RSI · 제목 오른쪽 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지,
                        MNQ·MES·MYM의 명목가치·변동성·일중폭
-                       기준 계약 비율, 스프레드(NQ/YM·ES/YM) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
+                       기준 계약 비율, 스프레드(NQ/YM·ES/YM·ES/NQ) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 탭 5(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
                        지금 강한 주도 섹터와 대표주 요약을 한 화면에 모은다(market_map).
 """
@@ -142,13 +142,15 @@ TV_DEFAULT = "나스닥100 ↔ 다우 (MNQ)"
 # 무료 위젯에서 주중 24시간 실시간으로 도는 Capital.com CFD 심볼만 쓴다.
 # (비율 심볼 US100/US30은 위젯에서 분봉이 무시되고 일봉으로 떨어져 따로 표시한다)
 TV_CHARTS: dict[str, dict[str, str]] = {
-    "나스닥100 ↔ 다우 (MNQ)": {"symbol": "CAPITALCOM:US100", "compare": "CAPITALCOM:US30", "label": "NAS100", "pair": "MNQ"},
-    "S&P500 ↔ 다우 (MES)": {"symbol": "CAPITALCOM:US500", "compare": "CAPITALCOM:US30", "label": "SPX500", "pair": "MES"},
+    "나스닥100 ↔ 다우 (MNQ)": {"symbol": "CAPITALCOM:US100", "compare": "CAPITALCOM:US30", "label": "NAS100", "pair": "NQ/YM"},
+    "S&P500 ↔ 다우 (MES)": {"symbol": "CAPITALCOM:US500", "compare": "CAPITALCOM:US30", "label": "SPX500", "pair": "ES/YM"},
+    "S&P500 ↔ 나스닥100 (ES/NQ)": {"symbol": "CAPITALCOM:US500", "compare": "CAPITALCOM:US100", "label": "SPX500", "pair": "ES/NQ"},
     "다우 단독 (MYM)": {"symbol": "CAPITALCOM:US30", "compare": "", "label": "US30", "pair": ""},
-    "나스닥100 단독": {"symbol": "CAPITALCOM:US100", "compare": "", "label": "NAS100", "pair": "MNQ"},
-    "S&P500 단독": {"symbol": "CAPITALCOM:US500", "compare": "", "label": "SPX500", "pair": "MES"},
-    "비율 NAS100/US30 (일봉)": {"symbol": "CAPITALCOM:US100/CAPITALCOM:US30", "compare": "", "label": "NAS100/US30", "pair": "MNQ"},
-    "비율 SPX500/US30 (일봉)": {"symbol": "CAPITALCOM:US500/CAPITALCOM:US30", "compare": "", "label": "SPX500/US30", "pair": "MES"},
+    "나스닥100 단독": {"symbol": "CAPITALCOM:US100", "compare": "", "label": "NAS100", "pair": "NQ/YM"},
+    "S&P500 단독": {"symbol": "CAPITALCOM:US500", "compare": "", "label": "SPX500", "pair": "ES/YM"},
+    "비율 NAS100/US30 (일봉)": {"symbol": "CAPITALCOM:US100/CAPITALCOM:US30", "compare": "", "label": "NAS100/US30", "pair": "NQ/YM"},
+    "비율 SPX500/US30 (일봉)": {"symbol": "CAPITALCOM:US500/CAPITALCOM:US30", "compare": "", "label": "SPX500/US30", "pair": "ES/YM"},
+    "비율 SPX500/NAS100 (일봉)": {"symbol": "CAPITALCOM:US500/CAPITALCOM:US100", "compare": "", "label": "SPX500/NAS100", "pair": "ES/NQ"},
 }
 
 # ---- 실시간 차트 제목 옆 작은 새로고침 ----
@@ -695,6 +697,9 @@ a.sd-disc-link:hover { text-decoration: underline; }
   .rf-stamp { font-size: .64rem; }
   [data-testid="stTabs"] [data-baseweb="tab"] { font-size: .78rem; padding: .4rem .5rem; }
   .mm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fp-gap { gap: .26rem; }
+  .fp-gap .g { font-size: .7rem; padding: .24rem .46rem; gap: .26rem; }
+  .fp-gap .g .t { font-size: .68rem; }
   .mm-idx-price { font-size: 1rem; }
   .tc-name { font-size: .96rem; }
   .tc-price { font-size: 1rem; }
@@ -747,7 +752,7 @@ def load_pair_snapshot():
 
 @st.cache_data(ttl=PAIR_CACHE_SECONDS, show_spinner=False)
 def load_pair_badges():
-    """차트 위 배지용 — 두 페어(NQ/YM·ES/YM)의 20일선 괴리율·RSI만 계산한다."""
+    """차트 위 배지용 — 세 페어(NQ/YM·ES/YM·ES/NQ)의 20일선 괴리율·RSI만 계산한다."""
     return compute_pair_badges()
 
 
@@ -1995,10 +2000,11 @@ def _pair_badges_safe():
 
 def _gap_badges_html(data, active: str) -> str:
     """페어별 배지 한 줄 — 지금 차트의 페어를 맨 앞·밝게 보여 준다."""
-    badges = sorted(data.badges.values(), key=lambda b: (b.base != active, b.base))
+    # 정렬은 안정적이라(같은 키는 원래 순서 유지) 나머지는 PAIRS 순서대로 남는다.
+    badges = sorted(data.badges.values(), key=lambda b: b.label != active)
     chips = ""
     for badge in badges:
-        klass = f"g {badge.key}" + (" on" if badge.base == active else " off")
+        klass = f"g {badge.key}" + (" on" if badge.label == active else " off")
         chips += (
             f'<span class="{klass}"><span class="t">{badge.label} 일봉</span>'
             f'<span>괴리 <b>{badge.dev_pct:+.2f}%</b></span>'
@@ -2021,10 +2027,10 @@ def _render_gap_badge(active: str) -> None:
             '실시간 차트는 그대로 보실 수 있고, 잠시 뒤 <b>🔄 새로고침</b>을 누르면 다시 시도합니다.</div>')
         return
     hint = ("차트에 맞는 페어를 맨 앞·밝게 표시" if active
-            else "다우 단독 차트라 두 페어를 참고로만 표시")
+            else "다우 단독 차트라 세 페어를 참고로만 표시")
     md(
         _gap_badges_html(data, active)
-        + f'<div class="fp-gap-note">두 지수 비율(스프레드)의 일봉 {data.asof:%m-%d} 종가 기준 · '
+        + f'<div class="fp-gap-note">세 페어 지수 비율(스프레드)의 일봉 {data.asof:%m-%d} 종가 기준 · '
         f'20일선 대비 괴리와 Wilder RSI(14) · {PAIR_CACHE_SECONDS // 60}분 캐시 · {hint}</div>')
 
 
@@ -2050,9 +2056,9 @@ def _render_live_chart() -> None:
         index=list(TV_CHARTS).index(TV_DEFAULT),
         key="fp_chart_symbol",
         label_visibility="collapsed",
-        help="무료 트레이딩뷰 CFD 차트는 주중 24시간 실시간입니다. '나스닥100 ↔ 다우'는 "
-             "나스닥100 차트에 다우를 비교선(같은 %축)으로 겹쳤고, '비율'은 두 지수의 "
-             "비율(스프레드) 차트라 일봉만 열립니다.",
+        help="무료 트레이딩뷰 CFD 차트는 주중 24시간 실시간입니다. '나스닥100 ↔ 다우'·"
+             "'S&P500 ↔ 나스닥100'은 앞 지수 차트에 뒤 지수를 비교선(같은 %축)으로 겹쳤고, "
+             "'비율'은 두 지수의 비율(스프레드) 차트라 일봉만 열립니다.",
     )
     _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
     _embed_html(tradingview_chart_html(TV_CHARTS[choice], chart_reload_count(), chart_legend_on()), TV_HEIGHT)
@@ -2060,8 +2066,8 @@ def _render_live_chart() -> None:
         '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 20·60 이평선 + RSI 14(노란 시그널선 포함) 기본 적용). '
         '두 이평선은 트레이딩뷰가 색을 모두 파란색 계열로 고정해 두어 색만으로는 구분이 안 됩니다 — '
         '제목 오른쪽 <b>🏷️</b>를 누르면 차트 왼쪽 위에 <b>MA 20 · MA 60 · RSI</b> 이름과 지금 값이 떠서 어느 선인지 확인할 수 있습니다. '
-        '트레이딩뷰 앱에서 직접 비율 차트를 보시려면 검색창에 <b>US100/US30</b> 또는 '
-        '<b>US500/US30</b>을 입력하세요.</div>')
+        '트레이딩뷰 앱에서 직접 비율 차트를 보시려면 검색창에 <b>US100/US30</b> · '
+        '<b>US500/US30</b> · <b>US500/US100</b>을 입력하세요.</div>')
 
 
 def _ratio_boxes(pair) -> str:
@@ -2093,7 +2099,8 @@ def _render_pair(pair) -> None:
         count = st.number_input(
             f"{pair.base} 계약 수",
             min_value=1, max_value=50, value=1, step=1,
-            key=f"fp_n_{pair.base}",
+            # 기준 코드는 MES가 두 페어에서 겹치므로 페어 라벨로 키를 나눈다
+            key=f"fp_n_{pair.spread_label.replace('/', '_')}",
             help=f"{pair.base}에 넣으려는 계약 수를 바꾸면 {pair.quote} 쪽 권장 계약 수가 같이 바뀝니다.",
         )
     plans = (
@@ -2140,7 +2147,8 @@ def _render_pair_help() -> None:
             "**1계약 명목가치**  \n"
             "종가 × 계약 승수. MNQ = `NQ=F` × $2, MES = `ES=F` × $5, MYM = `YM=F` × $0.5.\n\n"
             "**금액 중립**  \n"
-            "두 다리의 명목가치가 같아지는 가장 가까운 1:N 또는 2:N 정수비. 차이는 상대 다리 기준 %입니다.\n\n"
+            "두 다리의 명목가치가 같아지는 가장 가까운 정수비(기준 1~3계약 대 상대 1~8계약). "
+            "차이는 기준 다리 기준 %입니다.\n\n"
             "**변동성 중립**  \n"
             "최근 20거래일 일간 수익률 표준편차(σ) × 명목가치 = 1계약 하루 달러 변동. 이 값이 같아지는 비율.\n\n"
             "**ATR 중립(일중폭)**  \n"
@@ -2149,12 +2157,12 @@ def _render_pair_help() -> None:
             "**하루 예상 흔들림**  \n"
             "명목가치 × 일중 평균 변동폭(%). 두 다리 값이 비슷하면 하루 안에서 양쪽 손익이 상쇄되기 쉽습니다.\n\n"
             "**스프레드**  \n"
-            "기준/상대 종가 비율(예: NQ/YM). 20일선 대비 괴리율(%)과 Wilder RSI(14)로 자리를 봅니다."
+            "기준/상대 종가 비율(예: NQ/YM · ES/NQ). 20일선 대비 괴리율(%)과 Wilder RSI(14)로 자리를 봅니다."
         )
         st.markdown(
-            "**판정 기준**  \n"
-            "· 20일선 대비 **-1% 이하** 또는 RSI **42 미만** → 눌린 자리 (롱 나스닥/S&P + 숏 다우 참고)  \n"
-            "· 20일선 대비 **+1% 이상** 그리고 RSI **62 초과** → 단기 상대 과열 (롱 다우 + 숏 나스닥/S&P 참고)  \n"
+            "**판정 기준**(앞 지수 = 기준, 뒤 지수 = 상대)  \n"
+            "· 20일선 대비 **-1% 이하** 또는 RSI **42 미만** → 기준 지수가 상대 지수보다 눌린 자리 (기준 롱 + 상대 숏 참고)  \n"
+            "· 20일선 대비 **+1% 이상** 그리고 RSI **62 초과** → 기준 지수 단기 과열 (기준 숏 + 상대 롱 참고)  \n"
             "· 그 외 → 중립 구간(추세 추종 또는 관망). 괴리와 RSI가 서로 반대면 '신호 엇갈림'으로 표시합니다."
         )
         st.caption(
@@ -2166,7 +2174,7 @@ def _render_pair_help() -> None:
 def render_futures_pair_tab() -> None:
     md(
         '<div class="app-sub">같은 미국 지수를 <b>마이크로 선물</b>로 나눠 담는 양방향 참고판입니다. '
-        '명목가치·변동성·일중폭 기준 <b>계약 비율</b>과 스프레드(<b>NQ/YM · ES/YM</b>)의 '
+        '명목가치·변동성·일중폭 기준 <b>계약 비율</b>과 스프레드(<b>NQ/YM · ES/YM · ES/NQ</b>)의 '
         '20일선 괴리율·RSI로 지금이 어느 쪽으로 눌린 자리인지 봅니다. '
         '맨 위 <b>실시간 차트</b>는 트레이딩뷰 CFD(무료 24시간)로 바로 띄우고, '
         '차트 바로 위 배지에 지금 20일선 괴리율·RSI가 자동으로 뜹니다. </div>')
@@ -2180,7 +2188,7 @@ def render_futures_pair_tab() -> None:
     if not clicked and state is None:
         st.info(
             "버튼을 누르면 MNQ·MES·MYM의 명목가치로 **금액·변동성·ATR 중립 계약 비율**을 내고, "
-            "NQ/YM·ES/YM 스프레드의 20일선 괴리율과 RSI로 **지금 자리**를 판정합니다 "
+            "NQ/YM·ES/YM·ES/NQ 스프레드의 20일선 괴리율과 RSI로 **지금 자리**를 판정합니다 "
             f"(하루 단위 운용 기준 · {PAIR_CACHE_SECONDS // 60}분 캐시)."
         )
         _render_pair_help()

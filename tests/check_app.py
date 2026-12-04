@@ -42,8 +42,8 @@
 34) 🔄 새로고침 소스 가드: st.cache_data.clear() + st.rerun(), 세 탭 모두 토큰 검사
 35) 🇰🇷 국내 지수(^KS11·^KQ11·^KS200)는 네이버 금융 우선 · 실패·봉 부족 시 Yahoo 되돌림
 36) 🕒 카드 기준 시각은 KST HH:MM, app.py에 서버(UTC) datetime.now() 금지
-37) ⚖️ 차트 위 괴리율·RSI 배지 단위: 두 페어(NQ/YM·ES/YM) 값이 futures_pair 스냅샷과 같은지
-38) ⚖️ 배지 화면: 탭을 열자마자 표시 + 심볼에 맞는 페어 강조(NQ↔ES) + 다우 단독 + 차트 바로 위
+37) ⚖️ 차트 위 괴리율·RSI 배지 단위: 세 페어(NQ/YM·ES/YM·ES/NQ) 값이 futures_pair 스냅샷과 같은지
+38) ⚖️ 배지 화면: 탭을 열자마자 표시 + 심볼에 맞는 페어 강조(NQ↔YM·ES↔YM·ES↔NQ) + 다우 단독 + 차트 바로 위
 39) ⚖️ 배지 예외 처리: 시세 조회 실패에도 차트·탭 본문 유지 + 재시도 쿨다운
 40) ⚖️ 실시간 차트 옆 작은 🔄: 제목 줄 배치 · 누르면 배지 캐시·위젯 다시 로드 · 계산 결과 유지
 41) ⚖️ 차트 새로고침 소스 가드(캐시 비우기·rerun·위젯 다시 로드·작은 버튼 CSS)
@@ -599,8 +599,9 @@ def test_futures_pair_module() -> None:
         assert 0 < inst.ret_std_pct < 30, f"{code} σ {inst.ret_std_pct}"
         assert 0 < inst.atr_pct < 30, f"{code} 일중폭 {inst.atr_pct}"
         assert abs(inst.dollar_atr - inst.notional * inst.atr_pct / 100) < 1e-6
-    assert [p.base for p in snap.pairs] == ["MNQ", "MES"]
-    assert all(p.quote == "MYM" for p in snap.pairs)
+    assert [p.base for p in snap.pairs] == ["MNQ", "MES", "MES"], [p.base for p in snap.pairs]
+    assert [p.quote for p in snap.pairs] == ["MYM", "MYM", "MNQ"], [p.quote for p in snap.pairs]
+    assert [p.spread_label for p in snap.pairs] == ["NQ/YM", "ES/YM", "ES/NQ"]
 
     for pair in snap.pairs:
         assert pair.chart_png.startswith(b"\x89PNG"), f"{pair.title} 차트가 PNG가 아닙니다"
@@ -612,12 +613,12 @@ def test_futures_pair_module() -> None:
         assert pair.spread_min <= pair.spread_now <= pair.spread_max
 
         for name, plan in (("money", pair.money), ("vol", pair.vol), ("atr", pair.atr)):
-            assert plan.base_n in (1, 2), f"{name} 기준 계약 {plan.base_n}"
+            assert plan.base_n in (1, 2, 3), f"{name} 기준 계약 {plan.base_n}"
             assert 1 <= plan.quote_n <= 8, f"{name} 상대 계약 {plan.quote_n}"
             # 고른 1:N·2:N 중 가장 가까운지 (더 가까운 조합이 없어야 한다)
             best = min(
                 abs((p * plan.base_exp - q * plan.quote_exp) / (p * plan.base_exp))
-                for p in (1, 2) for q in range(1, 9)
+                for p in (1, 2, 3) for q in range(1, 9)
             )
             assert abs(abs(plan.mismatch_pct) / 100 - best) < 1e-6, f"{name} 비율이 최선이 아님"
             assert abs(plan.mismatch_pct) < 30, f"{name} 차이 {plan.mismatch_pct:.1f}%"
@@ -633,9 +634,36 @@ def test_futures_pair_module() -> None:
             f"{pair.title} 판정 {pair.verdict_key}, 기대 {expected} "
             f"(괴리 {pair.spread_dev_pct:+.2f}%, RSI {pair.spread_rsi:.1f})"
         )
+        if pair.spread_label == "ES/NQ":
+            # 판정 문구에 다우(다른 페어의 상대 지수)가 섞이면 안 된다
+            assert "다우" not in pair.verdict_title + pair.verdict_action, \
+                f"ES/NQ 판정 문구에 다우가 남았습니다: {pair.verdict_action}"
+            # 1계약 값이 0.68배 차이라 1:N·2:N으로는 못 맞춘다 -> 기준 3계약까지 본다
+            assert pair.money.base_n in (2, 3), pair.money.ratio_text
+            assert abs(pair.money.mismatch_pct) < 5, pair.money.mismatch_pct
         print(f"     · {pair.title}: {pair.money.ratio_text} / {pair.vol.ratio_text} / "
               f"{pair.atr.ratio_text} · 괴리 {pair.spread_dev_pct:+.2f}% · "
               f"RSI {pair.spread_rsi:.1f} · {pair.verdict_title}")
+
+
+def test_pair_verdict_labels_unit() -> None:
+    """페어 판정 문구: 기준/상대 지수 이름을 그대로 써야 한다(다우 하드코딩 회귀 방지)."""
+    from futures_pair import _verdict
+
+    cases = ((1.5, 70.0, "high"), (-1.5, 30.0, "low"))
+    for dev, rsi, expected in cases:
+        key, title, action, note = _verdict("S&P", "나스닥", dev, rsi)
+        assert key == expected, (dev, rsi, key)
+        text = title + action + note
+        assert "다우" not in text, text
+        assert "S&P" in title and "나스닥" in action, text
+    # 기존 두 페어 문구도 그대로 기준/상대를 쓴다
+    for base, quote in (("나스닥", "다우"), ("S&P", "다우")):
+        _, title, action, _ = _verdict(base, quote, -1.5, 30.0)
+        assert base in title and quote in action, (title, action)
+        assert "롱(" + base + ")" in action, action
+        _, _, action, _ = _verdict(base, quote, 1.5, 70.0)
+        assert "롱(" + quote + ")" in action, action
 
 
 def test_live_chart_widget() -> None:
@@ -697,7 +725,8 @@ def test_live_chart_widget() -> None:
     # 안내 1줄
     body = " ".join(str(m.value) for m in at.markdown)
     for token in ("실시간 CFD 참고 차트", "20·60 이평선", "노란 시그널선",
-                  "MA 20", "MA 60", "MA 20 · MA 60 · RSI", "US100/US30", "US500/US30"):
+                  "MA 20", "MA 60", "MA 20 · MA 60 · RSI",
+                  "US100/US30", "US500/US30", "US500/US100"):
         assert token in body, f"차트 안내 문구에 '{token}' 없음"
     assert "VWAP" not in body, "빼기로 한 VWAP이 안내 문구에 남아 있습니다"
 
@@ -721,6 +750,19 @@ def test_live_chart_widget() -> None:
     assert '"hide_legend": true' in doc, "심볼 전환 후 범례 숨김이 빠졌습니다"
     assert '"hide_volume": true' in doc, "심볼 전환 후 거래량 숨김이 빠졌습니다"
 
+    at.selectbox(key="fp_chart_symbol").set_value("S&P500 ↔ 나스닥100 (ES/NQ)").run()
+    _no_exception(at)
+    doc = _iframe_docs(at)[0]
+    assert '"symbol": "CAPITALCOM:US500"' in doc, "ES/NQ 차트 심볼이 없습니다"
+    assert '"compareSymbols": [{"symbol": "CAPITALCOM:US100", "position": "SameScale"}]' in doc, \
+        "나스닥100 비교선이 없습니다"
+    assert '"hide_legend": true' in doc and '"hide_volume": true' in doc
+
+    at.selectbox(key="fp_chart_symbol").set_value("비율 SPX500/NAS100 (일봉)").run()
+    _no_exception(at)
+    doc = _iframe_docs(at)[0]
+    assert '"symbol": "CAPITALCOM:US500/CAPITALCOM:US100"' in doc, "ES/NQ 비율 심볼이 없습니다"
+
     at.selectbox(key="fp_chart_symbol").set_value("다우 단독 (MYM)").run()
     _no_exception(at)
     doc = _iframe_docs(at)[0]
@@ -738,8 +780,8 @@ def test_live_chart_widget() -> None:
 
 
 
-BADGE_ON = re.compile(r'<span class="g (low|high|neutral) on"><span class="t">([A-Z]+/YM) 일봉</span>')
-BADGE_ANY = re.compile(r'<span class="g (?:low|high|neutral) (?:on|off)"><span class="t">([A-Z]+/YM) 일봉</span><span>괴리 <b>([+-]\d+\.\d{2})%</b></span><span>RSI <b>(\d+\.\d)</b></span><span class="st">(눌림|과열|중립)</span></span>')
+BADGE_ON = re.compile(r'<span class="g (low|high|neutral) on"><span class="t">([A-Z]+/[A-Z]+) 일봉</span>')
+BADGE_ANY = re.compile(r'<span class="g (?:low|high|neutral) (?:on|off)"><span class="t">([A-Z]+/[A-Z]+) 일봉</span><span>괴리 <b>([+-]\d+\.\d{2})%</b></span><span>RSI <b>(\d+\.\d)</b></span><span class="st">(눌림|과열|중립)</span></span>')
 
 
 def test_pair_badge_module() -> None:
@@ -747,11 +789,11 @@ def test_pair_badge_module() -> None:
     from futures_pair import BADGE_STATES, compute_pair_badges, compute_pair_snapshot
 
     badges = compute_pair_badges()
-    assert set(badges.badges) == {"MNQ", "MES"}, sorted(badges.badges)
+    assert set(badges.badges) == {"NQ/YM", "ES/YM", "ES/NQ"}, sorted(badges.badges)
     assert badges.source == "Yahoo Finance"
     snap = compute_pair_snapshot()
     for base, badge in badges.badges.items():
-        pair = snap.pair(base)
+        pair = next(p for p in snap.pairs if p.spread_label == badge.label)
         assert badge.label == pair.spread_label, f"{base}: {badge.label} != {pair.spread_label}"
         assert abs(badge.dev_pct - pair.spread_dev_pct) < 1e-9, f"{base} 괴리율 불일치"
         assert abs(badge.rsi - pair.spread_rsi) < 1e-9, f"{base} RSI 불일치"
@@ -785,7 +827,8 @@ def test_live_chart_gap_badge() -> None:
 
     badge = _gap_badge(at)
     labels = BADGE_ANY.findall(badge)
-    assert len(labels) == 2, f"배지 {len(labels)}개(기대 2개): {badge[:200]}"
+    assert len(labels) == 3, f"배지 {len(labels)}개(기대 3개): {badge[:260]}"
+    assert {lab[0] for lab in labels} == {"NQ/YM", "ES/YM", "ES/NQ"}, labels
     on = BADGE_ON.findall(badge)
     assert len(on) == 1 and on[0][1] == "NQ/YM", f"기본 심볼(나스닥100) 강조가 {on}"
 
@@ -803,6 +846,21 @@ def test_live_chart_gap_badge() -> None:
     assert len(on) == 1 and on[0][1] == "ES/YM", f"S&P500 심볼 강조가 {on}"
     assert badge.index("ES/YM 일봉") < badge.index("NQ/YM 일봉"), "강조 페어가 맨 앞이 아닙니다"
 
+    # S&P500 ↔ 나스닥100 차트로 바꾸면 ES/NQ 가 맨 앞·강조되고, 나머지는 PAIRS 순서
+    at.selectbox(key="fp_chart_symbol").set_value("S&P500 ↔ 나스닥100 (ES/NQ)").run()
+    _no_exception(at)
+    badge = _gap_badge(at)
+    on = BADGE_ON.findall(badge)
+    assert len(on) == 1 and on[0][1] == "ES/NQ", f"S&P↔나스닥 심볼 강조가 {on}"
+    order = [lab[0] for lab in BADGE_ANY.findall(badge)]
+    assert order == ["ES/NQ", "NQ/YM", "ES/YM"], order
+
+    # 비율 SPX500/NAS100(일봉) 도 ES/NQ 를 강조
+    at.selectbox(key="fp_chart_symbol").set_value("비율 SPX500/NAS100 (일봉)").run()
+    _no_exception(at)
+    on = BADGE_ON.findall(_gap_badge(at))
+    assert len(on) == 1 and on[0][1] == "ES/NQ", f"비율 ES/NQ 차트 강조가 {on}"
+
     # 비율 차트(일봉)도 같은 페어를 강조
     at.selectbox(key="fp_chart_symbol").set_value("비율 NAS100/US30 (일봉)").run()
     _no_exception(at)
@@ -814,10 +872,10 @@ def test_live_chart_gap_badge() -> None:
     _no_exception(at)
     badge = _gap_badge(at)
     assert not BADGE_ON.findall(badge), "다우 단독 차트에 페어를 강조했습니다"
-    assert badge.count(" off") == 2, badge[:200]
+    assert badge.count(" off") == 3, badge[:260]
     assert "다우 단독" in badge, "다우 단독 안내가 없습니다"
     for label, dev, rsi, state in BADGE_ANY.findall(badge):
-        assert label in ("NQ/YM", "ES/YM") and state in ("눌림", "과열", "중립")
+        assert label in ("NQ/YM", "ES/YM", "ES/NQ") and state in ("눌림", "과열", "중립")
         assert -20 < float(dev) < 20 and 0 <= float(rsi) <= 100, f"{label} {dev} {rsi}"
 
 
@@ -893,7 +951,7 @@ def test_chart_refresh_button() -> None:
         assert at.session_state["fp_chart_reload"] == 1, "다시 로드 횟수가 오르지 않았습니다"
         assert 'data-reload="1"' in _iframe_docs(at)[0], "차트 위젯 HTML이 새 문서로 바뀌지 않았습니다"
         assert calls["n"] > before, "배지·선물 시세 캐시를 비우지 않았습니다"
-        assert len(BADGE_ANY.findall(_gap_badge(at))) == 2, "새로고침 뒤 배지가 사라졌습니다"
+        assert len(BADGE_ANY.findall(_gap_badge(at))) == 3, "새로고침 뒤 배지가 사라졌습니다"
         assert "fp_badge_failed_at" not in at.session_state, "배지 재시도 쿨다운이 남아 있습니다"
         assert at.session_state.get("fp_state") is state, "탭의 계약 비율 결과까지 지웠습니다"
         assert at.session_state.get("refresh_token", 0) == 0, "전체 새로고침 토큰까지 올렸습니다"
@@ -936,18 +994,18 @@ def test_futures_pair_tab() -> None:
     at.button(key="fp_load").click().run()
     _no_exception(at)
 
-    assert len(at.image) == 2, f"스프레드 차트 {len(at.image)}장(기대 2장)"
+    assert len(at.image) == 3, f"스프레드 차트 {len(at.image)}장(기대 3장)"
     body = " ".join(str(m.value) for m in at.markdown)
     for token in ("금액 중립", "변동성 중립", "ATR 중립", "하루 예상 흔들림",
-                  "1계약 하루 예상", "호가 얇음", "NQ/YM", "ES/YM", "손절선"):
+                  "1계약 하루 예상", "호가 얇음", "NQ/YM", "ES/YM", "ES/NQ", "손절선"):
         assert token in body, f"화면에 '{token}' 없음"
-    assert "MNQ ↔ MYM" in [t.label for t in at.tabs], "페어 탭(MNQ ↔ MYM) 없음"
-    assert "MES ↔ MYM" in [t.label for t in at.tabs], "페어 탭(MES ↔ MYM) 없음"
+    for label in ("MNQ ↔ MYM", "MES ↔ MYM", "MES ↔ MNQ"):
+        assert label in [t.label for t in at.tabs], f"페어 탭({label}) 없음"
 
     snap = at.session_state["fp_state"]["snap"]
     plan = snap.pair("MNQ").money
     expected = max(1, round(plan.quote_contracts(3)))
-    at.number_input(key="fp_n_MNQ").set_value(3).run()
+    at.number_input(key="fp_n_NQ_YM").set_value(3).run()
     _no_exception(at)
     body = " ".join(str(m.value) for m in at.markdown)
     assert f"MNQ 3 → MYM **{expected}계약**" in body, f"입력기 결과 없음(기대 MYM {expected}계약)"
@@ -2388,6 +2446,7 @@ def main() -> int:
     check("마이크로 선물 페어 계산(futures_pair)", test_futures_pair_module)
     check("마이크로 선물 양방향 탭 + 계약 입력기", test_futures_pair_tab)
     check("실시간 차트 위젯(트레이딩뷰 임베드·심볼 전환·범례·거래량 숨김)", test_live_chart_widget)
+    check("⚖️ 페어 판정 문구(기준/상대 지수 이름)", test_pair_verdict_labels_unit)
     check("⚖️ 차트 위 괴리율·RSI 배지(단위·스냅샷 일치)", test_pair_badge_module)
     check("⚖️ 배지 표시·심볼 전환 강조·차트 바로 위", test_live_chart_gap_badge)
     check("⚖️ 배지 예외 처리(시세 실패에도 차트 유지)", test_gap_badge_failure_graceful)

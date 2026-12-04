@@ -7,11 +7,11 @@
   1) 1계약 명목가치 = 지수 종가 × 계약 승수
        MNQ = NQ=F × $2 · MES = ES=F × $5 · MYM = YM=F × $0.5
   2) 페어별 계약 비율 3가지
-       - 금액 중립   : 두 다리의 명목가치가 같아지는 1:N 또는 2:N 정수비
+       - 금액 중립   : 두 다리의 명목가치가 같아지는 1~3:N 정수비
        - 변동성 중립 : 최근 20거래일 일간 수익률 표준편차(달러 변동)를 같게 맞춘 비율
        - ATR 중립    : 최근 20거래일 일중 고저폭((High-Low)/Close) 평균으로 맞춘 비율
   3) 스프레드(상대 강도)
-       NQ/YM · ES/YM 비율의 최근 60거래일 추이 + 20일선, 현재 괴리율(%), Wilder RSI(14)
+       NQ/YM · ES/YM · ES/NQ 비율의 최근 60거래일 추이 + 20일선, 현재 괴리율(%), Wilder RSI(14)
        -> 눌린 자리 / 과열 자리 / 중립 구간 판정 (지표 참고용)
   4) 하루 예상 흔들림(달러) = 명목가치 × 일중 평균 변동폭(%)
 
@@ -92,7 +92,7 @@ CONTRACTS: Dict[str, Contract] = {
 }
 
 # (기준 다리, 상대 다리) — 스프레드는 기준/상대 비율로 본다
-PAIRS: Tuple[Tuple[str, str], ...] = (("MNQ", "MYM"), ("MES", "MYM"))
+PAIRS: Tuple[Tuple[str, str], ...] = (("MNQ", "MYM"), ("MES", "MYM"), ("MES", "MNQ"))
 
 
 # --------------------------------------------------------------------------
@@ -343,11 +343,15 @@ def _align_ratio(base_bars: Sequence[Bar], quote_bars: Sequence[Bar]) -> Tuple[L
 # --------------------------------------------------------------------------
 def _best_ratio(base_exp: float, quote_exp: float, base: str, quote: str,
                 max_quote: int = 8) -> RatioPlan:
-    """기준 n계약에 가장 가까운 상대 계약 수(1:N 또는 2:N)를 고른다."""
+    """기준 n계약에 가장 가까운 상대 계약 수(기준 1~3 대 상대 1~8)를 고른다.
+
+    기준을 3계약까지 보는 이유: MES/MNQ처럼 1계약 값이 0.7배쯤 차이 나는 페어는
+    1:N·2:N만으로는 맞출 수 없고(2:1이 -26%), 3:2로 가야 1% 안쪽이 된다.
+    """
     if base_exp <= 0 or quote_exp <= 0:
         raise DataError(f"{base}/{quote} 변동값이 0이라 비율을 계산할 수 없습니다.")
     best: Optional[Tuple[Tuple[float, int, int], int, int, float]] = None
-    for n_base in (1, 2):
+    for n_base in (1, 2, 3):
         for n_quote in range(1, max_quote + 1):
             base_side = n_base * base_exp
             quote_side = n_quote * quote_exp
@@ -377,8 +381,9 @@ def _subject_particle(word: str) -> str:
     return "가"
 
 
-def _verdict(index_label: str, dev_pct: float, rsi: float) -> Tuple[str, str, str, str]:
-    """(key, 제목, 방향 참고, 근거)."""
+def _verdict(base_label: str, quote_label: str, dev_pct: float,
+             rsi: float) -> Tuple[str, str, str, str]:
+    """(key, 제목, 방향 참고, 근거). 기준/상대 지수 이름을 받아 문구를 맞춘다."""
     if dev_pct >= DEV_HIGH and rsi < RSI_LOW:
         return (
             "neutral",
@@ -396,15 +401,15 @@ def _verdict(index_label: str, dev_pct: float, rsi: float) -> Tuple[str, str, st
     if dev_pct >= DEV_HIGH and rsi > RSI_HIGH:
         return (
             "high",
-            f"{index_label} 단기 상대 과열 자리",
-            f"롱(다우) + 숏({index_label}) 방향 참고",
+            f"{base_label} 단기 상대 과열 자리",
+            f"롱({quote_label}) + 숏({base_label}) 방향 참고",
             f"스프레드가 20일선보다 {dev_pct:+.1f}% 위 · RSI14 {rsi:.1f}",
         )
     if dev_pct <= DEV_LOW or rsi < RSI_LOW:
         return (
             "low",
-            f"상대적으로 {index_label}{_subject_particle(index_label)} 다우 대비 눌린 자리",
-            f"롱({index_label}) + 숏(다우) 방향 참고",
+            f"상대적으로 {base_label}{_subject_particle(base_label)} {quote_label} 대비 눌린 자리",
+            f"롱({base_label}) + 숏({quote_label}) 방향 참고",
             f"스프레드 20일선 대비 {dev_pct:+.1f}% · RSI14 {rsi:.1f}",
         )
     return (
@@ -496,7 +501,7 @@ def compute_spread_stat(base: str, quote: str,
     ma_now = float(ma[-1])
     dev = (now - ma_now) / ma_now * 100.0 if ma_now else 0.0
     rsi = float(rsi_series[-1])
-    key, title, action, note = _verdict(cb.index_label, dev, rsi)
+    key, title, action, note = _verdict(cb.index_label, cq.index_label, dev, rsi)
     return SpreadStat(
         dates=dates, spread=spread, ma=ma,
         now=now, ma20=ma_now, dev_pct=dev, rsi=rsi,
@@ -505,7 +510,10 @@ def compute_spread_stat(base: str, quote: str,
 
 
 def compute_pair_badges() -> PairBadges:
-    """차트 위 배지용 요약 — 두 페어의 20일선 괴리율·RSI만 계산한다(차트 PNG 없음)."""
+    """차트 위 배지용 요약 — 세 페어의 20일선 괴리율·RSI만 계산한다(차트 PNG 없음).
+
+    배지는 페어 라벨(NQ/YM · ES/YM · ES/NQ)을 키로 담는다(기준 코드는 MES가 겹친다).
+    """
     tickers = sorted({c.ticker for c in CONTRACTS.values()})
     bars_by_ticker: Dict[str, List[Bar]] = {}
     for ticker in tickers:
@@ -517,9 +525,10 @@ def compute_pair_badges() -> PairBadges:
         cb = CONTRACTS[base]
         cq = CONTRACTS[quote]
         stat = compute_spread_stat(base, quote, bars_by_ticker)
-        badges[base] = PairBadge(
+        label = f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}"
+        badges[label] = PairBadge(
             base=base, quote=quote,
-            label=f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}",
+            label=label,
             dev_pct=stat.dev_pct, rsi=stat.rsi,
             key=stat.key, state=BADGE_STATES.get(stat.key, "중립"),
             asof=asof, points=len(stat.dates),
