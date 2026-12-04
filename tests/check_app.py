@@ -3019,13 +3019,13 @@ def test_widget_script_runs() -> None:
     def caps(nodes, w, h):
         return [n for n in nodes if n["kind"] == "stack" and n["w"] == w and n["h"] == h]
 
-    # ── small: 4행·배지 30×21·가격 없음 (기존 큰 글씨 버전 유지) ──
+    # ── small: 4행·배지 29×21·가격 없음 (기존 큰 글씨 버전 유지) ──
     nodes, reqs = run("small")
     assert reqs == [], reqs
     assert nodes[0]["grad"] == ["#0A0E17", "#121926"], nodes[0]
     shown = [t for t in texts(nodes) if t in {short.get(i["name"], i["name"]) for i in data["items"]}]
     assert len(shown) == 4, shown
-    badges = caps(nodes, 30, 21)
+    badges = caps(nodes, 29, 21)
     assert len(badges) == 12, len(badges)
     assert all(n["radius"] > 0 for n in badges), "캡슐 모서리가 없습니다"
     assert not any(t.endswith("%") and t[0].isdigit() for t in texts(nodes)), "small엔 가격이 없습니다"
@@ -3047,7 +3047,7 @@ def test_widget_script_runs() -> None:
     for name in ("코스피", "S&P", "나스닥", "다우"):
         assert name in t, (name, t)
     assert "코스닥" not in t and "코스피200" not in t, "medium 왼쪽은 네 지수만"
-    assert len(caps(med, 27, 17)) == 12, len(caps(med, 27, 17))
+    assert len(caps(med, 25, 17)) == 12, len(caps(med, 25, 17))
     assert "주" in t and "일" in t and "15" in t
 
     # 가운데 1pt 세로 구분선

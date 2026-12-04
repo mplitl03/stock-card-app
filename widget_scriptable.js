@@ -105,8 +105,8 @@ function layoutFor(family) {
 const MED_LEFT = {
   title: 13, time: 8.5,
   headFont: 9.5, headH: 11, headGapBefore: 5, headGapAfter: 3,
-  rowH: 24, rowGap: 1.5, name: 12.5, nameW: 38,
-  cellW: 26, cellGap: 2, badgeW: 26, badgeH: 17, badgeFont: 9, badgeRadius: 5,
+  rowH: 24, rowGap: 1.5, name: 12, nameW: 36,
+  cellW: 25, cellGap: 1.5, badgeW: 25, badgeH: 17, badgeFont: 9, badgeRadius: 5,
 };
 
 // 점수("3/4")·판정(롱/숏/중립)·미리 계산된 강도(롱3 …) → 캡슐 톤.
@@ -686,7 +686,7 @@ function buildPairPanel(panel, pairs) {
 }
 
 async function buildMedium(widget, data) {
-  widget.setPadding(10, 12, 10, 12);
+  widget.setPadding(8, 10, 8, 10);
 
   let pairs = null;
   try {
@@ -698,8 +698,7 @@ async function buildMedium(widget, data) {
   const body = widget.addStack();
   body.centerAlignContent();
 
-  const leftW = 134;
-  const rightW = 167;
+  const leftW = 122;
 
   const left = body.addStack();
   left.layoutVertically();
@@ -714,9 +713,10 @@ async function buildMedium(widget, data) {
 
   body.addSpacer(6);
 
+  // 오른쪽은 폭을 비워 남는 자리를 모두 쓰게 한다 — 기기 폭이 좁아도 넘치지 않는다.
   const right = body.addStack();
   right.layoutVertically();
-  right.size = new Size(rightW, 0);
+  right.size = new Size(0, 0);  // 0 = 남는 폭을 모두 채운다
   buildPairPanel(right, pairs);
 }
 
