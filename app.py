@@ -8,7 +8,8 @@
     · 알약형 세부 메뉴 5개 — 🧭 개요·점수 / 💎 밸류에이션 / 🎯 목표주가 / 📊 수급·공시 / 📑 실적
     (개요·점수·밸류에이션·목표주가는 company_dashboard 담당)
 탭 2(📈 추세 차트): 롱/숏 판정 + 심플 차트.
-    기본은 캔들 + 20선(굵은 금색) + 볼린저 상·하단만, 아래 칸 MACD는 막대 위주.
+    기본은 캔들 + 20선(굵은 금색) + 볼린저 상·하단만, 아래 칸 MACD는 막대 위주,
+    맨 아래 칸은 RSI(14) + 시그널선 + 골든/데드크로스 화살표(15분봉 지원).
     이평 5·60·120과 일목 전환선(9)·기준선(26)은 '상세 선 켜기'로만 나온다.
     4기준(20선·60선·일목·MACD)을 세어 📈 롱 우위 / 📉 숏 우위 / ⚖ 중립을 판정하고
     주봉·일봉을 나란히 보여 준다. 알약은 주요 지수 6개(코스피·코스닥·코스피200·
@@ -30,6 +31,7 @@ from __future__ import annotations
 import json
 import time
 import traceback
+from datetime import datetime
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -88,6 +90,7 @@ from supply_dart import (
 )
 from trend_chart import (
     DISPLAY_BARS,
+    INTRADAY_TF,
     SEARCH_PLACEHOLDER,
     SYMBOL_NAMES,
     TIMEFRAMES,
@@ -96,14 +99,18 @@ from trend_chart import (
     build_trend_figure,
     contrast_line,
     find_symbol,
+    intraday_name,
     judge_trend,
     legend_items,
+    load_bars,
+    load_intraday_bars,
     load_timeframes,
     pair_labels,
     pick_timeframe,
     resolve_trend_symbol,
     scan_long_short,
     summarize,
+    to_weekly,
 )
 
 st.set_page_config(
@@ -653,6 +660,12 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-band { font-size: .69rem; color: #8C98AC; margin-top: .34rem; }
 .tc-band b { color: #C9D3E2; }
 .tc-band b.warn { color: #E7BC55; }
+.tc-rsi { font-size: .7rem; color: #8C98AC; margin-top: .34rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem; font-variant-numeric: tabular-nums; }
+.tc-rsi b { font-size: .78rem; font-weight: 850; color: #C9B6FF; }
+.tc-rsi .x { font-weight: 800; color: #A7B3C6; }
+.tc-rsi.up .x { color: #58D68D; }
+.tc-rsi.down .x { color: #7FB1F5; }
+.tc-rsi .s { color: #B39A5B; }
 .tc-vd-action { margin-top: .46rem; font-size: .76rem; font-weight: 750; color: #F3F7FD; background: rgba(255, 255, 255, .055); border-radius: 9px; padding: .42rem .55rem; line-height: 1.45; }
 .tc-tf-pair { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .45rem; }
 .tc-tf-chip { font-size: .68rem; font-weight: 800; padding: .2rem .5rem; border-radius: 999px; border: 1px solid #2A3547; color: #C9D3E2; background: #141A24; }
@@ -1383,7 +1396,7 @@ def _tc_legend_html(detail: bool = False) -> str:
     return f'<div class="tc-lg-row">{items}</div>'
 
 
-def _tc_head_html(sym, summary: dict, source: str, timeframe: str) -> str:
+def _tc_head_html(name: str, sym, summary: dict, source: str, timeframe: str) -> str:
     """차트 위 머리 — 이름·현재가·등락률과 기준 시점(배지는 아래 판정 카드로 옮겼다)."""
     change = summary["change"]
     if change is None:
@@ -1392,17 +1405,34 @@ def _tc_head_html(sym, summary: dict, source: str, timeframe: str) -> str:
         tone = "up" if change > 0 else ("down" if change < 0 else "flat")
         chg = f"{change:+.2f}%"
     moment = summary["date"]
-    when = f"{moment:%Y-%m-%d}({WEEKDAYS[moment.weekday()]})"
-    unit = "주" if timeframe == "주봉" else "일"
+    if isinstance(moment, datetime):
+        when = f"{moment:%m-%d %H:%M}"
+    else:
+        when = f"{moment:%Y-%m-%d}({WEEKDAYS[moment.weekday()]})"
+    unit = {INTRADAY_TF: "15분"}.get(timeframe, "주" if timeframe == "주봉" else "일")
     partial = f" · 이번 {unit} 진행 중" if summary.get("partial") else ""
     shown = min(DISPLAY_BARS[timeframe], summary["bars"])
     return (
         f'<div class="tc-head">'
-        f'<div><div class="tc-name">{sym.name}<span class="mk">{sym.market}</span></div>'
+        f'<div><div class="tc-name">{name}<span class="mk">{sym.market}</span></div>'
         f'<div class="tc-meta">{when} {timeframe} 기준{partial} · 최근 {shown}봉 · 전체 {summary["bars"]}봉 · 출처 {source}</div></div>'
         f'<div class="tc-price">{_tc_price_text(summary["close"])}'
         f'<span class="chg {tone}">{chg}</span></div></div>'
-        f'<div class="tc-meta">등락률은 직전 {unit} 종가 대비</div>'
+        f'<div class="tc-meta">등락률은 직전 {unit} 봉 종가 대비</div>'
+    )
+
+
+def _tc_rsi_html(verdict) -> str:
+    """판정 카드 맨 아래 참고 줄 — RSI(14) 수치와 최근 교차 상태(점수에는 안 넣는다)."""
+    snap = getattr(verdict, "rsi", None)
+    if snap is None or snap.value is None:
+        return ""
+    zone = f" · {snap.zone_text}" if snap.zone_text else ""
+    sig_html = f'<span class="s">시그널 {snap.signal:.1f}</span>' if snap.signal is not None else ""
+    return (
+        f'<div class="tc-rsi {snap.tone}">'
+        f'<span class="v">RSI(14) <b>{snap.value:.1f}</b>{zone}</span>'
+        f'<span class="x">{snap.cross_text}</span>{sig_html}</div>'
     )
 
 
@@ -1415,29 +1445,44 @@ def _tc_crit_row(row) -> str:
     )
 
 
-def _tc_verdict_html(verdict, weekly, daily, timeframe: str) -> str:
-    """롱/숏 종합 판정 카드 — 큰 판정 + 점수 + 4기준 + 행동 한 줄 + 주봉/일봉 대조."""
+def _tc_pair(verdict, timeframe: str, daily, weekly):
+    """판정 카드의 큰 주기·작은 주기 짝 — ((큰 판정, 이름), (작은 판정, 이름))."""
+    if timeframe == INTRADAY_TF:
+        return (daily, "일봉"), (verdict, INTRADAY_TF)
+    if timeframe == "일봉":
+        return (weekly, "주봉"), (verdict, "일봉")
+    return (verdict, "주봉"), (daily, "일봉")
+
+
+def _tc_verdict_html(verdict, big, small) -> str:
+    """롱/숏 종합 판정 카드 — 큰 판정 + 점수 + 4기준 + 행동 한 줄 + 주기 대조 + RSI 참고.
+
+    `big`·`small`은 (판정, 주기 이름) 짝이다. 15분봉을 고르면 큰 주기=일봉,
+    작은 주기=15분봉이 되어 칩과 해석 문구가 그에 맞게 바뀐다.
+    """
+    big_verdict, big_tf = big
+    small_verdict, small_tf = small
     rows = "".join(_tc_crit_row(r) for r in verdict.rows)
     band = ""
     if verdict.band is not None:
         band = (f'<div class="tc-band">볼린저 밴드 위치 '
                 f'<b class="{verdict.band.tone}">{verdict.band.state}</b>'
                 f' <span>{verdict.band.detail}</span></div>')
-    w_label, d_label = pair_labels(weekly, daily)
+    big_label, small_label = pair_labels(big_verdict, small_verdict)
     chips = (
-        f'<span class="tc-tf-chip {weekly.verdict}">주봉 · {w_label}</span>'
-        f'<span class="tc-tf-chip {daily.verdict}">일봉 · {d_label}</span>'
+        f'<span class="tc-tf-chip {big_verdict.verdict}">{big_tf} · {big_label}</span>'
+        f'<span class="tc-tf-chip {small_verdict.verdict}">{small_tf} · {small_label}</span>'
     )
-    line, tone = contrast_line(weekly, daily)
-    unit = "주봉" if timeframe == "주봉" else "일봉"
+    line, tone = contrast_line(big_verdict, small_verdict, big_tf, small_tf)
     return (
         f'<div class="tc-verdict {verdict.verdict}">'
         f'<div class="tc-vd-title {verdict.verdict}">{verdict.headline}</div>'
-        f'<div class="tc-vd-score">{unit} 기준 4개 중 · '
+        f'<div class="tc-vd-score">{verdict.timeframe} 기준 4개 중 · '
         f'<b class="long">롱 {verdict.long}</b> / {verdict.total} · '
         f'<b class="short">숏 {verdict.short}</b> / {verdict.total}</div>'
         f'<div class="tc-crits">{rows}</div>'
         f'{band}'
+        f'{_tc_rsi_html(verdict)}'
         f'<div class="tc-vd-action">➜ {verdict.action}</div>'
         f'<div class="tc-tf-pair">{chips}</div>'
         f'<div class="tc-contrast {tone}">{line}</div>'
@@ -1508,6 +1553,19 @@ def _tc_help() -> None:
             "- **볼린저 밴드 위치**: 상단 근처면 과열 주의, 중단이면 안착, 하단이면 반등 시도로 읽습니다."
         )
         st.markdown(
+            "**맨 아래 RSI(14) 칸**은 트레이딩뷰 기본값(Wilder)으로 계산한 RSI와 그 14기간 "
+            "단순이동평균인 **노란 시그널선**입니다. 30·70 점선 사이가 보통 구간이고, "
+            "**RSI가 시그널선을 위로 뚫는 봉에 초록 ▲(골든크로스), 아래로 뚫는 봉에 파랑 ▼(데드크로스)** "
+            "를 찍습니다. ▲는 매수 힘이 돌아서는 자리, ▼는 식는 자리로 보고, "
+            "특히 RSI가 30 근처에서 올라오는 ▲는 반등 타점으로 더 씩 봅니다."
+        )
+        st.markdown(
+            "**15분봉**은 최근 5거래일을 15분 한 봉으로 그립니다(96봉 = 24시간 분량). "
+            "S&P500·나스닥100·다우는 밤사이 흐름이 끊기지 않는 **선물(ES=F·NQ=F·YM=F)**로 그려 "
+            "4번 탭 실시간 차트와 같은 흐름을 봅니다. 국내 지수·직접 검색한 종목은 그 종목의 15분봉이고, "
+            "가로축은 봉을 고르게 펜쳐 놓아 장 마감 뒤 빈 시간이 화면을 채우지 않습니다(시각은 KST)."
+        )
+        st.markdown(
             "주봉은 월~금을 한 봉으로 묶습니다(시가=월요일 시가, 종가=금요일 종가). "
             "그래서 마지막 봉은 금요일 전까지 계속 움직입니다. "
             "지표는 종가 기준이라 장중에는 마지막 봉 값이 바뀝니다."
@@ -1517,8 +1575,9 @@ def _tc_help() -> None:
 def render_trend_chart_tab() -> None:
     md(
         '<div class="app-sub">지수를 누르거나 <b>종목을 검색</b>하면 그 자리에서 '
-        '<b>📈 롱 / 📉 숏 판정</b>과 <b>심플 차트</b>(캔들 + 20선 + 볼린저 밴드)를 보여 줍니다. '
-        '판정은 20선·60선·일목 전환/기준·MACD 네 가지를 세고, <b>주봉(큰 흐름)과 일봉(단기)</b>을 나란히 봅니다.</div>')
+        '<b>📈 롱 / 📉 숏 판정</b>과 <b>심플 차트</b>(캔들 + 20선 + 볼린저 + MACD + RSI)를 보여 줍니다. '
+        '판정은 20선·60선·일목 전환/기준·MACD 네 가지를 세고, <b>주봉·일봉·15분봉</b>을 골라 볼 수 있습니다. '
+        '<b>RSI(14)</b> 칸의 초록 ▲·파랑 ▼는 시그널선과의 골든/데드크로스입니다.</div>')
 
     picked = st.pills(
         "지수", SYMBOL_NAMES, default=None,
@@ -1589,15 +1648,26 @@ def render_trend_chart_tab() -> None:
     sym = _tc_symbol(state)
     tf = pick_timeframe(state.get("timeframe"))
     try:
-        with st.spinner("일봉을 받아 지표를 계산하는 중…"):
-            daily, weekly, source = load_timeframes(sym)
-            bars = weekly if tf == "주봉" else daily
-            summary = summarize(bars, tf)
-            verdict = judge_trend(bars, tf)
-            if tf == "주봉":
-                weekly_verdict, daily_verdict = verdict, judge_trend(daily, "일봉")
-            else:
-                weekly_verdict, daily_verdict = judge_trend(weekly, "주봉"), verdict
+        if tf == INTRADAY_TF:
+            with st.spinner("15분봉을 받아 지표를 계산하는 중…"):
+                bars, source = load_intraday_bars(sym)
+            with st.spinner("일봉으로 큰 흐름을 판정하는 중…"):
+                daily, _ = load_bars(sym)
+                summary = summarize(bars, tf)
+                verdict = judge_trend(bars, tf)
+                daily_verdict = judge_trend(daily, "일봉")
+                big, small = _tc_pair(verdict, tf, daily_verdict, None)
+        else:
+            with st.spinner("일봉을 받아 지표를 계산하는 중…"):
+                daily, weekly, source = load_timeframes(sym)
+                bars = weekly if tf == "주봉" else daily
+                summary = summarize(bars, tf)
+                verdict = judge_trend(bars, tf)
+                if tf == "주봉":
+                    weekly_verdict, daily_verdict = verdict, judge_trend(daily, "일봉")
+                else:
+                    weekly_verdict, daily_verdict = judge_trend(weekly, "주봉"), verdict
+                big, small = _tc_pair(verdict, tf, daily_verdict, weekly_verdict)
     except TrendChartError as exc:
         st.error(str(exc))
         return
@@ -1607,8 +1677,9 @@ def render_trend_chart_tab() -> None:
             st.code(traceback.format_exc())
         return
 
-    md(_tc_head_html(sym, summary, source, tf))
-    md(_tc_verdict_html(verdict, weekly_verdict, daily_verdict, tf))
+    head_name = intraday_name(sym) if tf == INTRADAY_TF else sym.name
+    md(_tc_head_html(head_name, sym, summary, source, tf))
+    md(_tc_verdict_html(verdict, big, small))
 
     detail = st.toggle("상세 선 켜기 — 이평 5·60·120 · 일목 전환·기준",
                        value=False, key="tc_detail")
@@ -1621,8 +1692,10 @@ def render_trend_chart_tab() -> None:
     md(_tc_legend_html(detail))
     _mm_plot(fig, key="tc_plot")
     shown = min(DISPLAY_BARS[tf], summary["bars"])
-    unit = "주봉(월~금 한 봉, 마지막 봉은 이번 주 진행 값)" if tf == "주봉" else "일봉"
-    md(f'<div class="tc-note">{unit} 최근 {shown}봉. 위·아래 칸 모두 손가락으로 끌어 이동·확대할 수 있습니다.</div>')
+    unit = {INTRADAY_TF: "15분봉(KST, 봉을 고르게 펼쳐 표시)",
+            "주봉": "주봉(월~금 한 봉, 마지막 봉은 이번 주 진행 값)"}.get(tf, "일봉")
+    tail = "" if tf == INTRADAY_TF else " · 위·아래 칸 모두 손가락으로 끌어 이동·확대할 수 있습니다."
+    md(f'<div class="tc-note">{unit} 최근 {shown}봉{tail}</div>')
     _tc_help()
 
 
@@ -2471,6 +2544,7 @@ md(
     '수급(외국인·기관 순매수)은 네이버 금융 투자자별 매매 동향, 공시는 DART 공개 검색(dart.fss.or.kr), '
     '국내 실적은 네이버 금융 요약 재무(키를 넣으면 Open DART 정기보고서), 미국 실적은 Yahoo Finance, '
     'PER·EPS는 네이버 금융·Yahoo Finance에서 가져옵니다. 뉴스는 Google News·네이버 금융·Yahoo Finance에서 가져옵니다. '
-    '추세 차트의 주봉은 같은 일봉을 월~금으로 묶어 계산하고, 볼린저·이평·일목 전환/기준선·MACD도 모두 종가·고저 기준으로 직접 계산한 값입니다. '
+    '추세 차트의 주봉은 같은 일봉을 월~금으로 묶어 계산하고, 볼린저·이평·일목 전환/기준선·MACD·RSI(14)도 모두 종가·고저 기준으로 직접 계산한 값입니다. '
+    '15분봉은 Yahoo Finance 15m·5d(미국 3대 지수는 ES=F·NQ=F·YM=F 선물)이고, RSI 시그널은 RSI의 SMA 14입니다. '
     '데이터가 지연되거나 휴장일 수 있으며, 이 카드와 검색 결과는 투자 판단을 돕기 위한 참고 자료일 뿐 '
     '매수·매도 권유가 아닙니다.</div>')

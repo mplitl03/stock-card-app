@@ -383,6 +383,61 @@ def fetch_yahoo_daily(symbol: str, range_: str = "1y") -> List[Bar]:
     return bars
 
 
+# 한국 시간 — 분봉 시각은 전부 KST로 맞춘다(사용자가 보는 시계와 같게).
+KST = timezone(timedelta(hours=9))
+
+
+def fetch_yahoo_intraday(symbol: str, interval: str = "15m",
+                         range_: str = "5d") -> List[Bar]:
+    """Yahoo Finance chart API로 분봉(기본 15분봉)을 가져온다.
+
+    2026-12-04 사용자가 추세 차트에 15분봉을 달라고 해 추가했다. 봉의 `date`는
+    **KST 기준 datetime**이다(다른 함수의 일봉은 date). Yahoo가 주는 timestamp는
+    UTC 초 단위라 9시간을 더해 KST로 바꾸고, 표시할 때 시:분이 그대로 보이게 한다.
+    15분봉은 종가가 비어 있는 봉(null)이 섞여 오므로 그 봉은 건너뛴다.
+    """
+    cache_key = f"yahoo-intraday:{symbol}:{interval}:{range_}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return list(cached)
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(symbol)}"
+    resp = _get(url, {"range": range_, "interval": interval, "includePrePost": "false"})
+    payload = resp.json()
+    chart = payload.get("chart") or {}
+    if chart.get("error"):
+        raise DataError(str(chart.get("error")))
+    results = chart.get("result") or []
+    if not results:
+        raise DataError("Yahoo Finance 응답에 결과가 없습니다.")
+    result = results[0]
+    timestamps = result.get("timestamp") or []
+    quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+    opens = quote.get("open") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    closes = quote.get("close") or []
+    volumes = quote.get("volume") or []
+
+    bars: List[Bar] = []
+    for i, ts in enumerate(timestamps):
+        try:
+            c = closes[i]
+            if c is None:
+                continue
+            o = opens[i] if i < len(opens) and opens[i] is not None else c
+            h = highs[i] if i < len(highs) and highs[i] is not None else c
+            l = lows[i] if i < len(lows) and lows[i] is not None else c
+            v = volumes[i] if i < len(volumes) and volumes[i] is not None else 0
+        except IndexError:
+            continue
+        moment = datetime.fromtimestamp(int(ts), tz=KST).replace(tzinfo=None)
+        bars.append(Bar(moment, float(o), float(h), float(l), float(c), float(v or 0)))
+    bars.sort(key=lambda b: b.date)
+    if bars:
+        _cache_put(cache_key, list(bars))
+    return bars
+
+
 def fetch_index_daily(symbol: str, yahoo_range: str = "2y",
                       naver_count: int = 300) -> Tuple[List[Bar], str]:
     """지수·선물 일봉. 국내 지수는 네이버 금융을 먼저 보고 Yahoo로 대체한다.

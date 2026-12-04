@@ -48,10 +48,13 @@
 40) ⚖️ 실시간 차트 옆 작은 🔄: 제목 줄 배치 · 누르면 배지 캐시·위젯 다시 로드 · 계산 결과 유지
 41) ⚖️ 차트 새로고침 소스 가드(캐시 비우기·rerun·위젯 다시 로드·작은 버튼 CSS)
 42) 📈 추세 차트 지표 단위: SMA·EMA·볼린저(20,2)·MACD(12,26,9)·일목 전환/기준선, 일봉→주봉 묶기
-43) 📈 심플 차트 그림: 기본은 캔들+20선+볼린저 상·하단+MACD 막대(6 trace·450px·주봉 52봉/일봉 90봉),
-    상세 선을 켜면 예전 알상무 세팅 12 trace(이평 4·전환/기준·시그널), 후행스팬·구름대 없음
-44) 📈 추세 차트 탭: 그리기·주봉↔일봉·지수 알약(6개)·종목 검색·상세 선·새로고침 초기화
+43) 📈 심플 차트 그림: 기본 캔들+20선+볼린저+MACD+RSI(14) 세 칸(580px·주봉 52봉/일봉 90봉),
+    상세 선을 켜면 예전 알상무 세팅 + RSI, 후행스팬·구름대 없음
+43-1) 📈 RSI(14)·시그널(SMA14)·교차 화살표: Wilder 평활·골든(▲)/데드(▼) 봉 판정·교차 문구
+43-2) 📈 15분봉: KST datetime·96봉·카테고리 축·RSI 화살표 마커·미국 3대 지수는 선물(ES=F·NQ=F·YM=F)
+44) 📈 추세 차트 탭: 그리기·주봉↔일봉↔15분봉·지수 알약(6개)·종목 검색·상세 선·새로고침 초기화
 45) 📈 추세 차트 실데이터: 코스피·삼성전자·나스닥100 일봉 → 주봉 변환·지표 순서(하단≤중심≤상단)
+45-1) 📈 추세 차트 실데이터 15분봉: 코스피·S&P500(ES=F) 최근 봉·판정·RSI·차트
 46) 📈 롱/숏 판정: 4기준(20선·60선·일목·MACD) 점수·임계값(3↔1)·주봉/일봉 대조·밴드 위치·행동 한 줄
 47) 📈 롱/숏 스캔: 주요 지수 6개만(개별 종목 제외) 주봉·일봉 판정 + 표 렌더링
 """
@@ -1864,6 +1867,20 @@ def _trend_bars(days: int = 420, start: date = date(2025, 1, 6)) -> list:
     return out
 
 
+def _trend_intraday_bars(n: int = 320, start: datetime = datetime(2026, 12, 1, 9, 0)) -> list:
+    """테스트용 15분봉 — 오르내리기를 되풀이해 RSI 교차가 여럿 생기게 만든다."""
+    import math
+
+    from data_fetcher import Bar
+
+    out = []
+    for i in range(n):
+        base = 100.0 + 6.0 * math.sin(i / 6.0) + i * 0.02
+        out.append(Bar(start + timedelta(minutes=15 * i),
+                       base, base + 0.6, base - 0.5, base + 0.15, 100.0 + i))
+    return out
+
+
 def test_trend_indicators_unit() -> None:
     """📈 추세 차트 지표 — SMA·EMA·볼린저(20,2)·MACD(12,26,9)·일목 전환/기준선·주봉 묶기."""
     import statistics
@@ -1942,27 +1959,84 @@ def test_trend_indicators_unit() -> None:
     weekly_long = to_weekly(_trend_bars(420))
     ind = compute_indicators(weekly_long)
     assert ind["bb_lower"][-1] <= ind["bb_mid"][-1] <= ind["bb_upper"][-1]
+    assert len(ind["rsi"]) == len(weekly_long) and len(ind["rsi_signal"]) == len(weekly_long)
+
+
+def test_trend_rsi_unit() -> None:
+    """📈 RSI(14) — Wilder 평활·시그널(SMA14)·골든/데드크로스 봉·교차 문구."""
+    from trend_chart import (
+        RSI_N, RSI_SIGNAL_N, _sma_sparse, rsi, rsi_crosses, rsi_snapshot,
+    )
+
+    assert RSI_N == 14 and RSI_SIGNAL_N == 14
+
+    # 계속 오르면 100, 계속 내리면 0, 변동이 없으면 50
+    rising = [float(i) for i in range(1, 41)]
+    line = rsi(rising)
+    assert line[RSI_N - 1] is None and line[RSI_N] == 100.0, line[:16]
+    falling = list(reversed(rising))
+    assert rsi(falling)[-1] == 0.0
+    assert rsi([5.0] * 40)[-1] == 50.0
+
+    # Wilder 평활 — 첫 값은 14봉 단순평균, 다음 봉은 (이전×13 + 이번)/14
+    closes = [44.34, 44.09, 44.15, 43.61, 44.33, 44.83, 45.10, 45.42, 45.84,
+              46.08, 45.89, 46.03, 45.61, 46.28, 46.28, 46.00, 46.03, 46.41,
+              46.22, 45.64]
+    line = rsi(closes)
+    diffs = [closes[i] - closes[i - 1] for i in range(1, 15)]
+    gain = sum(d for d in diffs if d > 0) / 14
+    loss = -sum(d for d in diffs if d < 0) / 14
+    assert abs(line[14] - (100 - 100 / (1 + gain / loss))) < 1e-9, line[14]
+    d = closes[15] - closes[14]
+    gain2 = (gain * 13 + max(d, 0.0)) / 14
+    loss2 = (loss * 13 + max(-d, 0.0)) / 14
+    assert abs(line[15] - (100 - 100 / (1 + gain2 / loss2))) < 1e-9, line[15]
+
+    # 시그널 = RSI의 14기간 단순이동평균(값이 있는 곳부터 평균)
+    long_line = rsi(rising)
+    sig = _sma_sparse(long_line, RSI_SIGNAL_N)
+    first = RSI_N + RSI_SIGNAL_N - 1
+    assert sig[first - 1] is None and sig[first] is not None, first
+    assert abs(sig[first] - sum(long_line[RSI_N:first + 1]) / RSI_SIGNAL_N) < 1e-9
+
+    # 교차 — 상향 돌파한 봉이 골든, 하향 이탈한 봉이 데드
+    a = [None, 30.0, 36.0, 30.0, 20.0]
+    b = [None, 34.0, 34.0, 34.0, 34.0]
+    golden, dead = rsi_crosses(a, b)
+    assert golden == [2] and dead == [3], (golden, dead)
+
+    # 스냅샷 문구 — 최근 교차가 골든이면 ▲, 당봉이면 '이번 봉'
+    snap = rsi_snapshot({"rsi": a + [24.0], "rsi_signal": b + [30.0]})
+    assert snap.value == 24.0 and snap.cross == "dead", snap
+    assert snap.bars_ago == 2 and "▼ 데드크로스" in snap.cross_text, snap.cross_text
+    assert snap.zone_text == "침체"
+    assert "▲ 골든" in rsi_snapshot({"rsi": a[:3], "rsi_signal": b[:3]}).cross_text
+    assert rsi_snapshot({"rsi": [None], "rsi_signal": [None]}).value is None
 
 
 def test_trend_figure_unit() -> None:
-    """📈 심플 차트 — 기본 3선(20선·밴드 상/하) + MACD 막대, 상세 선은 12 trace."""
+    """📈 심플 차트 — 캔들+20선+볼린저+MACD+RSI(14) 세 칸, 상세 선·화살표 마커."""
     from trend_chart import (
-        CHART_HEIGHT, DISPLAY_BARS, MA_PERIODS, TENKAN, KIJUN, build_trend_figure,
-        legend_items, to_weekly,
+        CHART_HEIGHT, DISPLAY_BARS, MA_PERIODS, RSI_N, RSI_SIGNAL_N, TENKAN, KIJUN,
+        build_trend_figure, legend_items, to_weekly,
     )
 
     bars = _trend_bars(420)
     fig = build_trend_figure(bars, "테스트", "주봉")
     kinds = [t.type for t in fig.data]
     assert kinds[0] == "candlestick", kinds
-    assert len(fig.data) == 6, kinds
+    names = [t.name for t in fig.data]
+    # 기본 트레이스 8개(캔들·볼린저 2·20선·히스토그램·MACD·RSI·시그널) + 교차 화살표(있을 때만)
+    base = {"캔들", "볼린저", f"볼린저(20,2)", "MA20", "MACD 히스토그램", "MACD",
+            f"RSI({RSI_N})", f"RSI 시그널(SMA{RSI_SIGNAL_N})"}
+    assert base <= set(names), names
+    assert set(names) <= base | {"▲ 골든크로스", "▼ 데드크로스"}, names
 
     candle = fig.data[0]
     assert candle.increasing.fillcolor == "#EF4444", candle.increasing.fillcolor
     assert candle.decreasing.fillcolor == "#3B82F6", candle.decreasing.fillcolor
     assert len(candle.x) == DISPLAY_BARS["주봉"] == 52, f"화면 봉 수 {len(candle.x)}"
 
-    names = [t.name for t in fig.data]
     assert names.count("MA20") == 1, names
     # 기본 가격 칸의 선은 20선·볼린저 상·하 세 개뿐
     price_lines = [t for t in fig.data[:4] if t.type == "scatter"]
@@ -1981,22 +2055,31 @@ def test_trend_figure_unit() -> None:
     bars_trace = [t for t in fig.data if t.type == "bar"]
     assert len(bars_trace) == 1 and bars_trace[0].yaxis == "y2", "MACD 히스토그램이 아래 칸에 없습니다"
     assert fig.layout.yaxis2 is not None
-    assert fig.layout.showlegend is False, "기본 범례는 끄고 색점 줄로 대신합니다"
-    assert fig.layout.height == CHART_HEIGHT and 420 <= CHART_HEIGHT <= 460, CHART_HEIGHT
+    # RSI는 세 번째 칸(0~100)이고 30·70 가이드 점선이 있다
+    rsi_trace = [t for t in fig.data if t.name == f"RSI({RSI_N})"][0]
+    assert rsi_trace.yaxis == "y3", rsi_trace.yaxis
+    assert tuple(fig.layout.yaxis3.range) == (0, 100), fig.layout.yaxis3.range
+    guides = [s for s in fig.layout.shapes if getattr(s, "y0", None) in (30.0, 70.0)]
+    assert len({s.y0 for s in guides}) == 2, [getattr(s, "y0", None) for s in fig.layout.shapes]
+    assert all(s.line.dash == "dot" for s in guides), "30·70 가이드는 점선이어야 합니다"
 
-    # 범례 — 심플 3개(20선·밴드·MACD), 상세는 예전 9개
+    assert fig.layout.showlegend is False, "기본 범례는 끄고 색점 줄로 대신합니다"
+    assert fig.layout.height == CHART_HEIGHT and 560 <= CHART_HEIGHT <= 600, CHART_HEIGHT
+
+    # 범례 — 심플 7개(20선·밴드·MACD + RSI 2 + 화살표 2), 상세는 예전 9개 + RSI 4
     simple = legend_items()
-    assert len(simple) == 3, simple
+    assert len(simple) == 7, simple
     assert dict(simple)["20선(중심)"].startswith("#")
+    assert dict(simple)["▲ 골든"] == "#22C55E" and dict(simple)["▼ 데드"] == "#3B82F6", simple
     detail_names = [label for label, _ in legend_items(True)]
     for n in MA_PERIODS:
         assert f"MA{n}" in detail_names, detail_names
-    assert len(detail_names) == 9, detail_names
+    assert len(detail_names) == 13, detail_names
 
-    # 상세 선을 켜면 예전 알상무 세팅 전체(12 trace: 캔들+밴드2+이평4+전환/기준+히스토그램+MACD+시그널)
+    # 상세 선을 켜면 예전 알상무 세팅 전체 + RSI 칸
     full = build_trend_figure(bars, "테스트", "주봉", detail=True)
-    assert len(full.data) == 12, [t.name for t in full.data]
     full_names = [t.name for t in full.data]
+    assert 14 <= len(full.data) <= 16, full_names
     for n in MA_PERIODS:
         assert f"MA{n}" in full_names, full_names
     assert any(name.startswith(f"전환선({TENKAN})") for name in full_names), full_names
@@ -2009,6 +2092,55 @@ def test_trend_figure_unit() -> None:
     assert not weekly.layout.xaxis.rangebreaks, "주봉에 주말 rangebreaks가 걸렸습니다"
     assert daily.layout.xaxis.rangebreaks, "일봉에 주말 빈칸 제거가 없습니다"
     assert len(daily.data[0].x) == DISPLAY_BARS["일봉"] == 90, len(daily.data[0].x)
+
+
+def test_trend_intraday_unit() -> None:
+    """📈 15분봉 — KST datetime·96봉·카테고리 축·RSI 교차 화살표·선물 심볼."""
+    from trend_chart import (
+        DISPLAY_BARS, INTRADAY_FUTURES, RSI_N, build_trend_figure, find_symbol,
+        intraday_name, intraday_targets, judge_trend, resolve_trend_symbol, summarize,
+    )
+
+    bars = _trend_intraday_bars(320)
+    assert all(isinstance(b.date, datetime) for b in bars[:3])
+
+    summary = summarize(bars, "15분봉")
+    assert summary["partial"] is False, "15분봉에 '이번 주 진행 중'이 붙었습니다"
+    assert summary["rsi"].value is not None
+    assert summary["ma_state"][0].startswith("20봉선"), summary["ma_state"]
+
+    verdict = judge_trend(bars, "15분봉")
+    assert verdict.timeframe == "15분봉" and verdict.total == 4, verdict.score_text
+    assert verdict.rsi is not None and verdict.rsi.value is not None
+    assert verdict.action
+
+    fig = build_trend_figure(bars, "테스트", "15분봉")
+    candle = fig.data[0]
+    assert len(candle.x) == DISPLAY_BARS["15분봉"] == 96, len(candle.x)
+    assert isinstance(candle.x[0], str) and len(candle.x[0]) == 11, candle.x[0]
+    assert fig.layout.xaxis.type == "category", fig.layout.xaxis.type
+    assert not fig.layout.xaxis.rangebreaks, "15분봉에 주말 rangebreaks가 걸렸습니다"
+    assert tuple(fig.layout.yaxis3.range) == (0, 100)
+
+    names = [t.name for t in fig.data]
+    assert "▲ 골든크로스" in names and "▼ 데드크로스" in names, names
+    for name, symbol, color in (("▲ 골든크로스", "triangle-up", "#22C55E"),
+                                ("▼ 데드크로스", "triangle-down", "#3B82F6")):
+        trace = [t for t in fig.data if t.name == name][0]
+        assert trace.marker.symbol == symbol and trace.marker.color == color, name
+        assert trace.mode == "markers" and trace.yaxis == "y3", name
+        assert all(0 <= yv <= 100 for yv in trace.y), name
+
+    # 미국 3대 지수 15분봉은 24시간 선물을 먼저 본다(4번 탭과 같은 심볼)
+    assert INTRADAY_FUTURES["S&P500"][0] == "ES=F"
+    assert intraday_targets(find_symbol("S&P500"))[0] == "ES=F"
+    assert intraday_targets(find_symbol("나스닥100"))[0] == "NQ=F"
+    assert intraday_targets(find_symbol("다우"))[0] == "YM=F"
+    assert intraday_name(find_symbol("S&P500")) == "S&P500 선물 (ES=F)"
+    assert intraday_targets(find_symbol("코스피")) == ["^KS11"], intraday_targets(find_symbol("코스피"))
+    # 국내 종목은 네이버 6자리 코드만 있어 .KS·.KQ로 Yahoo 심볼을 찾는다
+    kr = resolve_trend_symbol("삼성전자")
+    assert intraday_targets(kr) == ["005930.KS", "005930.KQ"], intraday_targets(kr)
 
 
 def test_trend_judge_unit() -> None:
@@ -2024,6 +2156,7 @@ def test_trend_judge_unit() -> None:
     assert v.total == 4 and v.long + v.short == 4, v.score_text
     assert v.long == 4 and v.short == 0, v.score_text
     assert v.verdict == "long" and v.headline.startswith("📈"), v.headline
+    assert v.rsi is not None and v.rsi.value is not None, v.rsi
     assert "롱 4 / 4" in v.score_text and "숏 0 / 4" in v.score_text, v.score_text
     assert v.action and "분할 매수" in v.action, v.action
 
@@ -2075,12 +2208,14 @@ def test_trend_chart_tab() -> None:
     assert len(charts) == 1, f"추세 차트 {len(charts)}개"
     spec = json.loads(charts[0].proto.spec)
     assert spec["data"][0]["type"] == "candlestick", spec["data"][0]["type"]
-    assert len(spec["data"]) == 6, len(spec["data"])
-    assert spec["layout"]["height"] == 450, spec["layout"]["height"]
+    trace_names = [d.get("name") for d in spec["data"]]
+    assert "RSI(14)" in trace_names and "RSI 시그널(SMA14)" in trace_names, trace_names
+    assert 8 <= len(spec["data"]) <= 10, len(spec["data"])
+    assert spec["layout"]["height"] == 580, spec["layout"]["height"]
 
     body = " ".join(str(m.value) for m in at.markdown)
     for token in ("tc-head", "tc-price", "tc-verdict", "tc-vd-title", "tc-vd-action",
-                  "tc-lg", "20선(중심)", "볼린저 상·하단", "롱", "숏",
+                  "tc-lg", "20선(중심)", "볼린저 상·하단", "RSI(14)", "롱", "숏",
                   "20선 위치", "60선 추세", "일목 전환·기준", "MACD",
                   "볼린저 밴드 위치", "주봉 ·", "일봉 ·", "코스피"):
         assert token in body, f"화면에 '{token}' 없음"
@@ -2095,14 +2230,31 @@ def test_trend_chart_tab() -> None:
     assert daily["layout"]["xaxis"]["rangebreaks"], "일봉인데 주말 빈칸이 남아 있습니다"
     assert "일봉 기준" in " ".join(str(m.value) for m in at.markdown)
 
-    # 상세 선을 켜면 예전 알상무 세팅(12 trace)이 나온다
+    # 상세 선을 켜면 예전 알상무 세팅 + RSI 칸
     at.toggle(key="tc_detail").set_value(True).run()
     _no_exception(at)
     detail = json.loads(at.get("plotly_chart")[0].proto.spec)
-    assert len(detail["data"]) == 12, len(detail["data"])
+    assert 14 <= len(detail["data"]) <= 16, len(detail["data"])
     body = " ".join(str(m.value) for m in at.markdown)
     for token in ("MA5", "MA60", "MA120", "전환선(9)", "기준선(26)", "시그널"):
         assert token in body, f"상세 선 '{token}' 없음"
+
+    # 15분봉 — RSI 칸·교차 화살표·선물 표기가 그대로 뜨고, 버튼 없이 다시 그린다
+    at.button_group(key="tc_tf").set_value("15분봉").run()
+    _no_exception(at)
+    assert at.session_state["tc_state"]["timeframe"] == "15분봉"
+    spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+    assert spec["layout"]["height"] == 580
+    names = [d.get("name") for d in spec["data"]]
+    assert "RSI(14)" in names, names
+    body = " ".join(str(m.value) for m in at.markdown)
+    assert "15분봉 기준" in body, body[:300]
+    assert "15분봉 ·" in body and "일봉 ·" in body, body[:300]
+
+    # 다시 일봉으로 돌아온다
+    at.button_group(key="tc_tf").set_value("일봉").run()
+    _no_exception(at)
+    assert at.session_state["tc_state"]["timeframe"] == "일봉"
 
     # 개별 종목은 검색창으로 — 입력하면 그 종목의 판정·차트로 바뀐다
     at.text_input(key="tc_query").set_value("삼성전자").run()
@@ -2188,6 +2340,35 @@ def test_trend_chart_real() -> None:
         assert verdict.headline[:1] in {"📈", "📉", "⚖"}, verdict.headline
 
 
+def test_trend_intraday_real() -> None:
+    """📈 15분봉 실데이터 — 코스피(^KS11)·S&P500 선물(ES=F) 최근 봉·판정·RSI·차트."""
+    from trend_chart import (
+        DISPLAY_BARS, INTRADAY_TF, build_trend_figure, find_symbol, judge_trend,
+        load_intraday_bars, summarize,
+    )
+
+    for name, symbol in (("코스피", "^KS11"), ("S&P500", "ES=F")):
+        sym = find_symbol(name)
+        bars, source = load_intraday_bars(sym)
+        assert len(bars) >= 60, f"{name} 15분봉 {len(bars)}봉"
+        assert symbol in source, source
+        assert isinstance(bars[-1].date, datetime), bars[-1].date
+        assert bars[-1].date >= datetime.now() - timedelta(days=7), bars[-1].date
+        assert all(b.low <= min(b.open, b.close) and b.high >= max(b.open, b.close)
+                   for b in bars[-5:]), f"{name} 15분봉 고저 오류"
+
+        verdict = judge_trend(bars, INTRADAY_TF)
+        assert verdict.total == 4 and verdict.long + verdict.short == 4, verdict.score_text
+        assert verdict.rsi is not None and verdict.rsi.value is not None, verdict.rsi
+        assert verdict.timeframe == INTRADAY_TF
+
+        summary = summarize(bars, INTRADAY_TF)
+        assert summary["close"] == bars[-1].close
+        fig = build_trend_figure(bars, name, INTRADAY_TF)
+        assert len(fig.data[0].x) == min(DISPLAY_BARS[INTRADAY_TF], len(bars))
+        assert tuple(fig.layout.yaxis3.range) == (0, 100)
+
+
 def main() -> int:
     print("Streamlit AppTest 점검 시작")
     check("앱 첫 로드(다섯 탭·자동 실행 없음)", test_initial_load)
@@ -2240,11 +2421,14 @@ def main() -> int:
     check("🔄 새로고침 버튼 배치·기준 시각 배지", test_refresh_controls)
     check("🔄 새로고침이 검색·지도 결과를 새로 계산", test_refresh_reloads_snapshot_tabs)
     check("📈 추세 차트 지표(볼린저·이평·일목 전환/기준·MACD·주봉)", test_trend_indicators_unit)
-    check("📈 심플 차트 그림(20선·밴드 3선 + MACD, 상세 선 12 trace)", test_trend_figure_unit)
+    check("📈 RSI(14)·시그널·골든/데드 크로스", test_trend_rsi_unit)
+    check("📈 심플 차트 그림(3칸: 가격·MACD·RSI, 상세 선)", test_trend_figure_unit)
+    check("📈 15분봉 차트(96봉·카테고리 축·교차 화살표·선물 심볼)", test_trend_intraday_unit)
     check("📈 롱/숏 판정(4기준 점수·임계값·주봉/일봉 대조)", test_trend_judge_unit)
     check("📈 추세 차트 탭(지수 알약·종목 검색·주기·상세 선·새로고침)", test_trend_chart_tab)
     check("📈 롱/숏 스캔(주요 지수 6개·표)", test_trend_scan)
     check("📈 추세 차트 실데이터(코스피·삼성전자·나스닥100)", test_trend_chart_real)
+    check("📈 추세 차트 15분봉 실데이터(코스피·S&P500 선물)", test_trend_intraday_real)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()

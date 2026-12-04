@@ -17,18 +17,31 @@
 계산은 전부 여기서 하고(네트워크는 data_fetcher), app.py는 화면만 그린다.
 주봉은 네이버·Yahoo 어느 쪽이든 일봉을 받아 월~금을 한 봉으로 묶는다
 (마지막 봉은 이번 주 진행 중 값). 그래야 두 시장의 주봉 기준이 같다.
+
+2026-12-04: 4번 탭 TradingView 무료 위젯은 RSI·시그널의 골든/데드크로스에
+화살표를 그릴 수 없어, 사용자가 "우리 앱 추세 차트에 15분봉과 교차 화살표를
+추가해 달라"고 했다. 그래서 세 가지를 더했다.
+
+  · 15분봉 — Yahoo Finance 15m·5d. 미국 3대 지수(S&P500·나스닥100·다우)는
+    24시간 흐름이 이어지는 선물(ES=F·NQ=F·YM=F)로 그리고, 국내 지수·직접 검색
+    종목은 그 심볼의 15분봉을 그대로 쓴다. 봉 시각은 KST.
+  · RSI(14) 패널 — Wilder 방식(트레이딩뷰 기본값)과 시그널선(RSI의 SMA 14).
+    30·70 점선 가이드.
+  · 교차 화살표 — RSI가 시그널선을 상향 돌파한 봉에 초록 ▲(골든),
+    하향 이탈한 봉에 파랑 ▼(데드).
 """
 
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from data_fetcher import Bar, fetch_kr_daily, fetch_yahoo_daily
+from data_fetcher import Bar, fetch_kr_daily, fetch_yahoo_daily, fetch_yahoo_intraday
 
 # ---- 지표 파라미터 (영상 세팅 그대로) ----
 BOLL_N = 20
@@ -39,11 +52,30 @@ KIJUN = 26
 MACD_FAST = 12
 MACD_SLOW = 26
 MACD_SIGNAL = 9
+# RSI — 트레이딩뷰 기본 세팅(14, 시그널은 RSI의 14기간 단순이동평균)
+RSI_N = 14
+RSI_SIGNAL_N = 14
+RSI_OVERBOUGHT = 70.0
+RSI_OVERSOLD = 30.0
+
+# ---- 15분봉 ----
+INTRADAY_TF = "15분봉"
+INTRADAY_INTERVAL = "15m"
+INTRADAY_RANGE = "5d"
+INTRADAY_MIN_BARS = 60      # RSI·60선·MACD를 계산하려면 최소 60봉
+# 미국 3대 지수는 현물 지수보다 24시간 선물이 흐름이 끊기지 않아 15분봉에 낫다
+# (정호님이 4번 탭에서 매매하는 ES=F·NQ=F·YM=F와 같은 심볼).
+INTRADAY_FUTURES: Dict[str, Tuple[str, str]] = {
+    "S&P500": ("ES=F", "S&P500 선물 (ES=F)"),
+    "나스닥100": ("NQ=F", "나스닥100 선물 (NQ=F)"),
+    "다우": ("YM=F", "다우 선물 (YM=F)"),
+}
 
 # 심플 뷰 봉 수 — 캔들이 굵게 보이도록 최근 1년(주봉 52) · 약 4개월(일봉 90)만 그린다.
 # 지표는 그 앞 데이터까지 써서 계산하므로 20선·60선·MACD가 끊기지 않는다.
-DISPLAY_BARS: Dict[str, int] = {"주봉": 52, "일봉": 90}
-CHART_HEIGHT = 450          # 요약 카드 + 차트가 폰 한 화면에 들어오는 높이
+# 15분봉은 96봉 = 24시간(선물 기준).
+DISPLAY_BARS: Dict[str, int] = {"주봉": 52, "일봉": 90, "15분봉": 96}
+CHART_HEIGHT = 580          # 가격·MACD·RSI 세 칸을 폰 한 화면에 담는 높이
 WEEKLY_DAILY_COUNT = 1300   # 상세 선(120주선)·MACD를 채우려면 5년치 일봉이 필요하다
 YAHOO_RANGE = "5y"
 MIN_TREND_BARS = 60
@@ -60,6 +92,10 @@ TENKAN_COLOR = "#FB923C"
 KIJUN_COLOR = "#F472B6"
 MACD_COLOR = "#60A5FA"
 SIGNAL_COLOR = "#FBBF24"
+RSI_COLOR = "#A78BFA"
+RSI_GUIDE_COLOR = "#33405A"
+GOLDEN_COLOR = "#22C55E"      # 골든크로스 ▲ (매수 신호)
+DEAD_COLOR = "#3B82F6"        # 데드크로스 ▼ (매도 신호)
 
 
 class TrendChartError(Exception):
@@ -87,7 +123,7 @@ TREND_SYMBOLS: Tuple[TrendSymbol, ...] = (
     TrendSymbol("다우", "해외 지수", yahoo="^DJI"),
 )
 SYMBOL_NAMES: Tuple[str, ...] = tuple(s.name for s in TREND_SYMBOLS)
-TIMEFRAMES: Tuple[str, ...] = ("주봉", "일봉")
+TIMEFRAMES: Tuple[str, ...] = ("주봉", "일봉", "15분봉")
 SEARCH_PLACEHOLDER = "종목 직접 검색 — 예: 삼성전자, SK하이닉스, NVDA"
 
 
@@ -269,12 +305,150 @@ def macd(closes: Sequence[float], fast: int = MACD_FAST, slow: int = MACD_SLOW,
     return line, sig, hist
 
 
+def _rsi_value(avg_gain: float, avg_loss: float) -> float:
+    """평균 상승·하락폭 → RSI(0~100). 하락이 0이면 100(완전 상승)."""
+    if avg_loss <= 0:
+        return 100.0 if avg_gain > 0 else 50.0
+    rs = avg_gain / avg_loss
+    return 100.0 - 100.0 / (1.0 + rs)
+
+
+def rsi(closes: Sequence[float], n: int = RSI_N) -> List[Optional[float]]:
+    """Wilder 방식 RSI(14) — 트레이딩뷰 기본값.
+
+    첫 값은 앞 n봉의 상승폭·하락폭 단순평균으로 씨를 뿌리고, 그 뒤로는
+    `(이전 평균 × (n-1) + 이번 변화) / n` 으로 평활한다(지수평활 α=1/n).
+    앞 n봉은 값이 모자라 None.
+    """
+    out: List[Optional[float]] = [None] * len(closes)
+    if n <= 0 or len(closes) <= n:
+        return out
+    gains = 0.0
+    losses = 0.0
+    for i in range(1, n + 1):
+        diff = closes[i] - closes[i - 1]
+        if diff >= 0:
+            gains += diff
+        else:
+            losses -= diff
+    avg_gain = gains / n
+    avg_loss = losses / n
+    out[n] = _rsi_value(avg_gain, avg_loss)
+    for i in range(n + 1, len(closes)):
+        diff = closes[i] - closes[i - 1]
+        avg_gain = (avg_gain * (n - 1) + (diff if diff > 0 else 0.0)) / n
+        avg_loss = (avg_loss * (n - 1) + (-diff if diff < 0 else 0.0)) / n
+        out[i] = _rsi_value(avg_gain, avg_loss)
+    return out
+
+
+def _sma_sparse(values: Sequence[Optional[float]], n: int) -> List[Optional[float]]:
+    """None으로 시작하는 계열(RSI 등)의 단순이동평균 — 값이 있는 곳부터 n개로 평균."""
+    out: List[Optional[float]] = [None] * len(values)
+    idx = [i for i, v in enumerate(values) if v is not None]
+    for k in range(n - 1, len(idx)):
+        window = idx[k - n + 1:k + 1]
+        out[idx[k]] = sum(float(values[i]) for i in window) / n
+    return out
+
+
+def rsi_crosses(rsi_line: Sequence[Optional[float]],
+                signal_line: Sequence[Optional[float]]) -> Tuple[List[int], List[int]]:
+    """RSI와 시그널선의 교차 봉 — (골든크로스 인덱스들, 데드크로스 인덱스들).
+
+    골든: 직전 봉에서 RSI ≤ 시그널이었는데 이번 봉에서 RSI > 시그널.
+    데드: 직전 봉에서 RSI ≥ 시그널이었는데 이번 봉에서 RSI < 시그널.
+    """
+    golden: List[int] = []
+    dead: List[int] = []
+    for i in range(1, min(len(rsi_line), len(signal_line))):
+        a0, b0 = rsi_line[i - 1], signal_line[i - 1]
+        a1, b1 = rsi_line[i], signal_line[i]
+        if a0 is None or b0 is None or a1 is None or b1 is None:
+            continue
+        if a0 <= b0 and a1 > b1:
+            golden.append(i)
+        elif a0 >= b0 and a1 < b1:
+            dead.append(i)
+    return golden, dead
+
+
+@dataclass(frozen=True)
+class RsiSnapshot:
+    """마지막 봉 기준 RSI(14)·시그널·최근 교차 상태."""
+
+    value: Optional[float]
+    signal: Optional[float]
+    cross: Optional[str]            # "golden" | "dead" | None(교차 없음)
+    bars_ago: Optional[int]         # 최근 교차가 몇 봉 전인지(당봉이면 0)
+    golden_count: int = 0
+    dead_count: int = 0
+
+    @property
+    def tone(self) -> str:
+        if self.cross == "golden":
+            return "up"
+        if self.cross == "dead":
+            return "down"
+        return "flat"
+
+    @property
+    def cross_text(self) -> str:
+        """예: '▲ 골든크로스 (3봉 전)' — 교차가 없으면 '최근 교차 없음'."""
+        if self.cross == "golden":
+            mark = "▲ 골든크로스"
+        elif self.cross == "dead":
+            mark = "▼ 데드크로스"
+        else:
+            return "최근 교차 없음"
+        if self.bars_ago in (0, None):
+            return f"{mark} (이번 봉)"
+        return f"{mark} ({self.bars_ago}봉 전)"
+
+    @property
+    def zone_text(self) -> str:
+        """과열·침체 구간 표기."""
+        if self.value is None:
+            return ""
+        if self.value >= RSI_OVERBOUGHT:
+            return "과열"
+        if self.value <= RSI_OVERSOLD:
+            return "침체"
+        return "중립"
+
+
+def rsi_snapshot(ind: Dict[str, List[Optional[float]]]) -> RsiSnapshot:
+    """지표 묶음에서 마지막 봉의 RSI 상태를 꺼낸다."""
+    rsi_line = ind.get("rsi") or []
+    signal_line = ind.get("rsi_signal") or []
+    if not rsi_line:
+        return RsiSnapshot(None, None, None, None)
+    i = len(rsi_line) - 1
+    value = rsi_line[i]
+    sig = signal_line[i] if i < len(signal_line) else None
+    golden, dead = rsi_crosses(rsi_line, signal_line)
+    cross: Optional[str] = None
+    ago: Optional[int] = None
+    last_golden = golden[-1] if golden else -1
+    last_dead = dead[-1] if dead else -1
+    if last_golden > last_dead:
+        cross, ago = "golden", i - last_golden
+    elif last_dead > last_golden:
+        cross, ago = "dead", i - last_dead
+    return RsiSnapshot(
+        None if value is None else float(value),
+        None if sig is None else float(sig),
+        cross, ago, len(golden), len(dead),
+    )
+
+
 def compute_indicators(bars: Sequence[Bar]) -> Dict[str, List[Optional[float]]]:
     """봉 전체에 대한 지표 계열 묶음(봉과 같은 길이). 화면은 뒤쪽만 잘라 쓴다."""
     closes = [b.close for b in bars]
     mid, upper, lower = bollinger(closes)
     tenkan, kijun = ichimoku(bars)
     macd_line, signal, hist = macd(closes)
+    rsi_line = rsi(closes)
     out: Dict[str, List[Optional[float]]] = {
         "close": closes,
         "bb_mid": mid,
@@ -285,6 +459,8 @@ def compute_indicators(bars: Sequence[Bar]) -> Dict[str, List[Optional[float]]]:
         "macd": macd_line,
         "signal": signal,
         "hist": hist,
+        "rsi": rsi_line,
+        "rsi_signal": _sma_sparse(rsi_line, RSI_SIGNAL_N),
     }
     for n in MA_PERIODS:
         out[f"ma{n}"] = sma(closes, n)
@@ -294,8 +470,15 @@ def compute_indicators(bars: Sequence[Bar]) -> Dict[str, List[Optional[float]]]:
 def legend_items(detail: bool = False) -> List[Tuple[str, str]]:
     """차트 범례 (라벨, 색) — app.py가 작은 색점 줄로 그린다(폰에서 높이를 아끼려고).
 
-    심플 뷰는 20선·볼린저 상하단·MACD만, 상세 선을 켜면 나머지도 함께 보여 준다.
+    심플 뷰는 20선·밴린저 상하단·MACD·RSI만, 상세 선을 켜면 나머지도 함께 보여 준다.
+    RSI 화살표 범례는 색이 아니라 모양(▲·▼)이 핵심이라 라벨에 기호를 넣는다.
     """
+    rsi_items: List[Tuple[str, str]] = [
+        (f"RSI({RSI_N})", RSI_COLOR),
+        (f"RSI 시그널(SMA{RSI_SIGNAL_N})", SIGNAL_COLOR),
+        ("▲ 골든", GOLDEN_COLOR),
+        ("▼ 데드", DEAD_COLOR),
+    ]
     items: List[Tuple[str, str]] = [("20선(중심)", MA_COLORS[20]),
                                     (f"볼린저 상·하단({BOLL_N},{BOLL_K:g})", BB_COLOR),
                                     ("MACD 히스토그램", UP)]
@@ -307,7 +490,13 @@ def legend_items(detail: bool = False) -> List[Tuple[str, str]]:
             (f"MACD({MACD_FAST},{MACD_SLOW},{MACD_SIGNAL})", MACD_COLOR),
             ("시그널", SIGNAL_COLOR),
         ]
-    return items
+    return items + rsi_items
+
+
+def tf_unit(timeframe: str) -> str:
+    """주기 이름 → 지표 문구에 쓰는 단위(20**주**선·20**일**선·20**봉**선)."""
+    tf = pick_timeframe(timeframe)
+    return {"주봉": "주", "일봉": "일", INTRADAY_TF: "봉"}[tf]
 
 
 # --------------------------------------------------------------------------
@@ -327,7 +516,8 @@ def summarize(bars: Sequence[Bar], timeframe: str = "주봉") -> Dict[str, objec
 
     prev_close = bars[i - 1].close if i > 0 else None
     change = None if not prev_close else (last.close / prev_close - 1) * 100
-    unit = "주" if timeframe == "주봉" else "일"
+    tf = pick_timeframe(timeframe)
+    unit = tf_unit(tf)
 
     ma20 = at("ma20")
     ma_state = None
@@ -373,8 +563,9 @@ def summarize(bars: Sequence[Bar], timeframe: str = "주봉") -> Dict[str, objec
         "macd_state": macd_state,
         "ichimoku_state": ichi_state,
         "bb_state": bb_state,
+        "rsi": rsi_snapshot(ind),
         "bars": len(bars),
-        "partial": timeframe == "주봉" and is_partial_week(bars),
+        "partial": tf == "주봉" and is_partial_week(bars),
     }
 
 
@@ -426,6 +617,7 @@ class TrendVerdict:
     action: str
     band: Optional[Criterion] = None
     partial: bool = False
+    rsi: Optional[RsiSnapshot] = None              # 참고용 RSI(14)·교차 상태(점수 제외)
 
     @property
     def score_text(self) -> str:
@@ -482,7 +674,7 @@ def judge_trend(bars: Sequence[Bar], timeframe: str = "주봉") -> TrendVerdict:
     ma20, ma60 = at("ma20"), at("ma60")
     tenkan, kijun = at("tenkan"), at("kijun")
     hist = at("hist")
-    unit = "주" if tf == "주봉" else "일"
+    unit = tf_unit(tf)
 
     rows: List[Criterion] = []
 
@@ -557,29 +749,36 @@ def judge_trend(bars: Sequence[Bar], timeframe: str = "주봉") -> TrendVerdict:
         action=ACTION_TEXT[verdict],
         band=band_position(pct_b),
         partial=tf == "주봉" and is_partial_week(bars),
+        rsi=rsi_snapshot(ind),
     )
 
 
-def contrast_line(weekly: TrendVerdict, daily: TrendVerdict) -> Tuple[str, str]:
-    """주봉·일봉을 나란히 놓고 한 줄 해석 — (문구, 색조)."""
+def contrast_line(weekly: TrendVerdict, daily: TrendVerdict,
+                  big_tf: str = "주봉", small_tf: str = "일봉") -> Tuple[str, str]:
+    """큰 주기·짧은 주기를 나란히 놓고 한 줄 해석 — (문구, 색조).
+
+    기본은 주봉·일봉이다. 15분봉을 고르면 일봉(큰 흐름)과 15분봉(타점)을
+    비교하도록 주기 이름을 바꿔 끼운다.
+    """
     w, d = weekly.verdict, daily.verdict
+    both = f"{big_tf}·{small_tf} 모두"
     if w == "long" and d == "long":
-        return "주봉·일봉 모두 롱 — 추세 추종에 유리한 자리", "long"
+        return f"{both} 롱 — 추세 추종에 유리한 자리", "long"
     if w == "long" and d == "short":
-        return "주봉 롱 · 일봉 숏 — 상승 추세 속 눌림, 20선 지지 확인", "long"
+        return f"{big_tf} 롱 · {small_tf} 숏 — 상승 추세 속 눌림, 20선 지지 확인", "long"
     if w == "short" and d == "long":
-        return "주봉 숏 · 일봉 롱 — 단기 반등, 추세 전환은 아직", "neutral"
+        return f"{big_tf} 숏 · {small_tf} 롱 — 단기 반등, 추세 전환은 아직", "neutral"
     if w == "short" and d == "short":
-        return "주봉·일봉 모두 숏 — 반등은 매도 기회", "short"
+        return f"{both} 숏 — 반등은 매도 기회", "short"
     if w == "neutral" and d == "long":
-        return "주봉 중립 · 일봉 롱 — 단기 반등 시도", "neutral"
+        return f"{big_tf} 중립 · {small_tf} 롱 — 단기 반등 시도", "neutral"
     if w == "neutral" and d == "short":
-        return "주봉 중립 · 일봉 숏 — 단기 조정 압력", "neutral"
+        return f"{big_tf} 중립 · {small_tf} 숏 — 단기 조정 압력", "neutral"
     if w == "long" and d == "neutral":
-        return "주봉 롱 · 일봉 중립 — 조정 중, 20선 지지 확인", "long"
+        return f"{big_tf} 롱 · {small_tf} 중립 — 조정 중, 20선 지지 확인", "long"
     if w == "short" and d == "neutral":
-        return "주봉 숏 · 일봉 중립 — 반등 힘이 아직 약함", "short"
-    return "주봉·일봉 모두 중립 — 방향 확인 대기", "neutral"
+        return f"{big_tf} 숏 · {small_tf} 중립 — 반등 힘이 아직 약함", "short"
+    return f"{both} 중립 — 방향 확인 대기", "neutral"
 
 
 def pair_labels(weekly: TrendVerdict, daily: TrendVerdict) -> Tuple[str, str]:
@@ -665,13 +864,71 @@ def load_timeframes(sym: TrendSymbol) -> Tuple[List[Bar], List[Bar], str]:
     return daily, to_weekly(daily), source
 
 
+# ---- 15분봉 ----
+def intraday_targets(sym: TrendSymbol) -> List[str]:
+    """15분봉을 받아 볼 Yahoo 심볼 후보.
+
+    미국 3대 지수는 24시간 선물(ES=F·NQ=F·YM=F)을 먼저 쓴다. 현물 지수(^GSPC 등)는
+    정규장 시간에만 봉이 있고 밤사이 흐름이 비지만, 선물은 하루가 끊기지 않아
+    정호님이 4번 탭에서 보는 차트와 같은 흐름이 된다. 선물이 안 되면 현물로 되돌아간다.
+    """
+    out: List[str] = []
+    if sym.name in INTRADAY_FUTURES:
+        out.append(INTRADAY_FUTURES[sym.name][0])
+    if sym.yahoo and sym.yahoo not in out:
+        out.append(sym.yahoo)
+    # 국내 종목은 Yahoo 심볼을 미리 알 수 없어(네이버 6자리 코드만 있다) .KS·.KQ로 찾아 본다
+    if sym.naver and sym.naver.isdigit():
+        for suffix in (".KS", ".KQ"):
+            candidate = sym.naver + suffix
+            if candidate not in out:
+                out.append(candidate)
+    return out
+
+
+def intraday_name(sym: TrendSymbol) -> str:
+    """15분봉 화면에 보여 줄 이름 — 미국 지수는 선물 심볼을 함께 적는다."""
+    if sym.name in INTRADAY_FUTURES:
+        return INTRADAY_FUTURES[sym.name][1]
+    return sym.name
+
+
+def load_intraday_bars(sym: TrendSymbol) -> Tuple[List[Bar], str]:
+    """15분봉(최근 5거래일, KST 시각) — 반환: (봉, 출처).
+
+    Yahoo는 분봉을 최근 5거래일만 준다. 60봉이 안 되면 판정·RSI를 계산할 수 없어
+    TrendChartError로 알리고 일봉을 권한다(주 초반·긴 휴장 뒤에 생긴다).
+    """
+    attempts: List[str] = []
+    for symbol in intraday_targets(sym):
+        try:
+            bars = fetch_yahoo_intraday(symbol, INTRADAY_INTERVAL, INTRADAY_RANGE)
+            if len(bars) >= INTRADAY_MIN_BARS:
+                return bars, f"Yahoo Finance · {symbol} {INTRADAY_INTERVAL}"
+            attempts.append(f"{symbol} {len(bars)}봉")
+        except Exception as exc:  # noqa: BLE001
+            attempts.append(f"{symbol} 실패({exc.__class__.__name__})")
+    raise TrendChartError(
+        f"{sym.name} 15분봉을 충분히 가져오지 못했습니다"
+        f"(시도: {', '.join(attempts) if attempts else '없음'}). "
+        f"15분봉은 최근 5거래일만 제공되니 주봉·일봉으로 보세요."
+    )
+
+
+def load_bars_for(sym: TrendSymbol, timeframe: str) -> Tuple[List[Bar], str]:
+    """고른 주기의 봉만 가져온다(주봉·일봉은 일봉을 받아 주봉으로 묶는다)."""
+    tf = pick_timeframe(timeframe)
+    if tf == INTRADAY_TF:
+        return load_intraday_bars(sym)
+    daily, source = load_bars(sym)
+    return (to_weekly(daily) if tf == "주봉" else list(daily)), source
+
+
 def prepared_bars(sym: TrendSymbol, timeframe: str) -> Tuple[List[Bar], str, str]:
     """고른 주기로 변환한 봉과 출처. 반환: (봉, 출처, 실제 주기)."""
     tf = pick_timeframe(timeframe)
-    daily, source = load_bars(sym)
-    if tf == "주봉":
-        return to_weekly(daily), source, tf
-    return list(daily), source, tf
+    bars, source = load_bars_for(sym, tf)
+    return list(bars), source, tf
 
 
 # --------------------------------------------------------------------------
@@ -681,28 +938,43 @@ def _num(value: Optional[float], digits: int = 2) -> Optional[float]:
     return None if value is None else round(float(value), digits)
 
 
+def _axis_x(view: Sequence[Bar], intraday: bool) -> List[object]:
+    """x축 값 — 15분봉은 '12-03 10:15' 문자열(막대를 고르게 펼친다).
+
+    15분봉을 datetime 축으로 두면 밤·주말 빈 시간이 그대로 폭을 차지해
+    한국 지수는 하루 6시간 반짜리 봉이 화면의 일부만 차지한다. 종목·날짜가
+    붙은 문자열(카테고리 축)로 두면 모든 봉이 같은 폭으로 늘어서고,
+    시각은 라벨과 호버에 그대로 남는다.
+    """
+    if intraday:
+        return [f"{b.date:%m-%d %H:%M}" for b in view]
+    return [b.date for b in view]
+
+
 def build_trend_figure(bars: Sequence[Bar], name: str = "",
                        timeframe: str = "주봉", detail: bool = False,
                        display: Optional[int] = None) -> go.Figure:
-    """심플 뷰(기본): 캔들 + 20선 + 볼린저 상·하단, 아래 칸 MACD 히스토그램.
+    """심플 뷰(기본): 캔들 + 20선 + 볼린저, 아래 칸 MACD 히스토그램, 맨 아래 RSI(14).
 
     detail=True면 예전 알상무 세팅 전체(이평 5·20·60·120 · 전환/기준선 · MACD선·시그널)를
     다시 깔아 준다. 기본 화면은 선 3개(20선·밴드 상·하)만 남겨 모바일에서 캔들이 시원하게 보인다.
+    맨 아래 RSI 칸에는 시그널선과 함께 골든크로스(▲)·데드크로스(▼) 화살표를 찍는다.
     """
     if not bars:
         raise TrendChartError("차트로 그릴 봉이 없습니다.")
     tf = pick_timeframe(timeframe)
     is_weekly = tf == "주봉"
+    is_intraday = tf == INTRADAY_TF
     if display is None:
         display = DISPLAY_BARS[tf]
     ind = compute_indicators(bars)
     start = max(0, len(bars) - display)
     view = list(bars)[start:]
-    x = [b.date for b in view]
+    x = _axis_x(view, is_intraday)
 
     fig = make_subplots(
-        rows=2, cols=1, shared_xaxes=True,
-        row_heights=[0.76, 0.24], vertical_spacing=0.06,
+        rows=3, cols=1, shared_xaxes=True,
+        row_heights=[0.56, 0.20, 0.24], vertical_spacing=0.045,
     )
 
     # ---- 위 칸: 캔들 (봉을 굵게 — 라인 두께를 줄이고 whisker를 좁힌다) ----
@@ -819,6 +1091,74 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
         )
     fig.add_hline(y=0, line_width=1, line_color="#2A3547", row=2, col=1)
 
+    # ---- 맨 아래 칸: RSI(14) + 시그널선(SMA14) + 교차 화살표 ----
+    # "앱도 트레이딩뷰처럼 RSI·노란 시그널선의 골든/데드크로스 지점을 화살표로"
+    # (2026-12-04 사용자 요청)
+    rsi_vals = [_num(v, 1) for v in ind["rsi"][start:]]
+    signal_vals = [_num(v, 1) for v in ind["rsi_signal"][start:]]
+    fig.add_trace(
+        go.Scatter(
+            x=x, y=rsi_vals, name=f"RSI({RSI_N})", legendgroup="rsi",
+            line=dict(color=RSI_COLOR, width=1.5),
+            hovertemplate=f"RSI({RSI_N}) %{{y:.1f}}<extra></extra>",
+        ),
+        row=3, col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=x, y=signal_vals, name=f"RSI 시그널(SMA{RSI_SIGNAL_N})",
+            legendgroup="rsi",
+            line=dict(color=SIGNAL_COLOR, width=1.1),
+            hovertemplate="시그널 %{y:.1f}<extra></extra>",
+        ),
+        row=3, col=1,
+    )
+
+    golden_idx, dead_idx = rsi_crosses(ind["rsi"], ind["rsi_signal"])
+    golden_idx = [i for i in golden_idx if i >= start]
+    dead_idx = [i for i in dead_idx if i >= start]
+
+    def _marker_y(index: int, offset: float) -> float:
+        """화살표가 선과 겹치지 않게 떼어 놓은 y (패널 0~100 안)."""
+        base = float(ind["rsi"][index])  # type: ignore[arg-type]
+        return max(4.0, min(96.0, base + offset))
+
+    if golden_idx:
+        fig.add_trace(
+            go.Scatter(
+                x=[x[i - start] for i in golden_idx],
+                y=[_marker_y(i, -10) for i in golden_idx],
+                name="▲ 골든크로스", legendgroup="rsi-cross", mode="markers",
+                marker=dict(symbol="triangle-up", size=9, color=GOLDEN_COLOR,
+                            line=dict(width=0)),
+                customdata=[[round(float(ind["rsi"][i]), 1),  # type: ignore[arg-type]
+                             round(float(ind["rsi_signal"][i]), 1)]  # type: ignore[arg-type]
+                            for i in golden_idx],
+                hovertemplate="▲ 골든크로스 · RSI %{customdata[0]:.1f} / 시그널 %{customdata[1]:.1f}<extra></extra>",
+            ),
+            row=3, col=1,
+        )
+    if dead_idx:
+        fig.add_trace(
+            go.Scatter(
+                x=[x[i - start] for i in dead_idx],
+                y=[_marker_y(i, 10) for i in dead_idx],
+                name="▼ 데드크로스", legendgroup="rsi-cross", mode="markers",
+                marker=dict(symbol="triangle-down", size=9, color=DEAD_COLOR,
+                            line=dict(width=0)),
+                customdata=[[round(float(ind["rsi"][i]), 1),  # type: ignore[arg-type]
+                             round(float(ind["rsi_signal"][i]), 1)]  # type: ignore[arg-type]
+                            for i in dead_idx],
+                hovertemplate="▼ 데드크로스 · RSI %{customdata[0]:.1f} / 시그널 %{customdata[1]:.1f}<extra></extra>",
+            ),
+            row=3, col=1,
+        )
+
+    # 30·70 가이드 점선 — 과매도·과매수 경계를 흐리게만 보여 준다
+    for level in (RSI_OVERSOLD, RSI_OVERBOUGHT):
+        fig.add_hline(y=level, line_width=1, line_dash="dot",
+                      line_color=RSI_GUIDE_COLOR, row=3, col=1)
+
     # ---- 축·레이아웃 ----
     top = max((b.high for b in view), default=1)
     digits = 2 if top < 1000 else 0
@@ -830,12 +1170,27 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
         row=2, col=1, gridcolor=GRID, zeroline=False,
         tickfont=dict(size=8), nticks=3, side="right",
     )
-    fig.update_xaxes(showgrid=True, gridcolor=GRID, zeroline=False, ticks="",
-                     tickfont=dict(size=9), nticks=5, tickformat="%y.%m",
-                     hoverformat="%Y-%m-%d")
-    # 일봉은 주말 빈 칸을 지운다(주봉은 봉 간격이 원래 7일이라 그대로 둔다)
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])] if not is_weekly else None,
-                     rangeslider_visible=False)
+    fig.update_yaxes(
+        row=3, col=1, range=[0, 100], gridcolor=GRID, zeroline=False,
+        tickfont=dict(size=8), tickvals=[RSI_OVERSOLD, 50, RSI_OVERBOUGHT],
+        side="right",
+    )
+    if is_intraday:
+        # 카테고리 축 — 봉을 고르게 펼치고 시각 라벨은 5개 정도만
+        step = max(1, len(x) // 5)
+        tick_idx = list(range(0, len(x), step))
+        fig.update_xaxes(showgrid=True, gridcolor=GRID, zeroline=False, ticks="",
+                         tickfont=dict(size=9), type="category",
+                         tickmode="array", tickvals=[x[i] for i in tick_idx],
+                         ticktext=[str(x[i]) for i in tick_idx],
+                         rangeslider_visible=False)
+    else:
+        fig.update_xaxes(showgrid=True, gridcolor=GRID, zeroline=False, ticks="",
+                         tickfont=dict(size=9), nticks=5, tickformat="%y.%m",
+                         hoverformat="%Y-%m-%d")
+        # 일봉은 주말 빈 칸을 지운다(주봉은 봉 간격이 원래 7일이라 그대로 둔다)
+        fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])] if not is_weekly else None,
+                         rangeslider_visible=False)
     fig.update_layout(
         height=CHART_HEIGHT,
         margin=dict(l=2, r=2, t=6, b=2),
