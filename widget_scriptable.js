@@ -588,7 +588,7 @@ function buildPairPanel(panel, pairs) {
   const head = panel.addStack();
   head.centerAlignContent();
   const title = head.addText("페어 괴리율");
-  title.font = Font.boldSystemFont(13);
+  title.font = Font.boldSystemFont(MED_LEFT.title);  // 왼쪽 '지수 추세'와 같은 크기
   title.textColor = new Color(C.text);
   title.lineLimit = 1;
 
@@ -597,7 +597,7 @@ function buildPairPanel(panel, pairs) {
   const live = pairs && pairs.mode === "spot";
   if (pairs) {
     const status = head.addText((live ? "● 실시간 " : "● 선물 ") + pairs.time);
-    status.font = Font.mediumMonospacedSystemFont(9);
+    status.font = Font.mediumMonospacedSystemFont(MED_LEFT.time);
     status.textColor = new Color(live ? C.live : C.delayed);
     status.lineLimit = 1;
     status.minimumScaleFactor = 0.8;
