@@ -41,11 +41,11 @@ const SHORT_NAMES = { "나스닥100": "나스닥", "S&P500": "S&P", "코스피20
 function layoutFor(family) {
   if (family === "small") {
     return {
-      pad: [11, 13, 11, 13],
-      title: 11.5, time: 8.5,
-      headFont: 9, headH: 10, headGapBefore: 5, headGapAfter: 4,
-      rowH: 20, rowGap: 3, name: 11,
-      cellW: 30, cellGap: 2, badgeW: 28, badgeH: 18, badgeFont: 8.5, badgeRadius: 5,
+      pad: [8, 8, 8, 8],
+      title: 12.5, time: 9.5,
+      headFont: 10, headH: 12, headGapBefore: 3, headGapAfter: 3,
+      rowH: 23, rowGap: 3, name: 12.5,
+      cellW: 32, cellGap: 2, badgeW: 30, badgeH: 21, badgeFont: 11, badgeRadius: 5,
       showPrice: false, divider: false, maxRows: 4,
       priceW: 0, chgW: 0, price: 10, chg: 10,
     };
