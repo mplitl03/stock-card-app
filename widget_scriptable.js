@@ -5,6 +5,11 @@
 const JSON_URL = "https://raw.githubusercontent.com/mplitl03/stock-card-app/main/data/trend_widget.json";
 const APP_URL = "https://mplitl03-stock-card-app-app-9xgj9l.streamlit.app";
 
+// 작은 위젯에서는 이름을 줄여 3개 배지(주·일·15)가 한 줄에 들어가게 한다.
+const SHORT_NAMES = { "나스닥100": "나스닥", "S&P500": "S&P", "코스피200": "KPI200" };
+// 배지 색 — 롱 빨강 · 숏 파랑 · 중립 회색 · 데이터 없음(-) 진회색
+const BADGE_BG = { "롱": "#dc2626", "숏": "#2563eb", "중립": "#475569", "-": "#334155" };
+
 async function createWidget() {
   const widget = new ListWidget();
   widget.backgroundColor = new Color("#0f172a");
@@ -13,7 +18,8 @@ async function createWidget() {
   const isSmall = family === "small";
 
   if (isSmall) {
-    widget.setPadding(10, 12, 10, 12);
+    // 좌우 여백을 10으로 줄여 배지 3개가 들어갈 가로 폭을 조금이라도 넓힌다.
+    widget.setPadding(9, 10, 9, 10);
   } else {
     widget.setPadding(12, 14, 12, 14);
   }
@@ -38,7 +44,7 @@ async function createWidget() {
   timeText.font = Font.systemFont(isSmall ? 9 : 10);
   timeText.textColor = new Color("#94a3b8");
 
-  widget.addSpacer(isSmall ? 4 : 8);
+  widget.addSpacer(isSmall ? 3 : 7);
 
   if (!data || !data.items || data.items.length === 0) {
     const err = widget.addText("데이터 로딩 중...");
@@ -48,19 +54,22 @@ async function createWidget() {
   }
 
   const items = data.items;
-  // 작은 위젯(정사각형)은 공간에 맞게 핵심 4개 또는 5개만 깔끔하게
+  // 작은 위젯(정사각형)은 공간에 맞게 핵심 4개만, 중간·큰 위젯은 6개 전부
   const maxRows = isSmall ? 4 : items.length;
 
   for (let i = 0; i < maxRows; i++) {
     const item = items[i];
     const row = widget.addStack();
     row.centerAlignContent();
+    row.spacing = isSmall ? 3 : 6;
 
-    // 지수 이름
-    const displayName = isSmall && item.name === "코스피200" ? "KPI200" : item.name;
+    // 지수 이름 — 넘치면 줄바꿈 대신 글자를 살짝 줄인다
+    const displayName = isSmall ? (SHORT_NAMES[item.name] || item.name) : item.name;
     const nameTxt = row.addText(displayName);
-    nameTxt.font = Font.semiboldSystemFont(isSmall ? 11 : 12);
+    nameTxt.font = Font.semiboldSystemFont(isSmall ? 10 : 12);
     nameTxt.textColor = new Color("#e2e8f0");
+    nameTxt.lineLimit = 1;
+    nameTxt.minimumScaleFactor = 0.7;
 
     row.addSpacer();
 
@@ -69,19 +78,21 @@ async function createWidget() {
       const prcTxt = row.addText(item.price);
       prcTxt.font = Font.systemFont(11);
       prcTxt.textColor = new Color("#94a3b8");
+      prcTxt.lineLimit = 1;
       row.addSpacer(6);
     }
 
-    // 주봉 배지
-    addBadge(row, (isSmall ? "주 " : "주 ") + item.weekly, item.weekly, isSmall);
+    // 주봉·일봉·15분봉 배지 3개 — 한 스택에 담아 간격을 좁게 고정한다
+    const badges = row.addStack();
+    badges.centerAlignContent();
+    badges.spacing = isSmall ? 2 : 4;
 
-    row.addSpacer(isSmall ? 3 : 4);
-
-    // 일봉 배지
-    addBadge(row, (isSmall ? "일 " : "일 ") + item.daily, item.daily, isSmall);
+    addBadge(badges, "주", item.weekly, isSmall);
+    addBadge(badges, "일", item.daily, isSmall);
+    addBadge(badges, "15", item.m15 || "-", isSmall);
 
     if (i < maxRows - 1) {
-      widget.addSpacer(isSmall ? 3 : 4);
+      widget.addSpacer(isSmall ? 2 : 4);
     }
   }
 
@@ -90,19 +101,19 @@ async function createWidget() {
   return widget;
 }
 
-function addBadge(stack, text, verdict, isSmall) {
+function addBadge(stack, prefix, verdict, isSmall) {
   const badge = stack.addStack();
-  badge.setPadding(isSmall ? 1 : 2, isSmall ? 3 : 5, isSmall ? 1 : 2, isSmall ? 3 : 5);
+  badge.setPadding(isSmall ? 1 : 2, isSmall ? 2 : 5, isSmall ? 1 : 2, isSmall ? 2 : 5);
   badge.cornerRadius = 3;
+  badge.backgroundColor = new Color(BADGE_BG[verdict] || "#475569");
 
-  let bg = new Color("#475569");
-  if (verdict === "롱") bg = new Color("#dc2626"); // 빨강
-  else if (verdict === "숏") bg = new Color("#2563eb"); // 파랑
-
-  badge.backgroundColor = bg;
-  const t = badge.addText(text);
-  t.font = Font.boldSystemFont(isSmall ? 9 : 10);
+  // 작은 위젯은 "주 중립" 대신 "주중립"으로 붙여 써서 3개가 한 줄에 다 들어가게 한다.
+  const label = isSmall ? prefix + verdict : prefix + " " + verdict;
+  const t = badge.addText(label);
+  t.font = Font.boldSystemFont(isSmall ? 8.5 : 10);
   t.textColor = new Color("#ffffff");
+  t.lineLimit = 1;
+  t.minimumScaleFactor = 0.8;
 }
 
 const w = await createWidget();

@@ -2427,6 +2427,47 @@ def test_trend_intraday_real() -> None:
         assert tuple(fig.layout.yaxis3.range) == (0, 100)
 
 
+def test_widget_json_m15_unit() -> None:
+    """📱 위젯 JSON — 15분봉 판정(m15·m15_score)·실패 시 '-' fallback·배지 3개 소스 가드."""
+    import update_widget_json as uw
+    import trend_chart
+    from trend_chart import find_symbol, judge_trend, to_weekly
+
+    daily = _trend_bars(420)
+    intraday = _trend_intraday_bars(320)
+    original = (trend_chart.load_timeframes, trend_chart.load_intraday_bars)
+    try:
+        trend_chart.load_timeframes = lambda sym: (daily, to_weekly(daily), "테스트")
+        trend_chart.load_intraday_bars = lambda sym: (intraday, "테스트 15m")
+        item = uw.build_item(find_symbol("코스피"))
+        expect = judge_trend(intraday, "15분봉")
+        assert item["m15"] == uw.SHORT_LABELS[expect.verdict], item
+        assert item["m15_score"] == f"{expect.long}/{expect.total}", item
+        assert set(item) >= {"weekly", "weekly_score", "daily", "daily_score",
+                             "m15", "m15_score", "price", "chg"}, item
+        assert item["m15_score"].endswith("/4"), item
+
+        # 15분봉 조회가 실패해도 주봉·일봉과 나머지 항목은 그대로 남는다
+        def boom(sym):
+            raise trend_chart.TrendChartError("15분봉 없음")
+
+        trend_chart.load_intraday_bars = boom
+        item = uw.build_item(find_symbol("S&P500"))
+        assert item["m15"] == "-" and item["m15_score"] == "", item
+        assert item["weekly"] in {"롱", "숏", "중립"} and item["daily_score"], item
+    finally:
+        trend_chart.load_timeframes, trend_chart.load_intraday_bars = original
+
+    # 위젯 코드: 이름 축약 + 주·일·15 배지 3개가 같은 줄에, 색·문구 규칙 유지
+    src = (ROOT / "widget_scriptable.js").read_text(encoding="utf-8")
+    assert 'SHORT_NAMES' in src and '"나스닥100": "나스닥"' in src, src[:200]
+    assert 'addBadge(badges, "주", item.weekly' in src
+    assert 'addBadge(badges, "일", item.daily' in src
+    assert 'addBadge(badges, "15", item.m15 || "-"' in src
+    assert '#dc2626' in src and '#2563eb' in src, "롱 빨강·숏 파랑 배지 색이 사라졌습니다"
+    assert "lineLimit = 1" in src and "minimumScaleFactor" in src, "배지 줄바꿈 방지가 없습니다"
+
+
 def main() -> int:
     print("Streamlit AppTest 점검 시작")
     check("앱 첫 로드(다섯 탭·자동 실행 없음)", test_initial_load)
@@ -2488,6 +2529,7 @@ def main() -> int:
     check("📈 롱/숏 스캔(주요 지수 6개·표)", test_trend_scan)
     check("📈 추세 차트 실데이터(코스피·삼성전자·나스닥100)", test_trend_chart_real)
     check("📈 추세 차트 15분봉 실데이터(코스피·S&P500 선물)", test_trend_intraday_real)
+    check("📱 위젯 JSON 15분봉 판정(m15)·fallback·배지 3개", test_widget_json_m15_unit)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()
