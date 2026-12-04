@@ -3051,12 +3051,13 @@ def test_widget_script_runs() -> None:
     assert "주" in t and "일" in t and "15" in t
 
     # 가운데 1pt 세로 구분선
+    # 세로 구분선 — 줄마다 1pt 폭으로 같은 x에 그려져 한 줄로 이어진다
     lines = [n for n in med if n["kind"] == "stack" and n["bg"] == "#1E293B" and n["w"] == 1]
-    assert lines and lines[0]["h"] == 120, lines
+    assert len(lines) == 6 and {n["h"] for n in lines} == {16, 11, 25}, lines
 
     # 오른쪽 패널 — 카드 3장(높이 35) + 한글 페어명
     cards = [n for n in med if n["kind"] == "stack" and n["bg"] == "#141C29"]
-    assert len(cards) == 3 and {c["h"] for c in cards} == {24}, cards
+    assert len(cards) == 3 and {c["h"] for c in cards} == {25}, cards
     labels = ("S&P/나스", "나스/다우", "S&P/다우")
     assert all(lb in t for lb in labels), t
     assert "ES/NQ" not in " ".join(t) and "NQ/YM" not in " ".join(t), "영문 티커 표기가 남았습니다"
