@@ -56,6 +56,7 @@
 45) 📈 추세 차트 실데이터: 코스피·삼성전자·나스닥100 일봉 → 주봉 변환·지표 순서(하단≤중심≤상단)
 45-1) 📈 추세 차트 실데이터 15분봉: 코스피·S&P500(ES=F) 최근 봉·판정·RSI·차트
 46) 📈 롱/숏 판정: 4기준(20선·60선·일목·MACD) 점수·임계값(3↔1)·주봉/일봉 대조·밴드 위치·행동 한 줄
+46-1) 📈 추세 강도: 4/4 강한 롱(🔥)·3/4 롱·2/4 중립·1/4 숏·0/4 강한 숏(❄️), 제목·칩·미터·위젯 배지 색
 47) 📈 롱/숏 스캔: 주요 지수 6개만(개별 종목 제외) 주봉·일봉 판정 + 표 렌더링
 """
 
@@ -2243,6 +2244,56 @@ def test_trend_judge_unit() -> None:
     assert v.band is not None and v.band.label == "볼린저 밴드"
 
 
+def test_trend_strength_unit() -> None:
+    """📈 추세 강도 — 4/4 강한 롱 · 3/4 롱 · 2/4 중립 · 1/4 숏 · 0/4 강한 숏."""
+    from data_fetcher import Bar
+    from trend_chart import (
+        headline_for, judge_trend, pair_labels, pair_strength_labels, strength_of,
+    )
+
+    expect = {
+        4: ("strong_long", "강한 롱", "롱4", 4, "long", "📈", "🔥"),
+        3: ("long", "롱", "롱3", 3, "long", "📈", ""),
+        2: ("neutral", "중립", "중립", 2, "neutral", "⚖", ""),
+        1: ("short", "숏", "숏3", 3, "short", "📉", ""),
+        0: ("strong_short", "강한 숏", "숏4", 4, "short", "📉", "❄️"),
+    }
+    for long_n, (key, label, badge, level, tone, emoji, spike) in expect.items():
+        s = strength_of(long_n, 4)
+        assert (s.key, s.label, s.badge, s.level, s.tone) == \
+            (key, label, badge, level, tone), s
+        assert s.css == f"s{level}", s.css
+        assert len(s.color) == 7 and s.color.startswith("#"), s.color
+        head = headline_for(long_n, 4)
+        assert head.startswith(emoji), head
+        assert label in head and f"({long_n}/4)" in head, head
+        if spike:
+            assert spike in head, head
+
+    # 강도 4(진한 색)와 강도 3(밝은 색)은 서로 다른 색이다
+    assert strength_of(4, 4).color != strength_of(3, 4).color
+    assert strength_of(0, 4).color != strength_of(1, 4).color
+    # 기준 수가 4가 아니어도 비율로 같은 규칙, 점수가 없으면 '-'
+    assert strength_of(2, 3).key == "long" and strength_of(1, 3).key == "short"
+    assert strength_of(2, 2).key == "strong_long" and strength_of(0, 3).key == "strong_short"
+    assert strength_of(0, 0).key == "none" and strength_of(None, 4).key == "none"
+
+    # 실제 판정 — 위로 가는 합성 봉은 4/4 강한 롱, 뒤집으면 0/4 강한 숏
+    up = _trend_bars(420)
+    v = judge_trend(up, "주봉")
+    assert v.long == 4 and v.strength.key == "strong_long", v.score_text
+    assert "강한 롱 (4/4)" in v.headline and v.strength_text == "강한 롱 (4/4)", v.headline
+    base = up[0].close
+    down = [Bar(b.date, 2 * base - b.open, 2 * base - b.low, 2 * base - b.high,
+                2 * base - b.close, b.volume) for b in up]
+    vd = judge_trend(down, "일봉")
+    assert vd.strength.key == "strong_short" and "강한 숏 (0/4)" in vd.headline, vd.headline
+    # 대조 칩은 강도 이름을 담되 숫자는 점수 줄에만 둔다(기존 pair_labels는 그대로)
+    assert pair_strength_labels(v, vd) == ("강한 롱", "단기 강한 숏"), \
+        pair_strength_labels(v, vd)
+    assert pair_labels(v, vd) == ("롱 우위", "단기 숏 조정"), pair_labels(v, vd)
+
+
 def test_trend_chart_tab() -> None:
     """📈 추세 차트 탭 — 그리기 → 판정 카드·심플 차트, 주기·지수 전환, 종목 검색, 새로고침."""
     import json
@@ -2277,6 +2328,10 @@ def test_trend_chart_tab() -> None:
                   "20선 위치", "60선 추세", "일목 전환·기준", "MACD",
                   "볼린저 밴드 위치", "주봉 ·", "일봉 ·", "코스피"):
         assert token in body, f"화면에 '{token}' 없음"
+    # 판정 제목·칩에 강도가 실리고, 점수 옆에 강도 미터가 붙는다
+    assert re.search(r"(강한 롱|강한 숏|롱|숏|중립) \(\d/4\)", body), body[:400]
+    assert re.search(r"(주봉|일봉) · (강한 롱|강한 숏|롱|숏|중립)", body), body[:400]
+    assert "tc-pips" in body, "강도 미터가 없습니다"
     assert at.session_state["tc_state"]["timeframe"] == "주봉"
     assert at.session_state["tc_state"]["symbol"] == "코스피"
 
@@ -2446,6 +2501,10 @@ def test_widget_json_m15_unit() -> None:
         assert set(item) >= {"weekly", "weekly_score", "daily", "daily_score",
                              "m15", "m15_score", "price", "chg"}, item
         assert item["m15_score"].endswith("/4"), item
+        # 강도 배지도 JSON에 실린다 — 위젯이 점수 없이도 강도를 바로 쓴다
+        assert item["m15_strength"] == expect.strength.badge, item
+        for key in ("weekly_strength", "daily_strength"):
+            assert item[key] in {"롱4", "롱3", "중립", "숏3", "숏4"}, item
 
         # 15분봉 조회가 실패해도 주봉·일봉과 나머지 항목은 그대로 남는다
         def boom(sym):
@@ -2454,6 +2513,7 @@ def test_widget_json_m15_unit() -> None:
         trend_chart.load_intraday_bars = boom
         item = uw.build_item(find_symbol("S&P500"))
         assert item["m15"] == "-" and item["m15_score"] == "", item
+        assert item["m15_strength"] == "-", item
         assert item["weekly"] in {"롱", "숏", "중립"} and item["daily_score"], item
     finally:
         trend_chart.load_timeframes, trend_chart.load_intraday_bars = original
@@ -2466,6 +2526,13 @@ def test_widget_json_m15_unit() -> None:
     assert 'addBadge(badges, "15", item.m15 || "-"' in src
     assert '#dc2626' in src and '#2563eb' in src, "롱 빨강·숏 파랑 배지 색이 사라졌습니다"
     assert "lineLimit = 1" in src and "minimumScaleFactor" in src, "배지 줄바꿈 방지가 없습니다"
+    # 강도 배지 — 진한/밝은 색 구분과 점수 기반 계산 fallback
+    assert 'STRENGTH_BG' in src and '"롱4": "#b91c1c"' in src and '"숏4": "#1d4ed8"' in src, \
+        src[:400]
+    assert '"롱3": "#ef4444"' in src and '"숏3": "#3b82f6"' in src, src[:400]
+    assert 'function strength(' in src and 'STRENGTH_BG[label]' in src, src[:400]
+    assert 'item.weekly_score' in src and 'item.m15_score' in src, "점수 fallback이 없습니다"
+    assert 'weekly_strength' in src and 'm15_strength' in src, "미리 계산된 강도를 안 읽습니다"
 
 
 def main() -> int:
@@ -2525,6 +2592,8 @@ def main() -> int:
     check("📈 심플 차트 그림(3칸: 가격·MACD·RSI, 상세 선)", test_trend_figure_unit)
     check("📈 15분봉 차트(96봉·카테고리 축·교차 화살표·선물 심볼)", test_trend_intraday_unit)
     check("📈 롱/숏 판정(4기준 점수·임계값·주봉/일봉 대조)", test_trend_judge_unit)
+    check("📈 추세 강도(4/4 강한 롱 · 3/4 롱 · 2/4 중립 · 1/4 숏 · 0/4 강한 숏)",
+          test_trend_strength_unit)
     check("📈 추세 차트 탭(지수 알약·종목 검색·주기·상세 선·새로고침)", test_trend_chart_tab)
     check("📈 롱/숏 스캔(주요 지수 6개·표)", test_trend_scan)
     check("📈 추세 차트 실데이터(코스피·삼성전자·나스닥100)", test_trend_chart_real)

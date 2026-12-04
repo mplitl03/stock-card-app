@@ -9,6 +9,12 @@ judge_trend)를 쓰므로 앱 2번 탭에서 보는 값과 같다. 미국 3대 �
 15분봉은 하루가 지나면 앞 봉이 사라지고 최근 5거래일만 남는 데이터라
 (Yahoo 제약) 조회가 실패하거나 봉이 60개보다 적을 수 있다. 그때는
 전체 위젯을 깨뜨리지 않고 그 지수의 `m15`만 "-"로 비워 둔다.
+
+2026-12-05: 사용자가 앱 판정 카드와 위젯 둘 다에 **롱·숏 추세 강도**를
+넣어 달라고 해, 점수(`weekly_score`·`daily_score`·`m15_score`)와 함께
+`*_strength`("롱4"·"롱3"·"중립"·"숏3"·"숏4")를 실었다. 위젯은 이 값을
+우선 쓰고, 없으면 점수로 강도를 다시 계산하고, 점수도 없으면 예전처럼
+"롱/숏/중립"만 보여 준다(옛 JSON과도 호환).
 """
 
 import sys
@@ -30,18 +36,28 @@ def short_label(verdict) -> str:
     return SHORT_LABELS.get(verdict.verdict, "중립")
 
 
+def score_text(verdict) -> str:
+    """TrendVerdict → '롱/전체' 점수 — 예: '4/4', '0/4'."""
+    return f"{verdict.long}/{verdict.total}"
+
+
+def strength_badge(verdict) -> str:
+    """TrendVerdict → 위젯 강도 배지 — '롱4'·'롱3'·'중립'·'숏3'·'숏4'."""
+    return verdict.strength.badge
+
+
 def intraday_verdict(sym) -> tuple:
-    """한 지수의 15분봉 판정 — (배지 문구, 점수 '롱/전체').
+    """한 지수의 15분봉 판정 — (배지 문구, 점수 '롱/전체', 강도 배지).
 
     실패해도 예외를 올리지 않는다(위젯 JSON 전체가 비는 것을 막는다).
     """
     try:
         bars, _source = trend_chart.load_intraday_bars(sym)
         verdict = trend_chart.judge_trend(bars, M15_TIMEFRAME)
-        return short_label(verdict), f"{verdict.long}/{verdict.total}"
+        return short_label(verdict), score_text(verdict), strength_badge(verdict)
     except Exception as exc:  # noqa: BLE001 — 15분봉은 참고용이라 실패를 삼킨다
         print(f"15분봉 skip {sym.name}: {exc}", file=sys.stderr)
-        return M15_MISSING, ""
+        return M15_MISSING, "", M15_MISSING
 
 
 def build_item(sym) -> dict:
@@ -52,18 +68,21 @@ def build_item(sym) -> dict:
     last_close = bars_d[-1].close
     prev_close = bars_d[-2].close if len(bars_d) >= 2 else last_close
     chg = ((last_close - prev_close) / prev_close) * 100 if prev_close else 0.0
-    m15, m15_score = intraday_verdict(sym)
+    m15, m15_score, m15_strength = intraday_verdict(sym)
 
     return {
         "name": sym.name,
         "price": f"{last_close:,.2f}",
         "chg": f"{chg:+.2f}%",
         "weekly": short_label(vw),
-        "weekly_score": f"{vw.long}/{vw.total}",
+        "weekly_score": score_text(vw),
+        "weekly_strength": strength_badge(vw),
         "daily": short_label(vd),
-        "daily_score": f"{vd.long}/{vd.total}",
+        "daily_score": score_text(vd),
+        "daily_strength": strength_badge(vd),
         "m15": m15,
         "m15_score": m15_score,
+        "m15_strength": m15_strength,
     }
 
 

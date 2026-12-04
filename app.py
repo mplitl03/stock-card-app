@@ -105,7 +105,7 @@ from trend_chart import (
     load_bars,
     load_intraday_bars,
     load_timeframes,
-    pair_labels,
+    pair_strength_labels,
     pick_timeframe,
     resolve_trend_symbol,
     scan_long_short,
@@ -649,6 +649,13 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-vd-title.long { color: #FF8A80; }
 .tc-vd-title.short { color: #8FB8F0; }
 .tc-vd-title.neutral { color: #E7BC55; }
+/* 강도 4(강한 롱·강한 숏)는 진하고 번지게, 3은 밝게 — 한눈에 구분된다 */
+.tc-vd-title.long.s4 { color: #FF4D3D; font-weight: 900; text-shadow: 0 0 14px rgba(255, 77, 61, .45); }
+.tc-vd-title.short.s4 { color: #4D8EF7; font-weight: 900; text-shadow: 0 0 14px rgba(77, 142, 247, .45); }
+.tc-verdict.long.s4 { border-color: #7A2E2E; background: linear-gradient(180deg, rgba(239, 68, 68, .22), rgba(239, 68, 68, .03)); }
+.tc-verdict.short.s4 { border-color: #2A4B7C; background: linear-gradient(180deg, rgba(59, 130, 246, .22), rgba(59, 130, 246, .03)); }
+.tc-pips { display: inline-flex; gap: 2px; margin-left: .34rem; vertical-align: middle; }
+.tc-pips i { width: .42rem; height: .42rem; border-radius: 2px; display: inline-block; }
 .tc-vd-score { font-size: .7rem; font-weight: 700; color: #8C98AC; margin: .18rem 0 .34rem 0; font-variant-numeric: tabular-nums; }
 .tc-vd-score b.long { color: #F0928C; }
 .tc-vd-score b.short { color: #8FB8F0; }
@@ -674,6 +681,8 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-tf-chip.long { color: #FF9A90; border-color: #4A2B2B; background: rgba(239, 68, 68, .10); }
 .tc-tf-chip.short { color: #8FB8F0; border-color: #24384F; background: rgba(59, 130, 246, .10); }
 .tc-tf-chip.neutral { color: #E7BC55; border-color: #4A4023; background: rgba(231, 188, 85, .10); }
+.tc-tf-chip.long.s4 { color: #FFD0CA; border-color: #7A2E2E; background: rgba(185, 28, 28, .34); }
+.tc-tf-chip.short.s4 { color: #CBDDFF; border-color: #2A4B7C; background: rgba(29, 78, 216, .34); }
 .tc-contrast { font-size: .69rem; color: #93A1B7; margin-top: .3rem; line-height: 1.45; }
 .tc-contrast.long { color: #D9A6A0; }
 .tc-contrast.short { color: #9DBBE0; }
@@ -687,6 +696,8 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-scan .b.long { color: #FF8A80; }
 .tc-scan .b.short { color: #8FB8F0; }
 .tc-scan .b.neutral { color: #E7BC55; }
+.tc-scan .b.long.s4 { color: #FF4D3D; }
+.tc-scan .b.short.s4 { color: #4D8EF7; }
 .tc-scan .s { color: #7C889B; font-size: .64rem; font-weight: 600; margin-left: .18rem; }
 .tc-scan .err { color: #F0928C; font-size: .66rem; }
 .tc-scan-sec { color: #66738A; font-size: .66rem; line-height: 1.5; margin-top: .2rem; }
@@ -1459,32 +1470,48 @@ def _tc_pair(verdict, timeframe: str, daily, weekly):
     return (verdict, "주봉"), (daily, "일봉")
 
 
+def _tc_pips(strength) -> str:
+    """강도 미터 네 칸 — 채워진 칸 수가 강도다(4·3·2). 롱 빨강·숏 파랑·중립 회색."""
+    if strength.key == "none":
+        return ""
+    color = {"long": "#EF4444", "short": "#3B82F6", "neutral": "#475569"}[strength.tone]
+    pips = "".join(
+        f'<i style="background:{color};opacity:{1.0 if k < strength.level else 0.16}"></i>'
+        for k in range(4)
+    )
+    return f'<span class="tc-pips {strength.tone}">{pips}</span>'
+
+
 def _tc_verdict_html(verdict, big, small) -> str:
-    """롱/숏 종합 판정 카드 — 큰 판정 + 점수 + 4기준 + 행동 한 줄 + 주기 대조 + RSI 참고.
+    """롱/숏 종합 판정 카드 — 강도 + 큰 판정 + 점수 + 4기준 + 행동 한 줄 + 대조 + RSI.
 
     `big`·`small`은 (판정, 주기 이름) 짝이다. 15분봉을 고르면 큰 주기=일봉,
     작은 주기=15분봉이 되어 칩과 해석 문구가 그에 맞게 바뀐다.
+    강도(4/4 강한 롱 · 3/4 롱 · 1/4 숏 · 0/4 강한 숏)는 제목·색·미터·칩에 같이 실린다.
     """
     big_verdict, big_tf = big
     small_verdict, small_tf = small
+    st = verdict.strength
     rows = "".join(_tc_crit_row(r) for r in verdict.rows)
     band = ""
     if verdict.band is not None:
         band = (f'<div class="tc-band">볼린저 밴드 위치 '
                 f'<b class="{verdict.band.tone}">{verdict.band.state}</b>'
                 f' <span>{verdict.band.detail}</span></div>')
-    big_label, small_label = pair_labels(big_verdict, small_verdict)
+    big_label, small_label = pair_strength_labels(big_verdict, small_verdict)
     chips = (
-        f'<span class="tc-tf-chip {big_verdict.verdict}">{big_tf} · {big_label}</span>'
-        f'<span class="tc-tf-chip {small_verdict.verdict}">{small_tf} · {small_label}</span>'
+        f'<span class="tc-tf-chip {big_verdict.verdict} {big_verdict.strength.css}">'
+        f'{big_tf} · {big_label}</span>'
+        f'<span class="tc-tf-chip {small_verdict.verdict} {small_verdict.strength.css}">'
+        f'{small_tf} · {small_label}</span>'
     )
     line, tone = contrast_line(big_verdict, small_verdict, big_tf, small_tf)
     return (
-        f'<div class="tc-verdict {verdict.verdict}">'
-        f'<div class="tc-vd-title {verdict.verdict}">{verdict.headline}</div>'
+        f'<div class="tc-verdict {verdict.verdict} {st.css}">'
+        f'<div class="tc-vd-title {verdict.verdict} {st.css}">{verdict.headline}</div>'
         f'<div class="tc-vd-score">{verdict.timeframe} 기준 4개 중 · '
         f'<b class="long">롱 {verdict.long}</b> / {verdict.total} · '
-        f'<b class="short">숏 {verdict.short}</b> / {verdict.total}</div>'
+        f'<b class="short">숏 {verdict.short}</b> / {verdict.total}{_tc_pips(st)}</div>'
         f'<div class="tc-crits">{rows}</div>'
         f'{band}'
         f'{_tc_rsi_html(verdict)}'
@@ -1506,8 +1533,9 @@ def _tc_scan_html(rows: list) -> str:
                 f'<td colspan="2" class="err">조회 실패</td></tr>')
             continue
         def cell(v) -> str:
+            st = v.strength
             head = {"long": "📈 롱", "short": "📉 숏", "neutral": "⚖ 중립"}[v.verdict]
-            return (f'<td><span class="b {v.verdict}">{head}</span>'
+            return (f'<td><span class="b {v.verdict} {st.css}">{head}</span>'
                     f'<span class="s">{v.long}/{v.total}</span></td>')
         body.append(
             f'<tr><td class="n">{row["name"]}</td>{cell(weekly)}{cell(daily)}</tr>')
@@ -1515,7 +1543,8 @@ def _tc_scan_html(rows: list) -> str:
     return (
         '<div class="tc-scan-wrap">'
         f'<table class="tc-scan"><thead>{head}</thead><tbody>{"".join(body)}</tbody></table>'
-        '<div class="tc-scan-sec">숫자는 4기준 중 롱 개수입니다(3~4 롱 · 2 중립 · 0~1 숏). '
+        '<div class="tc-scan-sec">숫자는 4기준 중 롱 개수입니다 — '
+        '4/4 🔥 강한 롱 · 3/4 롱 · 2/4 ⚖ 중립 · 1/4 숏 · 0/4 ❄️ 강한 숏. '
         '개별 종목은 아래 검색창에 이름·티커를 넣어 바로 판정합니다.</div></div>'
     )
 
@@ -1542,10 +1571,11 @@ def _tc_help() -> None:
             "빨강이면 양전(상승 힘), 파랑이면 음전(힘 약함)으로 바로 읽습니다."
         )
         st.markdown(
-            "**롱/숏 판정은 네 가지를 세는 방식입니다.** "
+            "**롱/숏 판정은 네 가지를 세는 방식이고, 개수만큼 강도도 다릅니다.** "
             "① 현재가가 20선 위인지 ② 60선 위인지 ③ 일목 전환선이 기준선 위인지 "
-            "④ MACD가 양전인지 — **롱 3~4개면 📈 롱 우위, 2개면 ⚖ 중립, 0~1개면 📉 숏 우위**입니다. "
-            "같은 기준으로 **주봉(큰 흐름)과 일봉(단기)**을 함께 보여 주므로, "
+            "④ MACD가 양전인지 — **4/4면 📈🔥 강한 롱, 3/4면 📈 롱, 2/4면 ⚖ 중립, "
+            "1/4면 📉 숏, 0/4면 📉❄️ 강한 숏**입니다(판정 카드 제목 색과 미터 네 칸이 강도를 보여 줍니다). "
+            "같은 기준으로 **주봉(큰 흐름)과 일봉(단기), 15분봉(타점)**을 함께 보여 주므로, "
             "주봉 롱 · 일봉 숏이면 \"상승 추세 속 눌림\"처럼 읽습니다."
         )
         st.markdown(

@@ -14,6 +14,11 @@
   · 롱/숏 판정: 4개 기준(20선 위치 · 60선 추세 · 일목 전환vs기준 · MACD 양/음전)을
     세어 📈 롱 우위 / 📉 숏 우위 / ⚖️ 중립으로 크게 판정하고, 주봉·일봉을 나란히 본다.
 
+2026-12-05: 사용자가 "앱 판정 카드와 위젯에 롱·숏 추세 강도를 보여 달라"고 해
+점수(롱/전체)를 강도로도 읽는다 — 4/4 🔥 강한 롱 · 3/4 롱 · 2/4 중립 ·
+1/4 숏 · 0/4 ❄️ 강한 숏. 판정 제목·주기 대조 칩·강도 미터·위젯 배지가
+같은 `TrendStrength`(trend_chart.strength_of)를 쓴다.
+
 계산은 전부 여기서 하고(네트워크는 data_fetcher), app.py는 화면만 그린다.
 주봉은 네이버·Yahoo 어느 쪽이든 일봉을 받아 월~금을 한 봉으로 묶는다
 (마지막 봉은 이번 주 진행 중 값). 그래야 두 시장의 주봉 기준이 같다.
@@ -590,6 +595,89 @@ ACTION_TEXT: Dict[str, str] = {
 }
 
 
+# ---- 추세 강도 (2026-12-05 사용자 요청) ----
+# 4개 기준 중 롱 개수를 그대로 강도로 쓴다.
+#   4/4 → 🔥 강한 롱 (강도 4, 진한 빨강)
+#   3/4 → 롱 (강도 3, 밝은 빨강)
+#   2/4 → ⚖ 중립 (회색)
+#   1/4 → 숏 (강도 3, 밝은 파랑)
+#   0/4 → ❄️ 강한 숏 (강도 4, 진한 파랑)
+# 앱은 글자색·굵기·미터로, 아이폰 위젯은 배지 색으로 같은 강도를 보여 준다.
+# `badge`("롱4"·"숏3"·"중립")는 위젯 JSON에 그대로 실려 Scriptable이 읽는다.
+@dataclass(frozen=True)
+class TrendStrength:
+    """판정 강도 — 이름·위젯 배지 문구·단계(4·3·2)·색조·배지 색."""
+
+    key: str        # "strong_long" | "long" | "neutral" | "short" | "strong_short" | "none"
+    label: str      # 앱·칩 표기: "강한 롱" | "롱" | "중립" | "숏" | "강한 숏"
+    badge: str      # 위젯 배지 표기: "롱4" | "롱3" | "중립" | "숏3" | "숏4"
+    level: int      # 강도 단계 — 4(강한 롱/숏) · 3(롱/숏) · 2(중립)
+    tone: str       # "long" | "short" | "neutral"
+    color: str      # 위젯 배지 배경 — 흰 글자 대비가 선명한 색
+
+    @property
+    def css(self) -> str:
+        """앱 색 진하기 클래스 — s4(진함) · s3 · s2(중립)."""
+        return f"s{self.level}"
+
+
+STRENGTH_NONE = TrendStrength("none", "-", "-", 2, "neutral", "#334155")
+STRENGTH_STRONG_LONG = TrendStrength("strong_long", "강한 롱", "롱4", 4, "long", "#B91C1C")
+STRENGTH_LONG = TrendStrength("long", "롱", "롱3", 3, "long", "#EF4444")
+STRENGTH_NEUTRAL = TrendStrength("neutral", "중립", "중립", 2, "neutral", "#475569")
+STRENGTH_SHORT = TrendStrength("short", "숏", "숏3", 3, "short", "#3B82F6")
+STRENGTH_STRONG_SHORT = TrendStrength("strong_short", "강한 숏", "숏4", 4, "short", "#1D4ED8")
+
+STRENGTH_EMOJI: Dict[str, str] = {"strong_long": "🔥", "strong_short": "❄️"}
+
+STRENGTH_TAIL: Dict[str, str] = {
+    "strong_long": "상승 추세 · 추세 추종 우위",
+    "long": "상승 우위",
+    "neutral": "전환 대기 (관망)",
+    "short": "하락 우위",
+    "strong_short": "하락 추세 · 반등은 매도 기회",
+    "none": "판정할 지표 없음",
+}
+
+
+def headline_for(long: int, total: int) -> str:
+    """점수 → 판정 카드 제목.
+
+    예: 4/4 → '📈🔥 강한 롱 (4/4) — 상승 추세 · 추세 추종 우위',
+        3/4 → '📈 롱 (3/4) — 상승 우위', 0/4 → '📉❄️ 강한 숏 (0/4) — …'.
+    """
+    s = strength_of(long, total)
+    emoji = {"long": LONG_EMOJI, "short": SHORT_EMOJI,
+             "neutral": NEUTRAL_EMOJI}[s.tone]
+    spike = STRENGTH_EMOJI.get(s.key, "")
+    mark = f"{emoji} {spike}" if spike else emoji
+    return f"{mark} {s.label} ({long}/{total}) — {STRENGTH_TAIL[s.key]}"
+
+
+def strength_of(long: int, total: int) -> TrendStrength:
+    """롱 개수·기준 수 → 추세 강도.
+
+    4개 기준이면 4/4 강한 롱 · 3/4 롱 · 2/4 중립 · 1/4 숏 · 0/4 강한 숏이고,
+    기준이 4개가 아니어도(지표가 모자라 한두 개가 빠져도) 비율로 같은 규칙을 쓴다.
+    """
+    try:
+        long = int(long)
+        total = int(total)
+    except (TypeError, ValueError):
+        return STRENGTH_NONE
+    if total <= 0:
+        return STRENGTH_NONE
+    long = max(0, min(long, total))
+    short = total - long
+    if long == total:
+        return STRENGTH_STRONG_LONG
+    if short == total:
+        return STRENGTH_STRONG_SHORT
+    if long * 2 == total:
+        return STRENGTH_NEUTRAL
+    return STRENGTH_LONG if long > short else STRENGTH_SHORT
+
+
 @dataclass(frozen=True)
 class Criterion:
     """판정 기준 한 줄 — 이름·상태 문구·색조(롱/숏)·수치."""
@@ -613,7 +701,7 @@ class TrendVerdict:
     short: int
     total: int
     verdict: str                                  # "long" | "short" | "neutral"
-    headline: str                                 # 예: "📈 롱 우위 (상승 추세)"
+    headline: str                                 # 예: "📈🔥 강한 롱 (4/4) — 상승 추세"
     action: str
     band: Optional[Criterion] = None
     partial: bool = False
@@ -626,6 +714,16 @@ class TrendVerdict:
     @property
     def short_label(self) -> str:
         return {"long": "롱 우위", "short": "숏 우위", "neutral": "중립"}[self.verdict]
+
+    @property
+    def strength(self) -> TrendStrength:
+        """이 판정의 강도 — 4/4 강한 롱 · 3/4 롱 · 2/4 중립 · 1/4 숏 · 0/4 강한 숏."""
+        return strength_of(self.long, self.total)
+
+    @property
+    def strength_text(self) -> str:
+        """카드·칩에 쓰는 강도 표기 — 예: '강한 롱 (4/4)', '숏 (1/4)'."""
+        return f"{self.strength.label} ({self.long}/{self.total})"
 
 
 def _pct_detail(close: float, line: float) -> str:
@@ -648,11 +746,13 @@ def band_position(pct_b: Optional[float]) -> Optional[Criterion]:
 
 
 def judge_trend(bars: Sequence[Bar], timeframe: str = "주봉") -> TrendVerdict:
-    """4가지 기준(20선·60선·일목·MACD)을 세어 롱/숏을 판정한다.
+    """4가지 기준(20선·60선·일목·MACD)을 세어 롱/숏과 강도를 판정한다.
 
-      · 롱 3~4개 → 📈 롱 우위 (상승 추세)
-      · 롱 2개   → ⚖ 중립 · 전환 대기 (관망)
-      · 롱 0~1개 → 📉 숏 우위 (하락 추세)
+      · 롱 4개   → 📈🔥 강한 롱 (4/4)
+      · 롱 3개   → 📈 롱 (3/4)
+      · 롱 2개   → ⚖ 중립 (2/4) · 전환 대기
+      · 롱 1개   → 📉 숏 (1/4)
+      · 롱 0개   → 📉❄️ 강한 숏 (0/4)
 
     점수가 같을 때(2/2)는 "중립"으로 두고, 어느 쪽도 강하게 권하지 않는다.
     """
@@ -717,15 +817,10 @@ def judge_trend(bars: Sequence[Bar], timeframe: str = "주봉") -> TrendVerdict:
     if total == 0:
         raise TrendChartError("지표를 계산할 봉이 모자라 롱/숏을 판정하지 못했습니다.")
 
-    if long_n >= 3:
-        verdict = "long"
-        headline = f"{LONG_EMOJI} 롱 우위 (상승 추세)"
-    elif short_n >= 3:
-        verdict = "short"
-        headline = f"{SHORT_EMOJI} 숏 우위 (하락 추세)"
-    else:
-        verdict = "neutral"
-        headline = f"{NEUTRAL_EMOJI} 중립 · 전환 대기 (관망)"
+    # 판정과 강도는 같은 점수에서 나온다 — 3~4 롱이면 롱, 3~4 숏이면 숏, 2/2면 중립.
+    strength = strength_of(long_n, total)
+    verdict = strength.tone
+    headline = headline_for(long_n, total)
 
     prev_close = bars[i - 1].close if i > 0 else None
     change = None if not prev_close else (close / prev_close - 1) * 100
@@ -779,6 +874,18 @@ def contrast_line(weekly: TrendVerdict, daily: TrendVerdict,
     if w == "short" and d == "neutral":
         return f"{big_tf} 숏 · {small_tf} 중립 — 반등 힘이 아직 약함", "short"
     return f"{both} 중립 — 방향 확인 대기", "neutral"
+
+
+def pair_strength_labels(big: TrendVerdict, small: TrendVerdict) -> Tuple[str, str]:
+    """대조 칩 문구 — 강도까지 담는다(예: '강한 롱', '단기 숏').
+
+    chip에는 점수 줄과 달리 숫자를 넣지 않고 강도 이름만 쓴다(폰 가로 폭).
+    큰 주기와 방향이 엇갈리면 기존 pair_labels처럼 작은 주기에 '단기'를 붙인다.
+    """
+    bl, sl = big.strength.label, small.strength.label
+    if small.verdict != "neutral" and small.verdict != big.verdict:
+        sl = f"단기 {sl}"
+    return bl, sl
 
 
 def pair_labels(weekly: TrendVerdict, daily: TrendVerdict) -> Tuple[str, str]:

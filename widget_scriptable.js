@@ -7,8 +7,49 @@ const APP_URL = "https://mplitl03-stock-card-app-app-9xgj9l.streamlit.app";
 
 // 작은 위젯에서는 이름을 줄여 3개 배지(주·일·15)가 한 줄에 들어가게 한다.
 const SHORT_NAMES = { "나스닥100": "나스닥", "S&P500": "S&P", "코스피200": "KPI200" };
-// 배지 색 — 롱 빨강 · 숏 파랑 · 중립 회색 · 데이터 없음(-) 진회색
+
+// 배지 배경 — 강도까지 구분한다(흰 글자 대비가 선명한 색).
+//   롱4 진한 빨강 · 롱3 밝은 빨강 · 중립 회색 · 숏3 밝은 파랑 · 숏4 진한 파랑
+const STRENGTH_BG = {
+  "롱4": "#b91c1c",
+  "롱3": "#ef4444",
+  "중립": "#475569",
+  "숏3": "#3b82f6",
+  "숏4": "#1d4ed8",
+};
+// 점수·강도가 없는 옛 JSON을 위한 fallback(예전 색 그대로).
 const BADGE_BG = { "롱": "#dc2626", "숏": "#2563eb", "중립": "#475569", "-": "#334155" };
+
+// 판정(롱/숏/중립) + 점수("3/4") + 미리 계산된 강도("롱3") → 배지 문구·색.
+//   점수는 '4개 기준 중 롱 개수'다: 4/4 롱4 · 3/4 롱3 · 2/4 중립 · 1/4 숏3 · 0/4 숏4
+function strength(verdict, score, preset) {
+  if (preset && STRENGTH_BG[preset]) {
+    return { label: preset, bg: STRENGTH_BG[preset] };
+  }
+  const v = verdict || "-";
+  const m = String(score == null ? "" : score).match(/^\s*(\d+)\s*\/\s*(\d+)\s*$/);
+  if (!m) {
+    return { label: v, bg: BADGE_BG[v] || "#475569" };
+  }
+  const long = parseInt(m[1], 10);
+  const total = parseInt(m[2], 10);
+  if (!total || long < 0 || long > total) {
+    return { label: v, bg: BADGE_BG[v] || "#475569" };
+  }
+  let label;
+  if (long === total) {
+    label = "롱4";
+  } else if (long === 0) {
+    label = "숏4";
+  } else if (long * 2 === total) {
+    label = "중립";
+  } else if (long * 2 > total) {
+    label = "롱3";
+  } else {
+    label = "숏3";
+  }
+  return { label: label, bg: STRENGTH_BG[label] };
+}
 
 async function createWidget() {
   const widget = new ListWidget();
@@ -87,9 +128,9 @@ async function createWidget() {
     badges.centerAlignContent();
     badges.spacing = isSmall ? 2 : 4;
 
-    addBadge(badges, "주", item.weekly, isSmall);
-    addBadge(badges, "일", item.daily, isSmall);
-    addBadge(badges, "15", item.m15 || "-", isSmall);
+    addBadge(badges, "주", item.weekly, isSmall, item.weekly_score, item.weekly_strength);
+    addBadge(badges, "일", item.daily, isSmall, item.daily_score, item.daily_strength);
+    addBadge(badges, "15", item.m15 || "-", isSmall, item.m15_score, item.m15_strength);
 
     if (i < maxRows - 1) {
       widget.addSpacer(isSmall ? 2 : 4);
@@ -101,14 +142,15 @@ async function createWidget() {
   return widget;
 }
 
-function addBadge(stack, prefix, verdict, isSmall) {
+function addBadge(stack, prefix, verdict, isSmall, score, preset) {
+  const s = strength(verdict, score, preset);
   const badge = stack.addStack();
   badge.setPadding(isSmall ? 1 : 2, isSmall ? 2 : 5, isSmall ? 1 : 2, isSmall ? 2 : 5);
   badge.cornerRadius = 3;
-  badge.backgroundColor = new Color(BADGE_BG[verdict] || "#475569");
+  badge.backgroundColor = new Color(s.bg);
 
-  // 작은 위젯은 "주 중립" 대신 "주중립"으로 붙여 써서 3개가 한 줄에 다 들어가게 한다.
-  const label = isSmall ? prefix + verdict : prefix + " " + verdict;
+  // 작은 위젯은 "주 숏3" 대신 "주숏3"으로 붙여 써서 3개가 한 줄에 다 들어가게 한다.
+  const label = isSmall ? prefix + s.label : prefix + " " + s.label;
   const t = badge.addText(label);
   t.font = Font.boldSystemFont(isSmall ? 8.5 : 10);
   t.textColor = new Color("#ffffff");
