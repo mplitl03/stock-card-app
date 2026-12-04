@@ -785,7 +785,7 @@ BADGE_ANY = re.compile(r'<span class="g (?:low|high|neutral) (?:on|off)"><span c
 
 
 def test_pair_badge_module() -> None:
-    """futures_pair.compute_pair_badges — 두 페어 요약이 스냅샷 계산과 같은지."""
+    """futures_pair.compute_pair_badges — 세 페어 요약이 스냅샷 계산과 같은지."""
     from futures_pair import BADGE_STATES, compute_pair_badges, compute_pair_snapshot
 
     badges = compute_pair_badges()
@@ -867,7 +867,7 @@ def test_live_chart_gap_badge() -> None:
     on = BADGE_ON.findall(_gap_badge(at))
     assert len(on) == 1 and on[0][1] == "NQ/YM", f"비율 차트 강조가 {on}"
 
-    # 다우 단독은 두 페어 모두 참고용(강조 없음)
+    # 다우 단독은 세 페어 모두 참고용(강조 없음)
     at.selectbox(key="fp_chart_symbol").set_value("다우 단독 (MYM)").run()
     _no_exception(at)
     badge = _gap_badge(at)
