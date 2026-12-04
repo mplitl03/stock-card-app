@@ -83,8 +83,8 @@ function layoutFor(family) {
       pad: [8, 8, 8, 8],
       title: 12.5, time: 9.5,
       headFont: 10, headH: 12, headGapBefore: 3, headGapAfter: 3,
-      rowH: 23, rowGap: 3, name: 12.5, nameW: 40,
-      cellW: 32, cellGap: 2, badgeW: 30, badgeH: 21, badgeFont: 11, badgeRadius: 5,
+      rowH: 23, rowGap: 3, name: 12.5, nameW: 34,
+      cellW: 31, cellGap: 2, badgeW: 29, badgeH: 21, badgeFont: 11, badgeRadius: 5,
       showPrice: false, divider: false, maxRows: 4,
       priceW: 0, chgW: 0, price: 10, chg: 10,
     };
@@ -105,8 +105,8 @@ function layoutFor(family) {
 const MED_LEFT = {
   title: 13, time: 8.5,
   headFont: 9.5, headH: 11, headGapBefore: 5, headGapAfter: 3,
-  rowH: 24, rowGap: 1.5, name: 12.5, nameW: 45,
-  cellW: 27, cellGap: 2, badgeW: 27, badgeH: 17, badgeFont: 9, badgeRadius: 5,
+  rowH: 24, rowGap: 1.5, name: 12.5, nameW: 38,
+  cellW: 26, cellGap: 2, badgeW: 26, badgeH: 17, badgeFont: 9, badgeRadius: 5,
 };
 
 // 점수("3/4")·판정(롱/숏/중립)·미리 계산된 강도(롱3 …) → 캡슐 톤.
@@ -427,6 +427,7 @@ async function buildList(widget, family, data) {
 
   // 컬럼 헤더 — 주 · 일 · 15 (배지와 같은 고정 폭)
   const cols = widget.addStack();
+  cols.spacing = 0;
   cols.centerAlignContent();
   cols.addSpacer();
   addHeadCell(cols, "주", L);
@@ -452,6 +453,7 @@ async function buildList(widget, family, data) {
   for (let i = 0; i < rows; i++) {
     const item = items[i];
     const row = widget.addStack();
+    row.spacing = 0;
     row.centerAlignContent();
 
     if (isSmall) {
@@ -528,6 +530,7 @@ function buildTrendPanel(panel, data) {
   panel.addSpacer(L.headGapBefore);
 
   const cols = panel.addStack();
+  cols.spacing = 0;
   cols.centerAlignContent();
   cols.addSpacer();
   addHeadCell(cols, "주", L);
@@ -562,6 +565,7 @@ function buildTrendPanel(panel, data) {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const row = panel.addStack();
+    row.spacing = 0;
     row.centerAlignContent();
 
     addNameCell(row, SHORT_NAMES[item.name] || item.name, L);
@@ -694,8 +698,8 @@ async function buildMedium(widget, data) {
   const body = widget.addStack();
   body.centerAlignContent();
 
-  const leftW = 134;
-  const rightW = 167;
+  const leftW = 138;
+  const rightW = 163;
 
   const left = body.addStack();
   left.layoutVertically();
