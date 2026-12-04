@@ -3056,7 +3056,7 @@ def test_widget_script_runs() -> None:
 
     # 오른쪽 패널 — 카드 3장(높이 35) + 한글 페어명
     cards = [n for n in med if n["kind"] == "stack" and n["bg"] == "#141C29"]
-    assert len(cards) == 3 and {c["h"] for c in cards} == {26}, cards
+    assert len(cards) == 3 and {c["h"] for c in cards} == {24}, cards
     labels = ("S&P/나스", "나스/다우", "S&P/다우")
     assert all(lb in t for lb in labels), t
     assert "ES/NQ" not in " ".join(t) and "NQ/YM" not in " ".join(t), "영문 티커 표기가 남았습니다"
@@ -3092,7 +3092,7 @@ def test_widget_script_runs() -> None:
     gap_nodes = [n for n in med if n["kind"] == "text" and n["text"].endswith("%")]
     assert {n["f"] for n in gap_nodes} == {14}, {n["f"] for n in gap_nodes}
     name_nodes = [n for n in med if n["kind"] == "text" and n["text"] in labels]
-    assert {n["f"] for n in name_nodes} == {11.5}, name_nodes
+    assert {n["f"] for n in name_nodes} == {12}, name_nodes
     assert {n["f"] for n in med if n["kind"] == "text" and n["text"] == "눌림"} == {9}
 
     # 본장 실시간 표시 + 현물 세 심볼만 조회

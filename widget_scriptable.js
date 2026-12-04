@@ -626,13 +626,13 @@ function buildPairPanel(panel, pairs) {
   for (let i = 0; i < pairs.rows.length; i++) {
     const pr = pairs.rows[i];
     const row = panel.addStack();
-    row.size = new Size(0, 26);
+    row.size = new Size(0, 24);
     row.cornerRadius = 7;
     row.backgroundColor = new Color(C.card, 0.55);
     row.borderWidth = 0.5;
     row.borderColor = new Color(C.divider, 0.9);
     row.centerAlignContent();
-    row.setPadding(2, 6, 2, 6);
+    row.setPadding(0, 6, 0, 6);
 
     // 왼쪽: 페어명 + RSI
     const leftCol = row.addStack();
@@ -640,7 +640,7 @@ function buildPairPanel(panel, pairs) {
     leftCol.size = new Size(52, 0);
 
     const name = leftCol.addText(pr.label);
-    name.font = Font.semiboldSystemFont(11.5);
+    name.font = Font.semiboldSystemFont(12);
     name.textColor = new Color(C.text);
     name.lineLimit = 1;
 
@@ -680,7 +680,7 @@ function buildPairPanel(panel, pairs) {
     label.minimumScaleFactor = 0.8;
     badge.addSpacer();
 
-    if (i < pairs.rows.length - 1) panel.addSpacer(3);
+    if (i < pairs.rows.length - 1) panel.addSpacer(2);
   }
 
   panel.addSpacer();
