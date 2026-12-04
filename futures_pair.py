@@ -13,17 +13,20 @@
   3) 스프레드(상대 강도)
        NQ/YM · ES/YM · ES/NQ 비율의 최근 60거래일 추이 + 20일선, 현재 괴리율(%), Wilder RSI(14)
        -> 눌린 자리 / 과열 자리 / 중립 구간 판정 (지표 참고용)
+       차트 위 배지(1분 갱신)는 미국 본장에는 지연 0~1초 현물 지수(^NDX·^GSPC·^DJI),
+       장외에는 기존 선물(ES=F·NQ=F·YM=F)을 자동으로 골라 쓴다.
   4) 하루 예상 흔들림(달러) = 명목가치 × 일중 평균 변동폭(%)
 
-일봉은 기존 `data_fetcher.fetch_yahoo_daily`를 그대로 쓴다.
+일봉은 `data_fetcher.fetch_yahoo_daily`(시세 시각까지 필요하면 `fetch_yahoo_daily_meta`)를 쓴다.
 """
 
 from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, time, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -36,7 +39,7 @@ from matplotlib.font_manager import FontProperties  # noqa: E402
 from matplotlib.ticker import MaxNLocator  # noqa: E402
 
 from card_generator import font_paths  # noqa: E402
-from data_fetcher import Bar, DataError, fetch_yahoo_daily  # noqa: E402
+from data_fetcher import Bar, DataError, fetch_yahoo_daily, fetch_yahoo_daily_meta  # noqa: E402
 
 # --------------------------------------------------------------------------
 # 기준 상수 (여기 값만 바꾸면 판정이 바뀐다)
@@ -60,6 +63,21 @@ BADGE_STATES = {"low": "눌림", "high": "과열", "neutral": "중립"}
 # 갱신 주기 60초보다 짧아야 매번 새 시세를 받아 온다. data_fetcher 기본 캐시(120초)를
 # 그대로 두면 1분마다 다시 계산해도 같은 값이 나온다(2026-12-05 사용자 지적).
 PAIR_BADGE_CACHE_SECONDS = 50
+
+# --------------------------------------------------------------------------
+# 실시간 현물/선물 자동 전환 (2026-12-05)
+# --------------------------------------------------------------------------
+# 미국 본장에는 선물(ES=F 등)이 약 10분 지연이라 1분 매매 배지에 아쉽다. 같은 지수의
+# 현물 지수는 지연이 0~1초라, 본장 중에는 현물 일봉으로 괴리율·RSI를 계산하고 장외에는
+# 기존 선물로 돌아간다. 현물 시계열끼리 비교하므로 20일선·괴리율·RSI가 일관된다.
+SPOT_SYMBOLS: Dict[str, str] = {"MNQ": "^NDX", "MES": "^GSPC", "MYM": "^DJI"}
+SPOT_FRESH_SECONDS = 600     # regularMarketTime이 지금에서 10분 안이면 실시간으로 본다
+ET = ZoneInfo("America/New_York")
+US_OPEN_ET = time(9, 30)     # 정규장 개장 (미국 동부시간)
+US_CLOSE_ET = time(16, 0)    # 정규장 마감
+
+SOURCE_MODE_SPOT = "spot_realtime"        # 미국 본장 실시간 현물 지수
+SOURCE_MODE_FUTURES = "futures_delayed"  # 장외 선물(약 10분 지연)
 
 SPREAD_NOTE = "지표 참고용이며 스프레드 손절선·증거금 확인 필수"
 SESSION_NOTE = (
@@ -221,7 +239,13 @@ class PairBadges:
 
     asof: date
     source: str
+    source_mode: str = SOURCE_MODE_FUTURES   # spot_realtime | futures_delayed
     badges: Dict[str, PairBadge] = field(default_factory=dict)
+
+    @property
+    def is_realtime_spot(self) -> bool:
+        """미국 본장 실시간 현물 지수로 계산했는지."""
+        return self.source_mode == SOURCE_MODE_SPOT
 
 
 @dataclass
@@ -266,6 +290,95 @@ def fetch_contract_bars(ticker: str, period: str = "1y",
         f"{ticker} 일봉을 충분히 가져오지 못했습니다(최소 {MIN_BARS}봉 필요). "
         f"시도: {', '.join(attempts) if attempts else '없음'}."
     )
+
+
+def _aware_utc(now: Optional[datetime] = None) -> datetime:
+    """기준 시각을 UTC aware로 맞춘다(없으면 지금, naive는 UTC로 본다)."""
+    if now is None:
+        return datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc)
+
+
+def us_regular_session(now: Optional[datetime] = None) -> bool:
+    """지금이 미국 동부시간 기준 정규장(월~금 09:30~16:00 ET)인지.
+
+    서머타임은 ZoneInfo가 알아서 바꾼다. 휴장일은 여기서 알 수 없으므로
+    `regularMarketTime` 신선도 검사(spot_quotes_fresh)가 같이 걸러 낸다.
+    """
+    et = _aware_utc(now).astimezone(ET)
+    if et.weekday() >= 5:          # 토·일
+        return False
+    return US_OPEN_ET <= et.time() < US_CLOSE_ET
+
+
+def _market_time(value) -> Optional[datetime]:
+    """Yahoo meta.regularMarketTime(epoch 초) -> UTC 시각(없으면 None)."""
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not stamp:
+        return None
+    return datetime.fromtimestamp(stamp, tz=timezone.utc)
+
+
+def spot_quotes_fresh(times: Dict[str, Optional[datetime]],
+                      now: Optional[datetime] = None,
+                      max_age: float = SPOT_FRESH_SECONDS) -> bool:
+    """현물 지수 세 개가 모두 max_age 안에 갱신된 값인지.
+
+    하나라도 시각이 없거나 오래됐으면(휴장·지연·조회 실패) 현물을 믿지 않는다.
+    시계가 5분 넘게 미래로 어긋난 값도 신뢰하지 않는다.
+    """
+    if not times or set(times) != set(SPOT_SYMBOLS):
+        return False
+    now_utc = _aware_utc(now)
+    for moment in times.values():
+        if moment is None:
+            return False
+        age = (now_utc - moment).total_seconds()
+        if age > max_age or age < -300:
+            return False
+    return True
+
+
+def choose_badge_source(now: Optional[datetime] = None,
+                        spot_times: Optional[Dict[str, Optional[datetime]]] = None,
+                        spot_ready: bool = True) -> str:
+    """배지를 어느 시세로 계산할지 — 미국 본장 + 신선한 현물이면 현물, 아니면 선물."""
+    if not spot_ready:
+        return SOURCE_MODE_FUTURES
+    moment = _aware_utc(now)
+    if not us_regular_session(moment):
+        return SOURCE_MODE_FUTURES
+    if not spot_quotes_fresh(spot_times or {}, moment):
+        return SOURCE_MODE_FUTURES
+    return SOURCE_MODE_SPOT
+
+
+def fetch_spot_bars(max_age: Optional[float] = None
+                    ) -> Tuple[Dict[str, List[Bar]], Dict[str, Optional[datetime]]]:
+    """현물 지수(^NDX·^GSPC·^DJI) 일봉과 마지막 시세 시각(regularMarketTime).
+
+    계약 코드(MNQ·MES·MYM)를 키로 돌려준다. 하나라도 받지 못하면 그 코드는 빠지고,
+    호출부는 `spot_quotes_fresh`로 세 개가 다 있는지 확인해 선물로 넘어간다.
+    max_age를 넘기면 배지 갱신 주기(PAIR_BADGE_CACHE_SECONDS)보다 짧은 캐시만 믿는다.
+    """
+    bars_by_code: Dict[str, List[Bar]] = {}
+    times: Dict[str, Optional[datetime]] = {}
+    for code, symbol in SPOT_SYMBOLS.items():
+        for span in ("1y", "2y"):
+            try:
+                bars, meta = fetch_yahoo_daily_meta(symbol, span, max_age=max_age)
+            except Exception:  # noqa: BLE001 — 못 받으면 선물로 넘어간다
+                continue
+            if len(bars) >= MIN_BARS:
+                bars_by_code[code] = bars
+                times[code] = _market_time(meta.get("regularMarketTime"))
+                break
+    return bars_by_code, times
 
 
 # --------------------------------------------------------------------------
@@ -498,11 +611,17 @@ def _spread_chart(dates: Sequence[date], values: np.ndarray, ma: np.ndarray,
 # 전체 계산
 # --------------------------------------------------------------------------
 def compute_spread_stat(base: str, quote: str,
-                        bars_by_ticker: Dict[str, List[Bar]]) -> SpreadStat:
-    """페어 한 쌍의 스프레드·20일선 괴리율·Wilder RSI(14)·자리 판정."""
+                        bars_by_ticker: Dict[str, List[Bar]],
+                        symbols: Optional[Dict[str, str]] = None) -> SpreadStat:
+    """페어 한 쌍의 스프레드·20일선 괴리율·Wilder RSI(14)·자리 판정.
+
+    symbols를 주면 그 심볼의 일봉으로 계산한다 — 배지는 본장에 현물(^NDX·^GSPC·^DJI),
+    장외에 선물을 쓰므로 어느 시계열인지에 따라 심볼 묶음이 바뀐다.
+    """
+    tickers = symbols or {code: c.ticker for code, c in CONTRACTS.items()}
     cb = CONTRACTS[base]
     cq = CONTRACTS[quote]
-    dates, spread = _align_ratio(bars_by_ticker[cb.ticker], bars_by_ticker[cq.ticker])
+    dates, spread = _align_ratio(bars_by_ticker[tickers[base]], bars_by_ticker[tickers[quote]])
     ma = _sma(spread, MA_WINDOW)
     rsi_series = _rsi_wilder(spread, RSI_PERIOD)
     if not np.isfinite(ma[-1]) or not np.isfinite(rsi_series[-1]):
@@ -519,25 +638,54 @@ def compute_spread_stat(base: str, quote: str,
     )
 
 
-def compute_pair_badges(max_age: Optional[float] = None) -> PairBadges:
+def compute_pair_badges(max_age: Optional[float] = None,
+                        now: Optional[datetime] = None,
+                        source: str = "auto") -> PairBadges:
     """차트 위 배지용 요약 — 세 페어의 20일선 괴리율·RSI만 계산한다(차트 PNG 없음).
 
     배지는 페어 라벨(NQ/YM · ES/YM · ES/NQ)을 키로 담는다(기준 코드는 MES가 겹친다).
     max_age를 주면 그 시간 안의 일봉 캐시만 쓴다 — 1분 자동 갱신 배지는
     PAIR_BADGE_CACHE_SECONDS를 넘겨 매번 새 시세를 받되, 바로 옆 세션·클릭에는
     같은 조회를 나눠 쓴다.
+
+    source:
+      "auto"(기본) — 미국 본장이고 현물 지수 시세가 신선하면 현물(^NDX·^GSPC·^DJI),
+                     아니면 장외 선물(ES=F·NQ=F·YM=F)로 안전하게 돌아간다.
+      SOURCE_MODE_SPOT / SOURCE_MODE_FUTURES — 점검·테스트용 강제 선택.
     """
-    tickers = sorted({c.ticker for c in CONTRACTS.values()})
+    moment = _aware_utc(now)
+    source_mode = SOURCE_MODE_FUTURES
+    symbols: Dict[str, str] = {code: c.ticker for code, c in CONTRACTS.items()}
     bars_by_ticker: Dict[str, List[Bar]] = {}
-    for ticker in tickers:
-        bars_by_ticker[ticker] = fetch_contract_bars(ticker, max_age=max_age)
+
+    # 본장이면 현물을 먼저 시도하고, 신선도·봉 수를 통과해야 현물 모드로 간다.
+    spot_bars: Dict[str, List[Bar]] = {}
+    if source == SOURCE_MODE_SPOT or (source == "auto" and us_regular_session(moment)):
+        try:
+            spot_bars, spot_times = fetch_spot_bars(max_age=max_age)
+        except Exception:  # noqa: BLE001 — 현물 조회가 통째로 실패해도 선물로 돌아간다
+            spot_bars, spot_times = {}, {}
+        ready = len(spot_bars) == len(SPOT_SYMBOLS)
+        if source == SOURCE_MODE_SPOT:
+            use_spot = ready
+        else:
+            use_spot = choose_badge_source(moment, spot_times, spot_ready=ready) == SOURCE_MODE_SPOT
+        if use_spot:
+            source_mode = SOURCE_MODE_SPOT
+            symbols = SPOT_SYMBOLS
+            bars_by_ticker = {SPOT_SYMBOLS[code]: bars for code, bars in spot_bars.items()}
+
+    if source_mode == SOURCE_MODE_FUTURES:
+        for ticker in sorted({c.ticker for c in CONTRACTS.values()}):
+            bars_by_ticker[ticker] = fetch_contract_bars(ticker, max_age=max_age)
 
     badges: Dict[str, PairBadge] = {}
     asof = max(bars[-1].date for bars in bars_by_ticker.values())
     for base, quote in PAIRS:
         cb = CONTRACTS[base]
         cq = CONTRACTS[quote]
-        stat = compute_spread_stat(base, quote, bars_by_ticker)
+        stat = compute_spread_stat(base, quote, bars_by_ticker, symbols=symbols)
+        # 라벨은 계산 시계열과 무관하게 선물 페어 이름(NQ/YM)을 유지 — 앱이 이 라벨로 페어를 찾는다.
         label = f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}"
         badges[label] = PairBadge(
             base=base, quote=quote,
@@ -546,7 +694,8 @@ def compute_pair_badges(max_age: Optional[float] = None) -> PairBadges:
             key=stat.key, state=BADGE_STATES.get(stat.key, "중립"),
             asof=asof, points=len(stat.dates),
         )
-    return PairBadges(asof=asof, source="Yahoo Finance", badges=badges)
+    return PairBadges(asof=asof, source="Yahoo Finance",
+                      source_mode=source_mode, badges=badges)
 
 
 def compute_pair_snapshot() -> PairSnapshot:

@@ -365,22 +365,48 @@ def fetch_yahoo_daily(symbol: str, range_: str = "1y",
     괴리율·RSI 배지처럼 1분마다 새 시세가 필요한 곳이 기본 120초 캐시에 막히지
     않게 하려고 열어 둔 창이다. 캐시가 비었으면 키별 잠금으로 한 번만 조회한다.
     """
+    bars, _ = fetch_yahoo_daily_meta(symbol, range_, max_age=max_age)
+    return bars
+
+
+def _split_daily_cache(value: Any) -> Tuple[List[Bar], Dict[str, Any]]:
+    """캐시·조회 결과를 (일봉, meta)로 푼다. 일봉 목록만 있던 예전 형식도 받는다."""
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], dict):
+        return list(value[0]), dict(value[1])
+    return list(value), {}
+
+
+def fetch_yahoo_daily_meta(symbol: str, range_: str = "1y",
+                           max_age: Optional[float] = None
+                           ) -> Tuple[List[Bar], Dict[str, Any]]:
+    """일봉과 함께 chart 응답의 meta(regularMarketTime·regularMarketPrice 등)를 준다.
+
+    실시간 차트 위 배지가 현물 지수(^GSPC·^NDX·^DJI)를 믿어도 되는지
+    `meta.regularMarketTime` 신선도로 판단하려고 meta까지 같이 돌려준다. 일봉과
+    같은 캐시 키를 써서, 한쪽만 오래된 값으로 계산하는 일이 없게 한다.
+    """
     cache_key = f"yahoo-daily:{symbol}:{range_}"
     cached = _cache_get(cache_key, max_age)
     if cached is not None:
-        return list(cached)
+        return _split_daily_cache(cached)
     with _key_lock(cache_key):
         cached = _cache_get(cache_key, max_age)
         if cached is not None:
-            return list(cached)
-        bars = _fetch_yahoo_daily_uncached(symbol, range_)
+            return _split_daily_cache(cached)
+        result = _fetch_yahoo_daily_uncached(symbol, range_)
+        bars, meta = _split_daily_cache(result)
         if bars:
-            _cache_put(cache_key, list(bars))
-        return bars
+            _cache_put(cache_key, (list(bars), dict(meta)))
+        return bars, meta
 
 
-def _fetch_yahoo_daily_uncached(symbol: str, range_: str) -> List[Bar]:
-    """캐시를 보지 않고 Yahoo Finance에서 일봉을 받아 온다(캐시 저장은 호출부)."""
+def _fetch_yahoo_daily_uncached(symbol: str, range_: str
+                                ) -> Tuple[List[Bar], Dict[str, Any]]:
+    """캐시를 보지 않고 Yahoo Finance에서 일봉과 meta를 받아 온다(캐시 저장은 호출부).
+
+    meta에는 `regularMarketTime`(마지막 시세 시각, epoch 초)이 들어 있어 현물
+    지수가 지금 값인지 판단하는 데 쓴다.
+    """
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(symbol)}"
     resp = _get(url, {"range": range_, "interval": "1d", "includePrePost": "false"})
     payload = resp.json()
@@ -391,6 +417,7 @@ def _fetch_yahoo_daily_uncached(symbol: str, range_: str) -> List[Bar]:
     if not results:
         raise DataError("Yahoo Finance 응답에 결과가 없습니다.")
     result = results[0]
+    meta = result.get("meta") or {}
     timestamps = result.get("timestamp") or []
     quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
     opens = quote.get("open") or []
@@ -414,7 +441,7 @@ def _fetch_yahoo_daily_uncached(symbol: str, range_: str) -> List[Bar]:
         d = datetime.fromtimestamp(int(ts), tz=timezone.utc).date()
         bars.append(Bar(d, float(o), float(h), float(l), float(c), float(v or 0)))
     bars.sort(key=lambda b: b.date)
-    return bars
+    return bars, dict(meta)
 
 
 # 한국 시간 — 분봉 시각은 전부 KST로 맞춘다(사용자가 보는 시계와 같게).

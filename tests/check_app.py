@@ -789,10 +789,14 @@ BADGE_ANY = re.compile(r'<span class="g (?:low|high|neutral) (?:on|off)"><span c
 
 
 def test_pair_badge_module() -> None:
-    """futures_pair.compute_pair_badges — 세 페어 요약이 스냅샷 계산과 같은지."""
-    from futures_pair import BADGE_STATES, compute_pair_badges, compute_pair_snapshot
+    """futures_pair.compute_pair_badges — 세 페어 요약이 스냅샷 계산과 같은지(선물 모드)."""
+    from futures_pair import (BADGE_STATES, SOURCE_MODE_FUTURES, compute_pair_badges,
+                              compute_pair_snapshot)
 
-    badges = compute_pair_badges()
+    # 스냅샷은 선물(ES=F·NQ=F·YM=F)로 계산하므로 배지도 같은 시세로 맞춰 비교한다.
+    badges = compute_pair_badges(source=SOURCE_MODE_FUTURES)
+    assert badges.source_mode == SOURCE_MODE_FUTURES, badges.source_mode
+    assert not badges.is_realtime_spot
     assert set(badges.badges) == {"NQ/YM", "ES/YM", "ES/NQ"}, sorted(badges.badges)
     assert badges.source == "Yahoo Finance"
     snap = compute_pair_snapshot()
@@ -892,9 +896,12 @@ def test_gap_badge_failure_graceful() -> None:
     def boom(*args, **kwargs):  # noqa: ARG001
         raise futures_pair.DataError("모의 시세 조회 실패")
 
+    # 본장엔 현물, 장외엔 선물을 보므로 두 경로를 모두 막아 배지 실패를 만든다
     original = futures_pair.fetch_contract_bars
+    original_spot = futures_pair.fetch_spot_bars
     st.cache_data.clear()
     futures_pair.fetch_contract_bars = boom
+    futures_pair.fetch_spot_bars = boom
     try:
         at = AppTest.from_file(APP, default_timeout=240)
         at.run()
@@ -913,6 +920,7 @@ def test_gap_badge_failure_graceful() -> None:
         assert "불러오지 못했습니다" in " ".join(str(m.value) for m in at.markdown)
     finally:
         futures_pair.fetch_contract_bars = original
+        futures_pair.fetch_spot_bars = original_spot
         st.cache_data.clear()
 
 
@@ -924,13 +932,19 @@ def test_chart_refresh_button() -> None:
 
     calls = {"n": 0}
     original = futures_pair.fetch_contract_bars
+    original_spot = futures_pair.fetch_spot_bars
 
     def counting(*args, **kwargs):  # noqa: ARG001
         calls["n"] += 1
         return original(*args, **kwargs)
 
+    def counting_spot(*args, **kwargs):  # noqa: ARG001
+        calls["n"] += 1
+        return original_spot(*args, **kwargs)
+
     st.cache_data.clear()
     futures_pair.fetch_contract_bars = counting
+    futures_pair.fetch_spot_bars = counting_spot
     try:
         at = AppTest.from_file(APP, default_timeout=300)
         at.run()
@@ -967,6 +981,7 @@ def test_chart_refresh_button() -> None:
         assert 'data-reload="2"' in _iframe_docs(at)[0]
     finally:
         futures_pair.fetch_contract_bars = original
+        futures_pair.fetch_spot_bars = original_spot
         st.cache_data.clear()
 
 
@@ -1059,6 +1074,172 @@ def test_pair_badge_fresh_fetch_window() -> None:
     finally:
         df._fetch_yahoo_daily_uncached = real
         df.clear_cache()
+
+
+def _fake_daily(start: float, step: float, count: int = 260):
+    """전환 단위 테스트용 가짜 일봉(날짜는 공통 달력)."""
+    from datetime import date, timedelta
+
+    from data_fetcher import Bar
+
+    base = date(2026, 3, 2)
+    bars = []
+    for i in range(count):
+        close = start + step * i
+        bars.append(Bar(base + timedelta(days=i), close, close * 1.002,
+                        close * 0.998, close, 0.0))
+    return bars
+
+
+def test_pair_badge_source_switch_unit() -> None:
+    """⚖️ 미국 본장 + 신선한 현물이면 현물, 장외·지연·누락이면 선물로 전환(단위·모의 시세)."""
+    from datetime import datetime, timedelta, timezone
+
+    import futures_pair as fp
+
+    # 2026-12-04(금) 12:00 ET = 17:00 UTC → 정규장
+    session = datetime(2026, 12, 4, 17, 0, tzinfo=timezone.utc)
+    assert fp.us_regular_session(session), "본장 시간을 장외로 판정"
+    assert not fp.us_regular_session(datetime(2026, 12, 4, 14, 0, tzinfo=timezone.utc)), "개장 전(09:00 ET)"
+    assert not fp.us_regular_session(datetime(2026, 12, 4, 21, 0, tzinfo=timezone.utc)), "마감(16:00 ET)"
+    assert not fp.us_regular_session(datetime(2026, 12, 5, 17, 0, tzinfo=timezone.utc)), "주말"
+    # 서머타임(7월)에도 ET 기준 09:30~16:00을 지킨다 → 17:00 UTC = 13:00 ET
+    assert fp.us_regular_session(datetime(2026, 7, 10, 17, 0, tzinfo=timezone.utc)), "서머타임 계산"
+
+    fresh = {code: session - timedelta(seconds=4) for code in fp.SPOT_SYMBOLS}
+    stale = {code: session - timedelta(minutes=11) for code in fp.SPOT_SYMBOLS}
+    assert fp.spot_quotes_fresh(fresh, session)
+    assert not fp.spot_quotes_fresh(stale, session), "10분 넘은 현물을 실시간으로 봤습니다"
+    assert not fp.spot_quotes_fresh({**fresh, "MYM": None}, session), "시각 없는 종목이 있는데 통과"
+    assert not fp.spot_quotes_fresh({"MNQ": fresh["MNQ"]}, session), "일부만 있는데 통과"
+
+    assert fp.choose_badge_source(session, fresh) == fp.SOURCE_MODE_SPOT
+    assert fp.choose_badge_source(session, stale) == fp.SOURCE_MODE_FUTURES
+    assert fp.choose_badge_source(session, fresh, spot_ready=False) == fp.SOURCE_MODE_FUTURES
+    assert fp.choose_badge_source(datetime(2026, 12, 4, 21, 0, tzinfo=timezone.utc),
+                                  fresh) == fp.SOURCE_MODE_FUTURES, "장외엔 선물"
+
+    # --- 모의 시세로 실제 모드 전환·계산 경로 확인 ---
+    spot = {code: _fake_daily(1000 * (i + 1), 1.5) for i, code in enumerate(fp.SPOT_SYMBOLS)}
+    futures = {c.ticker: _fake_daily(1000 * (i + 1), 1.0)
+               for i, c in enumerate(fp.CONTRACTS.values())}
+    calls = {"spot": 0, "futures": 0}
+    real_spot, real_futures = fp.fetch_spot_bars, fp.fetch_contract_bars
+
+    def fake_spot(max_age=None, _times=None):  # noqa: ARG001
+        calls["spot"] += 1
+        return dict(spot), dict(_times or {code: session - timedelta(seconds=3)
+                                           for code in fp.SPOT_SYMBOLS})
+
+    def fake_futures(ticker, period="1y", max_age=None):  # noqa: ARG001
+        calls["futures"] += 1
+        return futures[ticker]
+
+    fp.fetch_spot_bars, fp.fetch_contract_bars = fake_spot, fake_futures
+    try:
+        badges = fp.compute_pair_badges(now=session)
+        assert badges.source_mode == fp.SOURCE_MODE_SPOT, badges.source_mode
+        assert badges.is_realtime_spot
+        assert calls["futures"] == 0, "본장 현물 모드인데 선물을 조회했습니다"
+        spot_by_symbol = {fp.SPOT_SYMBOLS[code]: bars for code, bars in spot.items()}
+        for base, quote in fp.PAIRS:
+            cb, cq = fp.CONTRACTS[base], fp.CONTRACTS[quote]
+            label = f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}"
+            stat = fp.compute_spread_stat(base, quote, spot_by_symbol, symbols=fp.SPOT_SYMBOLS)
+            badge = badges.badges[label]
+            assert abs(badge.dev_pct - stat.dev_pct) < 1e-9, f"{label} 현물 괴리율 불일치"
+            assert abs(badge.rsi - stat.rsi) < 1e-9, f"{label} 현물 RSI 불일치"
+        # 라벨은 현물 모드에서도 선물 페어 이름 그대로(앱이 이 라벨로 페어를 찾는다)
+        assert set(badges.badges) == {"NQ/YM", "ES/YM", "ES/NQ"}, sorted(badges.badges)
+
+        # 현물 시각이 11분 낡았으면(지연·휴장) 선물로 돌아간다
+        calls.update(spot=0, futures=0)
+        fp.fetch_spot_bars = lambda max_age=None: fake_spot(max_age, _times=stale)
+        late = fp.compute_pair_badges(now=session)
+        assert late.source_mode == fp.SOURCE_MODE_FUTURES, late.source_mode
+        assert calls["futures"] == 3, f"선물 재조회 {calls['futures']}회(기대 3)"
+        fut_by_ticker = {t: b for t, b in futures.items()}
+        for base, quote in fp.PAIRS:
+            cb, cq = fp.CONTRACTS[base], fp.CONTRACTS[quote]
+            label = f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}"
+            stat = fp.compute_spread_stat(base, quote, fut_by_ticker)
+            assert abs(late.badges[label].dev_pct - stat.dev_pct) < 1e-9
+
+        # 현물 조회가 통째로 실패해도 배지를 죽이지 않고 선물로 돌아간다
+        calls.update(spot=0, futures=0)
+
+        def boom_spot(max_age=None):  # noqa: ARG001
+            calls["spot"] += 1
+            raise fp.DataError("모의 현물 조회 실패")
+
+        fp.fetch_spot_bars = boom_spot
+        failed = fp.compute_pair_badges(now=session)
+        assert failed.source_mode == fp.SOURCE_MODE_FUTURES, failed.source_mode
+        assert calls["futures"] == 3, f"현물 실패 뒤 선물 재조회 {calls['futures']}회(기대 3)"
+
+        # 장외 시간엔 현물 조회도 하지 않고 바로 선물
+        calls.update(spot=0, futures=0)
+        fp.fetch_spot_bars = fake_spot
+        off = fp.compute_pair_badges(now=datetime(2026, 12, 4, 22, 0, tzinfo=timezone.utc))
+        assert off.source_mode == fp.SOURCE_MODE_FUTURES
+        assert calls["spot"] == 0, "장외인데 현물을 조회했습니다"
+
+        # 강제 현물(점검용)도 동작한다
+        forced = fp.compute_pair_badges(now=session, source=fp.SOURCE_MODE_SPOT)
+        assert forced.is_realtime_spot and forced.source_mode == fp.SOURCE_MODE_SPOT
+        print(f"     · 본장=현물({len(forced.badges)}페어) · 지연/장외=선물 전환 확인")
+    finally:
+        fp.fetch_spot_bars, fp.fetch_contract_bars = real_spot, real_futures
+
+
+def test_pair_badge_spot_series() -> None:
+    """⚖️ 현물 지수(^NDX·^GSPC·^DJI) 일봉·regularMarketTime 조회와 현물 배지 계산."""
+    import futures_pair as fp
+
+    spot_bars, times = fp.fetch_spot_bars(max_age=fp.PAIR_BADGE_CACHE_SECONDS)
+    assert set(spot_bars) == set(fp.SPOT_SYMBOLS), f"현물 일봉 {sorted(spot_bars)}"
+    for code, bars in spot_bars.items():
+        assert len(bars) >= 60, f"{code} {len(bars)}봉"
+        assert bars[-1].close > 0
+    assert any(t is not None for t in times.values()), f"regularMarketTime 없음: {times}"
+
+    badges = fp.compute_pair_badges(max_age=fp.PAIR_BADGE_CACHE_SECONDS,
+                                    source=fp.SOURCE_MODE_SPOT)
+    assert badges.source_mode == fp.SOURCE_MODE_SPOT and badges.is_realtime_spot
+    assert set(badges.badges) == {"NQ/YM", "ES/YM", "ES/NQ"}, sorted(badges.badges)
+    spot_by_symbol = {fp.SPOT_SYMBOLS[code]: bars for code, bars in spot_bars.items()}
+    for base, quote in fp.PAIRS:
+        cb, cq = fp.CONTRACTS[base], fp.CONTRACTS[quote]
+        label = f"{cb.ticker.replace('=F', '')}/{cq.ticker.replace('=F', '')}"
+        stat = fp.compute_spread_stat(base, quote, spot_by_symbol, symbols=fp.SPOT_SYMBOLS)
+        badge = badges.badges[label]
+        assert abs(badge.dev_pct - stat.dev_pct) < 1e-9, f"{label} 괴리율 불일치"
+        assert abs(badge.rsi - stat.rsi) < 1e-9, f"{label} RSI 불일치"
+        assert badge.points >= 60
+        print(f"     · {label} 현물 괴리 {badge.dev_pct:+.2f}% · RSI {badge.rsi:.1f} · {badge.state}")
+
+
+def test_badge_realtime_mode_note() -> None:
+    """⚖️ 배지 안내: 본장 현물(초록)/장외 선물(노랑)을 구분해 표시하고 현물도 50초 창을 쓴다."""
+    import inspect
+
+    import data_fetcher as df
+    import futures_pair as fp
+
+    src = (ROOT / "app.py").read_text()
+    body = src.split("def _render_gap_badge(", 1)[1].split("\ndef ", 1)[0]
+    assert "🟢 미국 본장 실시간(현물 지수)" in body, "현물 모드 안내가 없습니다"
+    assert "🟡 장외 선물(약 10분 지연)" in body, "선물 모드 안내가 없습니다"
+    assert "data.is_realtime_spot" in body, "안내가 모드에 따라 바뀌지 않습니다"
+    assert "분마다 자동 갱신" in body
+
+    # 현물 조회도 배지 전용 신선도 창(50초)을 그대로 넘긴다
+    assert "max_age" in inspect.signature(df.fetch_yahoo_daily_meta).parameters
+    assert "max_age" in inspect.signature(fp.fetch_spot_bars).parameters
+    spot_body = (ROOT / "futures_pair.py").read_text().split("def fetch_spot_bars(", 1)[1].split("\ndef ", 1)[0]
+    assert "max_age=max_age" in spot_body, "현물 일봉에 배지 신선도 창이 안 걸립니다"
+    auto_body = (ROOT / "futures_pair.py").read_text().split("def compute_pair_badges(", 1)[1].split("\ndef ", 1)[0]
+    assert "fetch_spot_bars(max_age=max_age)" in auto_body, "배지가 현물 조회에 창을 안 넘깁니다"
 
 
 def test_futures_pair_tab() -> None:
@@ -2775,6 +2956,9 @@ def main() -> int:
     check("⚖️ 차트 새로고침 소스 가드", test_chart_refresh_source_guard)
     check("⚖️ 차트 위 배지 1분 자동 갱신(fragment·캐시·안내)", test_badge_auto_refresh_source_guard)
     check("⚖️ 배지 시세 신선도 창(단위)", test_pair_badge_fresh_fetch_window)
+    check("⚖️ 본장 현물/장외 선물 자동 전환(단위·모의 시세)", test_pair_badge_source_switch_unit)
+    check("⚖️ 현물 지수(^NDX·^GSPC·^DJI) 일봉·배지 계산", test_pair_badge_spot_series)
+    check("⚖️ 배지 모드 안내(현물/선물) + 현물도 50초 창", test_badge_realtime_mode_note)
     check("마이크로 선물 별칭 해석", test_micro_aliases)
     check("마이크로 별칭으로 카드 생성", test_card_from_micro_alias)
     check("시장 지도 모듈(지수·섹터·히트맵·RS)", test_market_map_module)
