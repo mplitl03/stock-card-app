@@ -698,8 +698,8 @@ async function buildMedium(widget, data) {
   const body = widget.addStack();
   body.centerAlignContent();
 
-  const leftW = 138;
-  const rightW = 163;
+  const leftW = 134;
+  const rightW = 167;
 
   const left = body.addStack();
   left.layoutVertically();
