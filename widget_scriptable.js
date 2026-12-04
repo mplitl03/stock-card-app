@@ -603,7 +603,8 @@ function buildPairPanel(panel, pairs) {
     status.minimumScaleFactor = 0.8;
   }
 
-  panel.addSpacer(5);
+  // 왼쪽 패널의 주·일·15 머리글 높이(11) + 아래 여백(3)만큼 내려 첫 카드를 첫 배지 줄에 맞춘다
+  panel.addSpacer(30);
 
   if (!pairs) {
     panel.addSpacer();
@@ -625,26 +626,26 @@ function buildPairPanel(panel, pairs) {
   for (let i = 0; i < pairs.rows.length; i++) {
     const pr = pairs.rows[i];
     const row = panel.addStack();
-    row.size = new Size(0, 35);
+    row.size = new Size(0, 26);
     row.cornerRadius = 7;
     row.backgroundColor = new Color(C.card, 0.55);
     row.borderWidth = 0.5;
     row.borderColor = new Color(C.divider, 0.9);
     row.centerAlignContent();
-    row.setPadding(4, 7, 4, 7);
+    row.setPadding(2, 6, 2, 6);
 
     // 왼쪽: 페어명 + RSI
     const leftCol = row.addStack();
     leftCol.layoutVertically();
-    leftCol.size = new Size(56, 0);
+    leftCol.size = new Size(52, 0);
 
     const name = leftCol.addText(pr.label);
-    name.font = Font.semiboldSystemFont(12);
+    name.font = Font.semiboldSystemFont(11.5);
     name.textColor = new Color(C.text);
     name.lineLimit = 1;
 
     const rsi = leftCol.addText(pr.rsi == null ? "RSI —" : "RSI " + pr.rsi.toFixed(1));
-    rsi.font = Font.mediumMonospacedSystemFont(9);
+    rsi.font = Font.mediumMonospacedSystemFont(8);
     rsi.textColor = new Color(C.sub);
     rsi.lineLimit = 1;
 
@@ -653,7 +654,7 @@ function buildPairPanel(panel, pairs) {
     // 오른쪽: 괴리율(%) 크게 + 상태 캡슐
     const gapText = pr.gap == null ? "—" : fmtPct(pr.gap);
     const gap = row.addText(gapText);
-    gap.font = Font.boldMonospacedSystemFont(16);
+    gap.font = Font.boldMonospacedSystemFont(14);
     gap.textColor = new Color(
       pr.gap == null ? C.none : pr.gap > 0 ? C.up : pr.gap < 0 ? C.down : C.neutral
     );
@@ -665,7 +666,7 @@ function buildPairPanel(panel, pairs) {
 
     const tk = PAIR_TONE[pr.state] || PAIR_TONE["중립"];
     const badge = row.addStack();
-    badge.size = new Size(32, 19);
+    badge.size = new Size(29, 17);
     badge.cornerRadius = 5;
     badge.backgroundColor = new Color(tk.bg, pr.hot ? tk.hot : tk.a);
     badge.borderWidth = 0.5;
@@ -673,13 +674,13 @@ function buildPairPanel(panel, pairs) {
     badge.centerAlignContent();
     badge.addSpacer();
     const label = badge.addText(pr.state || "—");
-    label.font = Font.semiboldSystemFont(9.5);
+    label.font = Font.semiboldSystemFont(9);
     label.textColor = new Color(pr.state ? tk.fg : C.none);
     label.lineLimit = 1;
     label.minimumScaleFactor = 0.8;
     badge.addSpacer();
 
-    if (i < pairs.rows.length - 1) panel.addSpacer(4);
+    if (i < pairs.rows.length - 1) panel.addSpacer(3);
   }
 
   panel.addSpacer();
