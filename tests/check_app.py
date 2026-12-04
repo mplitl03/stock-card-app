@@ -2518,21 +2518,160 @@ def test_widget_json_m15_unit() -> None:
     finally:
         trend_chart.load_timeframes, trend_chart.load_intraday_bars = original
 
-    # 위젯 코드: 이름 축약 + 주·일·15 배지 3개가 같은 줄에, 색·문구 규칙 유지
+    # 위젯 코드: 애플·토스 다크 — 그라데이션 + 고정 폭 칸(주·일·15) + 틴트 캡슐
     src = (ROOT / "widget_scriptable.js").read_text(encoding="utf-8")
+    assert "LinearGradient" in src and '"#0A0E17"' in src and '"#121926"' in src, \
+        "배경 다크 그라데이션이 없습니다"
     assert 'SHORT_NAMES' in src and '"나스닥100": "나스닥"' in src, src[:200]
-    assert 'addBadge(badges, "주", item.weekly' in src
-    assert 'addBadge(badges, "일", item.daily' in src
-    assert 'addBadge(badges, "15", item.m15 || "-"' in src
-    assert '#dc2626' in src and '#2563eb' in src, "롱 빨강·숏 파랑 배지 색이 사라졌습니다"
-    assert "lineLimit = 1" in src and "minimumScaleFactor" in src, "배지 줄바꿈 방지가 없습니다"
-    # 강도 배지 — 진한/밝은 색 구분과 점수 기반 계산 fallback
-    assert 'STRENGTH_BG' in src and '"롱4": "#b91c1c"' in src and '"숏4": "#1d4ed8"' in src, \
-        src[:400]
-    assert '"롱3": "#ef4444"' in src and '"숏3": "#3b82f6"' in src, src[:400]
-    assert 'function strength(' in src and 'STRENGTH_BG[label]' in src, src[:400]
+    # 컬럼 헤더와 배지가 같은 고정 폭 칸을 쓴다(세로 정렬)
+    for head in ('addHeadCell(cols, "주"', 'addHeadCell(cols, "일"', 'addHeadCell(cols, "15"'):
+        assert head in src, head
+    assert 'addBadgeCell(row, item.weekly' in src
+    assert 'addBadgeCell(row, item.daily' in src
+    assert 'addBadgeCell(row, item.m15 || "-"' in src
+    assert "cell.size = new Size(width, height)" in src and "cellW" in src, "고정 폭 칸 정렬이 없습니다"
+    # 틴트 캡슐 — 기호+강도 숫자, 롱 레드 / 숏 블루, 강도별 알파
+    assert '"롱4": { label: "▲4"' in src and '"숏4": { label: "▼4"' in src, src[:400]
+    assert '"롱3": { label: "▲3"' in src and '"숏3": { label: "▼3"' in src, src[:400]
+    assert '"#F04452"' in src and '"#3182F6"' in src, "롱 레드·숏 블루 틴트가 사라졌습니다"
+    assert '"#FF5A67"' in src and '"#FF8A93"' in src, "롱 글씨 색이 사라졌습니다"
+    assert '"#4DA1FF"' in src and '"#7AB3FF"' in src, "숏 글씨 색이 사라졌습니다"
+    assert 'a: 0.26' in src and 'a: 0.28' in src and 'a: 0.14' in src, "강도별 틴트 알파가 없습니다"
+    assert "function strengthKey(" in src and "TONE[key] || TONE" in src, "점수 fallback이 없습니다"
     assert 'item.weekly_score' in src and 'item.m15_score' in src, "점수 fallback이 없습니다"
     assert 'weekly_strength' in src and 'm15_strength' in src, "미리 계산된 강도를 안 읽습니다"
+    assert "lineLimit = 1" in src and "minimumScaleFactor" in src, "줄바꿈 방지가 없습니다"
+    assert "refreshAfterDate" in src and "Script.setWidget" in src and "Script.complete()" in src
+
+
+# Scriptable API 목 — 위젯 스크립트를 실제로 돌려 트리(행·칸 폭·색)를 확인한다
+WIDGET_SHIM = r"""
+var __W = null;
+class Size { constructor(w, h) { this.width = w; this.height = h; } }
+class Color {
+  constructor(hex, alpha) { this.hex = String(hex); this.alpha = alpha === undefined ? 1 : alpha; }
+  static dynamic(a, b) { return new Color(a); }
+}
+class Font {
+  constructor(size, weight, mono) { this.size = size; this.weight = weight; this.mono = !!mono; }
+  static systemFont(s) { return new Font(s, "regular", false); }
+  static lightSystemFont(s) { return new Font(s, "light", false); }
+  static mediumSystemFont(s) { return new Font(s, "medium", false); }
+  static semiboldSystemFont(s) { return new Font(s, "semibold", false); }
+  static boldSystemFont(s) { return new Font(s, "bold", false); }
+  static regularMonospacedSystemFont(s) { return new Font(s, "regular", true); }
+  static mediumMonospacedSystemFont(s) { return new Font(s, "medium", true); }
+  static semiboldMonospacedSystemFont(s) { return new Font(s, "semibold", true); }
+  static boldMonospacedSystemFont(s) { return new Font(s, "bold", true); }
+}
+class LinearGradient { constructor() { this.colors = []; this.locations = []; } }
+class Node {
+  constructor(kind) {
+    this.kind = kind; this.children = []; this.pad = [0, 0, 0, 0]; this.spacing = 0;
+    this.center = false; this.dir = kind === "widget" ? "v" : "h"; this._size = null;
+    this.bg = null; this.grad = null; this.cornerRadius = 0; this.borderWidth = 0; this.border = null;
+    this.text = null; this.font = null; this.tc = null; this.lineLimit = 0; this.scale = 1;
+  }
+  get backgroundColor() { return this.bg; } set backgroundColor(v) { this.bg = v; }
+  get backgroundGradient() { return this.grad; } set backgroundGradient(v) { this.grad = v; }
+  get textColor() { return this.tc; } set textColor(v) { this.tc = v; }
+  get minimumScaleFactor() { return this.scale; } set minimumScaleFactor(v) { this.scale = v; }
+  get borderColor() { return this.border; } set borderColor(v) { this.border = v; }
+  setPadding(t, l, b, r) { this.pad = [t, l, b, r]; }
+  centerAlignContent() { this.center = true; }
+  layoutHorizontally() { this.dir = "h"; }
+  layoutVertically() { this.dir = "v"; }
+  addStack() { const n = new Node("stack"); this.children.push(n); return n; }
+  addText(s) {
+    const n = new Node("text");
+    n.text = String(s); n.font = Font.systemFont(12); n.tc = new Color("#ffffff");
+    this.children.push(n); return n;
+  }
+  addSpacer(len) {
+    const n = new Node("spacer");
+    n.len = (len === undefined || len === null) ? null : len;
+    this.children.push(n); return n;
+  }
+  get size() { return this._size; } set size(v) { this._size = v; }
+}
+class ListWidget extends Node { constructor() { super("widget"); this.dir = "v"; } }
+class Request {
+  constructor(url) { this.url = url; this.timeoutInterval = 0; }
+  async loadJSON() { return __DATA; }
+}
+var Script = { setWidget(w) { __W = w; }, complete() {} };
+var config = { widgetFamily: __FAMILY, runsInWidget: true };
+var __DATA = __PAYLOAD;
+function flat(n, out) {
+  out.push({
+    kind: n.kind, dir: n.dir, w: n.size ? n.size.width : 0, h: n.size ? n.size.height : 0,
+    pad: n.pad, bg: n.bg ? n.bg.hex : null, alpha: n.bg ? n.bg.alpha : null,
+    grad: n.grad ? n.grad.colors.map((c) => c.hex) : null,
+    radius: n.cornerRadius, text: n.text, color: n.tc ? n.tc.hex : null,
+  });
+  for (const c of n.children) flat(c, out);
+  return out;
+}
+"""
+
+
+def test_widget_script_runs() -> None:
+    """📱 위젯 스크립트 실행 검증 — small 4행·medium 6행, 가격 유무, 칸 폭 고정, 틴트 색·알파."""
+    try:
+        import quickjs
+    except ImportError:
+        print("      (quickjs 없음 — 실행 검증 건너뜀)")
+        return
+
+    import json as _json
+
+    src = (ROOT / "widget_scriptable.js").read_text(encoding="utf-8")
+    payload = (ROOT / "data" / "trend_widget.json").read_text(encoding="utf-8")
+    data = _json.loads(payload)
+    names = {i["name"] for i in data["items"]}
+    short = {"나스닥100": "나스닥", "S&P500": "S&P", "코스피200": "K200"}
+
+    def run(family: str):
+        ctx = quickjs.Context()
+        ctx.set_time_limit(30)
+        ctx.eval(WIDGET_SHIM.replace("__PAYLOAD", payload).replace("__FAMILY", _json.dumps(family)))
+        ctx.eval("(async () => {\n" + src + "\n})();")
+        for _ in range(30):
+            ctx.execute_pending_job()
+        return _json.loads(ctx.eval("JSON.stringify(flat(__W, []))"))
+
+    tint = {"#F04452", "#3182F6", "#334155", "#1E293B"}
+    for family, rows, badge_w in (("small", 4, 28), ("medium", 6, 30)):
+        nodes = run(family)
+        assert nodes[0]["grad"] == ["#0A0E17", "#121926"], nodes[0]
+        want = names if family != "small" else {short.get(n, n) for n in names}
+        shown = [n["text"] for n in nodes if n["kind"] == "text" and n["text"] in want]
+        assert len(shown) == rows, (family, shown)
+        badges = [n for n in nodes if n["kind"] == "stack" and n["bg"] in tint and n["h"] > 1]
+        assert len(badges) == rows * 3, (family, len(badges))
+        assert {n["w"] for n in badges} == {badge_w}, (family, {n["w"] for n in badges})
+        assert {n["h"] for n in badges} == {18 if family == "small" else 14}, family
+        labels = {n["text"] for n in nodes if n["kind"] == "text" and n["text"] in {"▲4", "▲3", "▼3", "▼4", "—", "-"}}
+        assert labels, family
+        assert all(n["radius"] > 0 for n in badges), "캡슐 모서리가 없습니다"
+        texts = [n["text"] for n in nodes if n["kind"] == "text"]
+        assert ("5,241.55" in texts) == (family != "small"), family
+        assert ("-5.01%" in texts) == (family != "small"), family
+
+    nodes = run("medium")
+    by_label = {}
+    for n in nodes:
+        if n["kind"] == "text" and n["text"] in {"▲4", "▲3", "▼3", "▼4", "—", "-"}:
+            by_label.setdefault(n["text"], set()).add(n["color"])
+    assert by_label["▼4"] == {"#4DA1FF"} and by_label["▼3"] == {"#7AB3FF"}, by_label
+    assert "▲3" in by_label and by_label["▲3"] == {"#FF8A93"}, by_label
+    alphas = {}
+    for n in nodes:
+        if n["kind"] == "stack" and n["bg"] in tint and n["h"] > 1:
+            alphas.setdefault(n["bg"], set()).add(n["alpha"])
+    assert alphas["#3182F6"] == {0.14, 0.28}, alphas
+    # 지금 데이터엔 롱3(▲3)만 있어 레드 알파는 0.14 — 롱4(0.26)는 정적 검사에서 막는다
+    assert alphas["#F04452"] == {0.14}, alphas
 
 
 def main() -> int:
@@ -2599,6 +2738,7 @@ def main() -> int:
     check("📈 추세 차트 실데이터(코스피·삼성전자·나스닥100)", test_trend_chart_real)
     check("📈 추세 차트 15분봉 실데이터(코스피·S&P500 선물)", test_trend_intraday_real)
     check("📱 위젯 JSON 15분봉 판정(m15)·fallback·배지 3개", test_widget_json_m15_unit)
+    check("📱 위젯 스크립트 실행(행·칸 폭·틴트 캡슐)", test_widget_script_runs)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()
