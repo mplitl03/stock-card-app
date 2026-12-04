@@ -458,7 +458,7 @@ async function buildList(widget, family, data) {
       p.lineLimit = 1;
       p.minimumScaleFactor = 0.8;
 
-      row.addSpacer(4);
+      row.addSpacer(6);
 
       const chgCell = centeredCell(row, L.chgW, L.rowH);
       const c = chgCell.addText(item.chg || "-");
