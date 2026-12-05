@@ -61,6 +61,8 @@
 46) 📈 롱/숏 판정: 4기준(20선·60선·일목·MACD) 점수·임계값(3↔1)·주봉/일봉 대조·밴드 위치·행동 한 줄
 46-1) 📈 추세 강도: 4/4 강한 롱(🔥)·3/4 롱·2/4 중립·1/4 숏·0/4 강한 숏(❄️), 제목·칩·미터·위젯 배지 색
 47) 📈 롱/숏 스캔: 주요 지수 6개만(개별 종목 제외) 주봉·일봉 판정 + 표 렌더링
+48) 🧩 4분할(?view=quad): 탭 없이 네 칸(왼쪽 위·아래 선택 · 추세 차트 · 시장 지도),
+    기존 탭 렌더 함수를 compact로 재사용(복제 없음), 1분 자동 갱신은 칸별 fragment
 """
 
 from __future__ import annotations
@@ -2091,7 +2093,9 @@ def test_kst_hm_source_guard() -> None:
     src = (ROOT / "app.py").read_text()
     assert "datetime.now()" not in src, "app.py에 서버(UTC) datetime.now()가 남아 있습니다"
     assert src.count('"at": kst_hm()') == 3, src.count('"at": kst_hm()')
-    assert src.count('{state["at"]} KST</b>') == 3, src.count('{state["at"]} KST</b>')
+    # 시장 지도 본문은 4분할과 같이 쓰려고 state["at"] 대신 asof_at 인자로 받는다
+    assert src.count('{state["at"]} KST</b>') == 2, src.count('{state["at"]} KST</b>')
+    assert src.count('{asof_at} KST</b>') == 1, src.count('{asof_at} KST</b>')
 
 
 def test_refresh_source_guard() -> None:
@@ -3128,6 +3132,113 @@ def test_widget_script_runs() -> None:
     assert "w.presentMedium()" in src and "presentSmall" not in src, "Scriptable 미리보기는 medium"
 
 
+def test_quad_mode_source_guard() -> None:
+    """🧩 4분할 — ?view=quad 게이트, 왼쪽 칸 선택(네 가지), 기존 탭 렌더 재사용(복제 없음)."""
+    src = (ROOT / "app.py").read_text()
+    for token in (
+        'QUAD_VIEW_VALUE = "quad"',
+        "QUAD_CELL_OPTIONS",
+        'QUAD_TOP_KEY = "quad_pair_top"',
+        'QUAD_BOTTOM_KEY = "quad_pair_bottom"',
+        'QUAD_TOP_DEFAULT = "S&P/나스닥(ES/NQ)"',
+        'QUAD_BOTTOM_DEFAULT = "S&P500 단독"',
+        "def quad_requested()",
+        "def render_quad_view()",
+        'st.columns(2, gap="small")',
+    ):
+        assert token in src, f"4분할 코드에 '{token}' 없음"
+
+    # ?view=quad 일 때만, 탭을 그리기 전에 4분할 화면을 그리고 멈춘다
+    gate = src.index("if quad_requested():")
+    tabs = src.index("tab_card, tab_trend, tab_screener, tab_pair, tab_map = st.tabs(")
+    assert gate < tabs, "4분할 분기가 탭 렌더보다 뒤에 있습니다"
+    assert "render_quad_view()\n    st.stop()" in src, "4분할에서 탭을 그리지 않고 멈추지 않습니다"
+
+    # 왼쪽 두 칸의 선택 상자 — 네 가지 옵션, 같은 옵션 목록, session_state 키
+    options = src[src.index("QUAD_CELL_OPTIONS"):src.index("QUAD_TOP_DEFAULT")]
+    for label in ("S&P/나스닥(ES/NQ)", "나스닥/다우(NQ/YM)", "S&P/다우(ES/YM)", "S&P500 단독"):
+        assert label in options, f"선택 옵션 '{label}' 없음"
+    assert "default=default_label, key=state_key" in src, "칸 선택이 session_state 키로 저장되지 않습니다"
+    assert "st.segmented_control(" in src, "칸 선택 UI가 없습니다"
+
+    # 4분할은 새 구현이 아니라 기존 렌더에 compact 인자만 더해 쓴다
+    assert "def render_trend_view(sym, tf, *, compact: bool = False)" in src
+    assert "def _render_pair(pair, compact: bool = False)" in src
+    assert "def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False)" in src
+    assert "render_trend_view(trend_sym, QUAD_TREND_TIMEFRAME, compact=True)" in src
+    assert "_render_pair(pair, compact=True)" in src
+    assert "render_market_body(map_snap, QUAD_METRIC, kst_hm(), compact=True)" in src
+    # 기존 탭도 같은 함수를 그대로 부른다
+    assert "    render_trend_view(sym, tf)\n" in src
+    assert "            _render_pair(pair)\n" in src
+    assert "    render_market_body(snap, metric, state[\"at\"])" in src
+
+    # 1분 자동 갱신은 칸별 fragment — 페이지 전체를 다시 그리지 않는다
+    assert "@st.fragment(run_every=QUAD_PAIR_REFRESH_SECONDS)" in src
+    assert "@st.fragment(run_every=QUAD_PAIR_REFRESH_SECONDS)\ndef _quad_cell" in src
+
+    # 단독 칸의 차트도 같은 build_trend_figure(compact=True) — 가격 칸 코드는 하나
+    tc = (ROOT / "trend_chart.py").read_text()
+    assert "compact: bool = False) -> go.Figure:" in tc
+    assert "rows=1 if compact else 3" in tc
+    assert "_add_price_panel(fig, 1, x, ind, start, view, detail)" in tc
+    assert tc.count("def _add_price_panel") == 1, "가격 칸 코드가 둘로 갈렸습니다"
+    assert tc.count("go.Candlestick(") == 1, "캔들 코드가 둘로 갈렸습니다"
+
+
+def test_quad_view_renders() -> None:
+    """🧩 ?view=quad — 탭 없이 네 칸, 칸 선택 기본값·전환, 차트 높이, 같은 페어 두 칸."""
+    import json
+
+    import streamlit
+
+    saved = streamlit.query_params
+    streamlit.query_params = {"view": "quad"}   # AppTest에는 query param API가 없다
+    try:
+        at = AppTest.from_file(APP, default_timeout=600)
+        at.run()
+        _no_exception(at)
+        assert len(at.tabs) == 0, "4분할인데 탭을 그렸습니다"
+        sels = at.get("segmented_control")
+        assert [(s.key, s.value) for s in sels] == [
+            ("quad_pair_top", "S&P/나스닥(ES/NQ)"),
+            ("quad_pair_bottom", "S&P500 단독"),
+        ], [(s.key, s.value) for s in sels]
+        assert [s.options for s in sels][0] == ["S&P/나스닥(ES/NQ)", "나스닥/다우(NQ/YM)",
+                                               "S&P/다우(ES/YM)", "S&P500 단독"], sels[0].options
+
+        heights = sorted(json.loads(c.proto.spec)["layout"]["height"] for c in at.get("plotly_chart"))
+        assert heights == [200, 300, 300], f"4분할 차트 높이 {heights}"
+        assert len(at.get("image")) == 1, "왼쪽 위 페어 스프레드 차트가 없습니다"
+
+        body = " ".join(str(m.value) for m in at.markdown)
+        for token in ("4분할", "왼쪽 위", "왼쪽 아래", "추세 차트", "시장 지도",
+                      "ES/NQ", "S&P500", "q-ratio", "fp-verdict"):
+            assert token in body, f"4분할 화면에 '{token}' 없음"
+        # 단독 칸: 주봉·일봉·15분봉 배지 세 개(같은 강도 표기 규칙)
+        assert body.count("tc-tf-chip") >= 3, "단독 칸의 세 주기 배지가 없습니다"
+        assert re.search(r"(주봉|일봉|15분봉) · (강한 롱|강한 숏|롱|숏|중립) \(\d/4\)", body), body[:400]
+
+        # 선택을 바꾸면 그 칸만 다른 페어로 바뀐다
+        at.get("segmented_control")[0].set_value("S&P/다우(ES/YM)").run()
+        _no_exception(at)
+        body = " ".join(str(m.value) for m in at.markdown)
+        assert "ES/YM" in body, "바꾼 페어가 화면에 없습니다"
+
+        # 두 칸이 같은 페어여도 키 충돌 없이 두 장이 그려진다
+        at.get("segmented_control")[1].set_value("S&P/다우(ES/YM)").run()
+        _no_exception(at)
+        assert len(at.get("image")) == 2, "같은 페어를 고른 두 칸이 그려지지 않았습니다"
+
+        # 두 칸 모두 단독이어도 차트 키가 부딪히지 않는다
+        at.get("segmented_control")[0].set_value("S&P500 단독").run()
+        _no_exception(at)
+        assert len(at.get("image")) == 1, "아래 칸 페어 차트가 사라졌습니다"
+        assert len(at.get("plotly_chart")) == 3, len(at.get("plotly_chart"))
+    finally:
+        streamlit.query_params = saved
+
+
 def main() -> int:
     print("Streamlit AppTest 점검 시작")
     check("앱 첫 로드(다섯 탭·자동 실행 없음)", test_initial_load)
@@ -3198,6 +3309,8 @@ def main() -> int:
     check("📈 추세 차트 15분봉 실데이터(코스피·S&P500 선물)", test_trend_intraday_real)
     check("📱 위젯 JSON 15분봉 판정(m15)·fallback·배지 3개", test_widget_json_m15_unit)
     check("📱 위젯 스크립트 실행(행·칸 폭·틴트 캡슐)", test_widget_script_runs)
+    check("🧩 4분할 소스 가드(탭 재사용·칸 선택·query 게이트)", test_quad_mode_source_guard)
+    check("🧩 4분할 화면 렌더(?view=quad · 네 칸 · 선택 전환)", test_quad_view_renders)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()

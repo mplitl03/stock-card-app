@@ -1058,32 +1058,9 @@ def _axis_x(view: Sequence[Bar], intraday: bool) -> List[object]:
     return [b.date for b in view]
 
 
-def build_trend_figure(bars: Sequence[Bar], name: str = "",
-                       timeframe: str = "주봉", detail: bool = False,
-                       display: Optional[int] = None) -> go.Figure:
-    """심플 뷰(기본): 캔들 + 20선 + 볼린저, 아래 칸 MACD 히스토그램, 맨 아래 RSI(14).
-
-    detail=True면 예전 알상무 세팅 전체(이평 5·20·60·120 · 전환/기준선 · MACD선·시그널)를
-    다시 깔아 준다. 기본 화면은 선 3개(20선·밴드 상·하)만 남겨 모바일에서 캔들이 시원하게 보인다.
-    맨 아래 RSI 칸에는 시그널선과 함께 골든크로스(▲)·데드크로스(▼) 화살표를 찍는다.
-    """
-    if not bars:
-        raise TrendChartError("차트로 그릴 봉이 없습니다.")
-    tf = pick_timeframe(timeframe)
-    is_weekly = tf == "주봉"
-    is_intraday = tf == INTRADAY_TF
-    if display is None:
-        display = DISPLAY_BARS[tf]
-    ind = compute_indicators(bars)
-    start = max(0, len(bars) - display)
-    view = list(bars)[start:]
-    x = _axis_x(view, is_intraday)
-
-    fig = make_subplots(
-        rows=3, cols=1, shared_xaxes=True,
-        row_heights=[0.56, 0.20, 0.24], vertical_spacing=0.045,
-    )
-
+def _add_price_panel(fig: go.Figure, row: int, x, ind, start: int,
+                     view, detail: bool) -> None:
+    """가격 칸 — 캔들 + 볼린저 + 20선(+상세 선). 3칸 차트와 단독 칸이 함께 쓴다."""
     # ---- 위 칸: 캔들 (봉을 굵게 — 라인 두께를 줄이고 whisker를 좁힌다) ----
     fig.add_trace(
         go.Candlestick(
@@ -1099,7 +1076,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
             line=dict(width=0.7),
             whiskerwidth=0.3,
         ),
-        row=1, col=1,
+        row=row, col=1,
     )
 
     # ---- 볼린저 (20, 2) — 은은한 반투명 영역 + 점선 상·하단 ----
@@ -1110,7 +1087,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
             line=dict(color=BB_COLOR, width=1, dash="dot"),
             hoverinfo="skip",
         ),
-        row=1, col=1,
+        row=row, col=1,
     )
     fig.add_trace(
         go.Scatter(
@@ -1120,7 +1097,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
             fill="tonexty", fillcolor="rgba(107,124,147,0.09)",
             hovertemplate="볼린저 상단 %{y:,.2f}<extra></extra>",
         ),
-        row=1, col=1,
+        row=row, col=1,
     )
 
     # ---- 20선 — 심플 뷰의 주인공(볼린저 중심선과 같은 값이라 하나로 통합) ----
@@ -1131,7 +1108,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
             line=dict(color=MA_COLORS[20], width=2.6),
             hovertemplate="20선 %{y:,.2f}<extra></extra>",
         ),
-        row=1, col=1,
+        row=row, col=1,
     )
 
     if detail:
@@ -1144,7 +1121,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
                     line=dict(color=MA_COLORS[n], width=1.2),
                     hovertemplate=f"MA{n} %{{y:,.2f}}<extra></extra>",
                 ),
-                row=1, col=1,
+                row=row, col=1,
             )
         fig.add_trace(
             go.Scatter(
@@ -1153,7 +1130,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
                 line=dict(color=TENKAN_COLOR, width=1.2),
                 hovertemplate="전환선 %{y:,.2f}<extra></extra>",
             ),
-            row=1, col=1,
+            row=row, col=1,
         )
         fig.add_trace(
             go.Scatter(
@@ -1162,9 +1139,12 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
                 line=dict(color=KIJUN_COLOR, width=1.2),
                 hovertemplate="기준선 %{y:,.2f}<extra></extra>",
             ),
-            row=1, col=1,
+            row=row, col=1,
         )
 
+
+def _add_momentum_panels(fig: go.Figure, x, ind, start: int, detail: bool) -> None:
+    """아래 두 칸 — MACD 히스토그램(2행)과 RSI(14)·시그널·교차 화살표(3행)."""
     # ---- 아래 칸: MACD — 막대(히스토그램) 위주로 양전/음전만 바로 보이게 ----
     hist = [_num(v) for v in ind["hist"][start:]]
     fig.add_trace(
@@ -1266,6 +1246,44 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
         fig.add_hline(y=level, line_width=1, line_dash="dot",
                       line_color=RSI_GUIDE_COLOR, row=3, col=1)
 
+
+def build_trend_figure(bars: Sequence[Bar], name: str = "",
+                       timeframe: str = "주봉", detail: bool = False,
+                       display: Optional[int] = None,
+                       height: Optional[int] = None,
+                       compact: bool = False) -> go.Figure:
+    """심플 뷰(기본): 캔들 + 20선 + 볼린저, 아래 칸 MACD 히스토그램, 맨 아래 RSI(14).
+
+    detail=True면 예전 알상무 세팅 전체(이평 5·20·60·120 · 전환/기준선 · MACD선·시그널)를
+    다시 깔아 준다. 기본 화면은 선 3개(20선·밴드 상·하)만 남겨 모바일에서 캔들이 시원하게 보인다.
+    맨 아래 RSI 칸에는 시그널선과 함께 골든크로스(▲)·데드크로스(▼) 화살표를 찍는다.
+
+    compact=True면 가격 칸 하나만 그린다(4분할의 단독 칸·작은 차트용, `height`로 높이 지정).
+    조회·지표·색 규칙은 그대로 같은 코드(compute_indicators·_add_price_panel)를 쓴다.
+    """
+    if not bars:
+        raise TrendChartError("차트로 그릴 봉이 없습니다.")
+    tf = pick_timeframe(timeframe)
+    is_weekly = tf == "주봉"
+    is_intraday = tf == INTRADAY_TF
+    if display is None:
+        display = DISPLAY_BARS[tf]
+    ind = compute_indicators(bars)
+    start = max(0, len(bars) - display)
+    view = list(bars)[start:]
+    x = _axis_x(view, is_intraday)
+
+    fig = make_subplots(
+        rows=1 if compact else 3, cols=1, shared_xaxes=True,
+        row_heights=[1.0] if compact else [0.56, 0.20, 0.24],
+        vertical_spacing=0.045,
+    )
+
+    _add_price_panel(fig, 1, x, ind, start, view, detail)
+
+    if not compact:
+        _add_momentum_panels(fig, x, ind, start, detail)
+
     # ---- 축·레이아웃 ----
     top = max((b.high for b in view), default=1)
     digits = 2 if top < 1000 else 0
@@ -1273,15 +1291,16 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
         row=1, col=1, gridcolor=GRID, zeroline=False,
         tickfont=dict(size=9), tickformat=f",.{digits}f", side="right",
     )
-    fig.update_yaxes(
-        row=2, col=1, gridcolor=GRID, zeroline=False,
-        tickfont=dict(size=8), nticks=3, side="right",
-    )
-    fig.update_yaxes(
-        row=3, col=1, range=[0, 100], gridcolor=GRID, zeroline=False,
-        tickfont=dict(size=8), tickvals=[RSI_OVERSOLD, 50, RSI_OVERBOUGHT],
-        side="right",
-    )
+    if not compact:
+        fig.update_yaxes(
+            row=2, col=1, gridcolor=GRID, zeroline=False,
+            tickfont=dict(size=8), nticks=3, side="right",
+        )
+        fig.update_yaxes(
+            row=3, col=1, range=[0, 100], gridcolor=GRID, zeroline=False,
+            tickfont=dict(size=8), tickvals=[RSI_OVERSOLD, 50, RSI_OVERBOUGHT],
+            side="right",
+        )
     if is_intraday:
         # 카테고리 축 — 봉을 고르게 펼치고 시각 라벨은 5개 정도만
         step = max(1, len(x) // 5)
@@ -1299,7 +1318,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
         fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])] if not is_weekly else None,
                          rangeslider_visible=False)
     fig.update_layout(
-        height=CHART_HEIGHT,
+        height=height or CHART_HEIGHT,
         margin=dict(l=2, r=2, t=6, b=2),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",

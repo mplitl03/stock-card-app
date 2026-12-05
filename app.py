@@ -174,6 +174,38 @@ CHART_LEGEND_HELP = ("차트 왼쪽 위에 지표 이름과 지금 값(MA 20 · 
                      "트레이딩뷰가 두 이평선 색을 모두 같은 파란색으로 고정해 두어 색만으로는 "
                      "구분이 안 되니, 어느 선이 어느 것인지 확인할 때만 켜 보세요(켜면 캔들 위쪽을 가립니다).")
 
+# --------------------------------------------------------------------------
+# 🧩 4분할(태블릿 가로) 모드 — 주소 끝에 ?view=quad 로 연다
+# --------------------------------------------------------------------------
+# 왼쪽 두 칸은 화면에서 페어·단독을 그때그때 고른다(선택은 session_state에 남는다).
+# 기본값만 여기서 정하고, 칸마다 같은 네 가지를 고를 수 있다.
+QUAD_VIEW_VALUE = "quad"
+QUAD_TOP_KEY = "quad_pair_top"          # 왼쪽 위 칸 선택 키
+QUAD_BOTTOM_KEY = "quad_pair_bottom"    # 왼쪽 아래 칸 선택 키
+QUAD_SINGLE = "SINGLE"                  # 페어가 아니라 한 지수만 보는 칸
+QUAD_CELL_OPTIONS: dict[str, str] = {   # 화면에 뜨는 이름 -> 페어 스프레드 이름(또는 단독)
+    "S&P/나스닥(ES/NQ)": "ES/NQ",
+    "나스닥/다우(NQ/YM)": "NQ/YM",
+    "S&P/다우(ES/YM)": "ES/YM",
+    "S&P500 단독": QUAD_SINGLE,
+}
+QUAD_TOP_DEFAULT = "S&P/나스닥(ES/NQ)"    # 왼쪽 위 기본
+QUAD_BOTTOM_DEFAULT = "S&P500 단독"       # 왼쪽 아래 기본
+QUAD_SINGLE_SYMBOL = "S&P500"            # 단독 칸이 보여 주는 지수(추세 차트와 같은 이름·티커)
+# 오른쪽 위 추세 차트 · 오른쪽 아래 시장 지도 기본값
+QUAD_TREND_SYMBOL = "S&P500"
+QUAD_TREND_TIMEFRAME = "일봉"
+QUAD_MARKET = "us"
+QUAD_METRIC = "today"
+# 차트 높이(px) — 가로로 눕힌 태블릿에서 스크롤이 최소가 되게 낮게 잡는다
+QUAD_TREND_HEIGHT = 300
+QUAD_SINGLE_HEIGHT = 200
+QUAD_MAP_HEIGHT = 300
+QUAD_MAP_ASSUME_WIDTH = 620             # 히트맵이 글자 폭을 가늠할 때 쓰는 칸 폭(px)
+QUAD_MAP_SHOW_RS = False                 # 오른쪽 아래에 RS 지도까지 겹쳐 볼지(세로가 길어진다)
+QUAD_CACHE_SECONDS = 300                 # 4분할 단독 칸 시세 재사용 시간
+QUAD_PAIR_REFRESH_SECONDS = 60           # 왼쪽 칸만 1분마다 다시 그린다(페이지 전체는 그대로)
+
 CSS = """
 <style>
 /* =====================================================================
@@ -1497,22 +1529,19 @@ def _tc_pips(strength) -> str:
     return f'<span class="tc-pips {strength.tone}">{pips}</span>'
 
 
-def _tc_verdict_html(verdict, big, small) -> str:
+def _tc_verdict_html(verdict, big, small, compact: bool = False) -> str:
     """롱/숏 종합 판정 카드 — 강도 + 큰 판정 + 점수 + 4기준 + 행동 한 줄 + 대조 + RSI.
 
     `big`·`small`은 (판정, 주기 이름) 짝이다. 15분봉을 고르면 큰 주기=일봉,
     작은 주기=15분봉이 되어 칩과 해석 문구가 그에 맞게 바뀐다.
     강도(4/4 강한 롱 · 3/4 롱 · 1/4 숏 · 0/4 강한 숏)는 제목·색·미터·칩에 같이 실린다.
+
+    compact=True는 4분할 칸용 — 제목·점수·행동·주기 칩만 남기고 4기준 줄·밴드·RSI·
+    대조 문구는 접는다(같은 판정 객체·같은 강도 규칙을 그대로 쓴다).
     """
     big_verdict, big_tf = big
     small_verdict, small_tf = small
     st = verdict.strength
-    rows = "".join(_tc_crit_row(r) for r in verdict.rows)
-    band = ""
-    if verdict.band is not None:
-        band = (f'<div class="tc-band">볼린저 밴드 위치 '
-                f'<b class="{verdict.band.tone}">{verdict.band.state}</b>'
-                f' <span>{verdict.band.detail}</span></div>')
     big_label, small_label = pair_strength_labels(big_verdict, small_verdict)
     chips = (
         f'<span class="tc-tf-chip {big_verdict.verdict} {big_verdict.strength.css}">'
@@ -1520,6 +1549,23 @@ def _tc_verdict_html(verdict, big, small) -> str:
         f'<span class="tc-tf-chip {small_verdict.verdict} {small_verdict.strength.css}">'
         f'{small_tf} · {small_label}</span>'
     )
+    if compact:
+        return (
+            f'<div class="tc-verdict {verdict.verdict} {st.css} q-verdict">'
+            f'<div class="tc-vd-title {verdict.verdict} {st.css}">{verdict.headline}</div>'
+            f'<div class="tc-vd-score">{verdict.timeframe} 기준 · '
+            f'<b class="long">롱 {verdict.long}</b> / {verdict.total} · '
+            f'<b class="short">숏 {verdict.short}</b> / {verdict.total}{_tc_pips(st)}</div>'
+            f'<div class="tc-vd-action">➜ {verdict.action}</div>'
+            f'<div class="tc-tf-pair">{chips}</div>'
+            f'</div>'
+        )
+    rows = "".join(_tc_crit_row(r) for r in verdict.rows)
+    band = ""
+    if verdict.band is not None:
+        band = (f'<div class="tc-band">볼린저 밴드 위치 '
+                f'<b class="{verdict.band.tone}">{verdict.band.state}</b>'
+                f' <span>{verdict.band.detail}</span></div>')
     line, tone = contrast_line(big_verdict, small_verdict, big_tf, small_tf)
     return (
         f'<div class="tc-verdict {verdict.verdict} {st.css}">'
@@ -1697,6 +1743,16 @@ def render_trend_chart_tab() -> None:
 
     sym = _tc_symbol(state)
     tf = pick_timeframe(state.get("timeframe"))
+    render_trend_view(sym, tf)
+
+
+def render_trend_view(sym, tf, *, compact: bool = False) -> None:
+    """한 지수·종목의 판정 카드와 차트 — 2번 탭과 4분할 오른쪽 위 칸이 함께 쓴다.
+
+    조회·지표·판정·색 규칙은 이 한 함수 하나뿐이다. compact=True면 4분할 칸에 맞춰
+    상세 선 토글·범례·아래 안내·도움말을 빼고 차트 높이만 낮춘다(판정 카드도 요약형).
+    """
+    tf = pick_timeframe(tf)
     try:
         if tf == INTRADAY_TF:
             with st.spinner("15분봉을 받아 지표를 계산하는 중…"):
@@ -1723,24 +1779,32 @@ def render_trend_chart_tab() -> None:
         return
     except Exception as exc:  # noqa: BLE001
         st.error(f"차트를 그리는 중 문제가 생겼습니다: {exc}")
-        with st.expander("오류 자세히 보기"):
-            st.code(traceback.format_exc())
+        if not compact:
+            with st.expander("오류 자세히 보기"):
+                st.code(traceback.format_exc())
         return
 
     head_name = intraday_name(sym) if tf == INTRADAY_TF else sym.name
     md(_tc_head_html(head_name, sym, summary, source, tf))
-    md(_tc_verdict_html(verdict, big, small))
+    md(_tc_verdict_html(verdict, big, small, compact=compact))
 
-    detail = st.toggle("상세 선 켜기 — 이평 5·60·120 · 일목 전환·기준",
-                       value=False, key="tc_detail")
+    if compact:
+        detail = False
+    else:
+        detail = st.toggle("상세 선 켜기 — 이평 5·60·120 · 일목 전환·기준",
+                           value=False, key="tc_detail")
     try:
-        fig = build_trend_figure(bars, sym.name, tf, detail=detail)
+        fig = build_trend_figure(bars, sym.name, tf, detail=detail,
+                                 height=QUAD_TREND_HEIGHT if compact else None)
     except Exception as exc:  # noqa: BLE001
         st.error(f"차트를 그리지 못했습니다: {exc}")
         return
 
-    md(_tc_legend_html(detail))
-    _mm_plot(fig, key="tc_plot")
+    if not compact:
+        md(_tc_legend_html(detail))
+    _mm_plot(fig, key="quad_tc_plot" if compact else "tc_plot")
+    if compact:
+        return
     shown = min(DISPLAY_BARS[tf], summary["bars"])
     unit = {INTRADAY_TF: "15분봉(KST, 봉을 고르게 펼쳐 표시)",
             "주봉": "주봉(월~금 한 봉, 마지막 봉은 이번 주 진행 값)"}.get(tf, "일봉")
@@ -2147,8 +2211,48 @@ def _ratio_boxes(pair) -> str:
     return f'<div class="fp-grid">{boxes}</div>'
 
 
-def _render_pair(pair) -> None:
-    """페어 한 쌀 — 비율 3종 · 계약 입력기 · 스프레드 차트 · 자리 판정."""
+def _ratio_line_html(pair) -> str:
+    """4분할 칸용 한 줄 비율 — 세 비율을 작은 글씨로 나란히(같은 RatioPlan 값)."""
+    parts = " · ".join(
+        f'{name} <b>{plan.base_n}:{plan.quote_n}</b>'
+        for name, plan in (("금액", pair.money), ("변동성", pair.vol), ("ATR", pair.atr))
+    )
+    return f'<div class="q-ratio">{parts}</div>'
+
+
+def _pair_stats_html(pair) -> str:
+    """스프레드 숫자 한 줄 — 탭·4분할 공용."""
+    return (
+        f'<div class="fp-stats">현재 <b>{pair.spread_now:.4f}</b> · '
+        f'20일선 {pair.spread_ma20:.4f} · 괴리 <b>{pair.spread_dev_pct:+.2f}%</b> · '
+        f'RSI14 <b>{pair.spread_rsi:.1f}</b> · '
+        f'{pair.spread_points}일 범위 {pair.spread_min:.4f} ~ {pair.spread_max:.4f}</div>')
+
+
+def _pair_verdict_html(pair, compact: bool = False) -> str:
+    """스프레드 자리 판정 상자 — 탭·4분할 공용(compact면 해설 한 줄을 뺀다)."""
+    note = "" if compact else f'<div class="n">{pair.verdict_note}</div>'
+    return (
+        f'<div class="fp-verdict {pair.verdict_key}">'
+        f'<div class="t">{pair.verdict_title}</div>'
+        f'<div class="a">{pair.verdict_action}</div>{note}</div>')
+
+
+def _render_pair(pair, compact: bool = False) -> None:
+    """페어 한 쌈 — 비율 3종 · 계약 입력기 · 스프레드 차트 · 자리 판정.
+
+    compact=True는 4분할 칸용 — 소개 문단·계약 입력기·하루 흔들림 상자를 빼고
+    비율 한 줄 · 스프레드 차트 · 숫자 한 줄 · 판정 상자만 그린다(같은 pair 객체).
+    """
+    if compact:
+        md(
+            f'<div class="q-pair">{pair.base_name}({pair.base}) ↔ {pair.quote_name}({pair.quote}) · '
+            f'스프레드 <b>{pair.spread_label}</b></div>')
+        md(_ratio_line_html(pair))
+        st.image(pair.chart_png, width="stretch")
+        md(_pair_stats_html(pair) + _pair_verdict_html(pair, compact=True))
+        return
+
     md(
         f'<div class="app-sub">{pair.base_name}({pair.base}) ↔ {pair.quote_name}({pair.quote}) · '
         f'스프레드 <b>{pair.spread_label}</b> 기준</div>')
@@ -2189,16 +2293,8 @@ def _render_pair(pair) -> None:
 
     # 스프레드(상대 강도) 차트 + 지표
     st.image(pair.chart_png, width="stretch")
-    md(
-        f'<div class="fp-stats">현재 <b>{pair.spread_now:.4f}</b> · '
-        f'20일선 {pair.spread_ma20:.4f} · 괴리 <b>{pair.spread_dev_pct:+.2f}%</b> · '
-        f'RSI14 <b>{pair.spread_rsi:.1f}</b> · '
-        f'{pair.spread_points}일 범위 {pair.spread_min:.4f} ~ {pair.spread_max:.4f}</div>')
-    md(
-        f'<div class="fp-verdict {pair.verdict_key}">'
-        f'<div class="t">{pair.verdict_title}</div>'
-        f'<div class="a">{pair.verdict_action}</div>'
-        f'<div class="n">{pair.verdict_note}</div></div>')
+    md(_pair_stats_html(pair))
+    md(_pair_verdict_html(pair))
 
 
 def _render_pair_help() -> None:
@@ -2477,27 +2573,51 @@ def render_market_map_tab() -> None:
     if state["market"] != market:
         st.info("시장을 바꿨습니다. **🗺️ 지금 시장 지도 그리기**를 누르면 그 시장으로 다시 그립니다.")
 
+    render_market_body(snap, metric, state["at"])
+
+
+def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False) -> None:
+    """시장 지도 본문 — 지수·섹터 히트맵·RS 지도·주도 섹터. 5번 탭과 4분할 칸이 함께 쓴다.
+
+    compact=True는 4분할 오른쪽 아래 칸용 — 지수 스트립·RS 지도·주도 섹터·도움말을 접고
+    히트맵(높이 QUAD_MAP_HEIGHT)과 색 안내만 보인다. 지도의 색 규칙·계산은 같은 함수.
+    """
     asof = snap.asof.isoformat() if snap.asof else "-"
     md(
         f'<div class="fp-asof">기준일 <b>{asof}</b> 종가 · {snap.label} '
         f'<b>{snap.ok_count}종목</b> / {len(snap.sectors)}섹터 · '
-        f'<b>{state["at"]} KST</b> 기준 · {snap.elapsed:.1f}초 · 출처 {snap.source}</div>')
+        f'<b>{asof_at} KST</b> 기준 · {snap.elapsed:.1f}초 · 출처 {snap.source}</div>')
 
     # ---- 섹션 A: 지수 현황
-    md(_mm_sec_html("주요 지수", "오늘 등락률 · 추세 배지"))
-    md(_mm_index_html(index_rows(snap)))
+    if not compact:
+        md(_mm_sec_html("주요 지수", "오늘 등락률 · 추세 배지"))
+        md(_mm_index_html(index_rows(snap)))
 
     # ---- 섹션 B: 히트맵
+    metrics = metric_labels()
     md(_mm_sec_html("섹터·주도주 히트맵",
-                             f"{metrics[metric]} 기준 · 칸 크기 = 시총 가중치"))
+                    f"{metrics[metric]} 기준 · 칸 크기 = 시총 가중치"))
     try:
-        heat = build_heatmap_figure(snap, metric)
-        _mm_plot(heat, "mm_heat")
+        heat = build_heatmap_figure(
+            snap, metric,
+            height=QUAD_MAP_HEIGHT if compact else 560,
+            assume_width=QUAD_MAP_ASSUME_WIDTH if compact else None,
+        )
+        _mm_plot(heat, "quad_mm_heat" if compact else "mm_heat")
     except Exception as exc:  # noqa: BLE001
         st.warning(f"히트맵을 그리지 못했습니다: {exc}")
     md(
         '<div class="mm-hint">빨강·주황 = 상승, 파랑·남색 = 하락, 회색 = 보합 근처. '
         '칸이 작아 이름이 안 보이면 칸을 눌러 확인하세요.</div>')
+
+    if compact:
+        if QUAD_MAP_SHOW_RS:
+            try:
+                rs = build_rs_map_figure(snap, height=QUAD_SINGLE_HEIGHT)
+                _mm_plot(rs, "quad_mm_rs")
+            except Exception as exc:  # noqa: BLE001
+                st.warning(f"RS 지도를 그리지 못했습니다: {exc}")
+        return
 
     # ---- 섹션 C: RS 지도
     md(_mm_sec_html("섹터 RS 지도", f"{snap.benchmark_name} 대비 초과수익"))
@@ -2520,6 +2640,231 @@ def render_market_map_tab() -> None:
         md(
             '<div class="mm-warn">⚠️ ' + "<br>".join(snap.warnings) + "</div>")
     _mm_help()
+
+
+# --------------------------------------------------------------------------
+# 🧩 4분할 모드 (?view=quad)
+#   갤럭시탭을 가로로 눕혀 한 화면에 네 칸 — 왼쪽 위·아래는 페어/단독(그때그때 선택),
+#   오른쪽 위는 추세 차트, 오른쪽 아래는 시장 지도. 기존 탭의 렌더 함수를 compact로
+#   그대로 불러 쓰므로, 탭을 고치면 4분할도 같이 바뀐다.
+# --------------------------------------------------------------------------
+QUAD_CSS = """
+<style>
+/* 4분할은 화면 폭을 꽉 쓴다 — 기본 화면의 가운데 정렬 폭 제한을 이 페이지에서만 푼다 */
+[data-testid="stMainBlockContainer"], .block-container {
+  max-width: 100% !important;
+  padding: .7rem 1.0rem 1.0rem 1.0rem !important;
+}
+.q-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.q-head .t { font-size: 1.05rem; font-weight: 800; color: #F3F7FD; }
+.q-head .tag { font-size: .62rem; font-weight: 800; color: var(--gold); border: 1px solid #4A4023;
+  background: rgba(231, 188, 85, .10); border-radius: 999px; padding: .06rem .45rem; }
+.q-head .q-back { font-size: .64rem; color: #66738A; text-decoration: none; }
+.q-cap { display: flex; align-items: center; gap: .38rem; font-size: .8rem; font-weight: 800;
+  color: #E9EEF6; white-space: nowrap; overflow: hidden; margin: .05rem 0 .1rem 0; }
+.q-cap .bar { width: 3px; height: .82rem; background: var(--gold); border-radius: 2px; flex: 0 0 auto; }
+.q-cap .s { font-size: .64rem; font-weight: 600; color: #66738A; }
+.q-ratio { font-size: .7rem; color: #8C98AC; margin: .05rem 0 .18rem 0; white-space: nowrap; overflow: hidden; }
+.q-ratio b { color: #F3D488; }
+.q-pair { font-size: .7rem; color: #8C98AC; margin: .05rem 0 .05rem 0; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.q-pair b { color: #F3D488; }
+.q-badges { display: flex; gap: .26rem; flex-wrap: wrap; margin: .18rem 0 .1rem 0; }
+.q-badges .tc-tf-chip { font-size: .64rem; padding: .14rem .4rem; }
+/* 칸 안에서는 기존 탭의 카드·글자를 한 단계 작게 줄인다(같은 마크업, 크기만 조절) */
+.q-cell .tc-head { padding: .2rem .05rem .1rem; }
+.q-cell .tc-name { font-size: .86rem; }
+.q-cell .tc-price { font-size: .92rem; }
+.q-cell .tc-meta { font-size: .62rem; }
+.q-cell .tc-verdict.q-verdict { padding: .4rem .55rem; margin: .12rem 0 .1rem 0; }
+.q-verdict .tc-vd-title { font-size: .82rem; }
+.q-verdict .tc-vd-score { font-size: .66rem; margin-top: .1rem; }
+.q-verdict .tc-vd-action { font-size: .7rem; margin-top: .1rem; }
+.q-verdict .tc-tf-pair { margin-top: .18rem; gap: .24rem; }
+.q-verdict .tc-tf-chip { font-size: .6rem; padding: .12rem .36rem; }
+.q-cell .fp-stats { font-size: .7rem; margin: .05rem 0 .15rem 0; }
+.q-cell .fp-verdict { padding: .38rem .55rem; margin: .12rem 0 0 0; }
+.q-cell .fp-verdict .t { font-size: .8rem; }
+.q-cell .fp-verdict .a { font-size: .71rem; margin-top: .1rem; }
+/* 칸 제목 옆 선택 상자 — 좁은 칸에서도 글자가 넘치지 않게 */
+.q-cell [data-testid="stSegmentedControl"] { margin-bottom: 0; }
+.q-cell [data-testid="stSegmentedControl"] button { font-size: .66rem; padding: .18rem .4rem; }
+</style>
+"""
+
+
+def quad_requested() -> bool:
+    """주소에 ?view=quad 가 있으면 4분할 화면으로 그린다(없으면 지금과 같은 탭 화면)."""
+    try:
+        value = st.query_params.get("view", "")
+    except Exception:  # noqa: BLE001 — 아주 옛 Streamlit
+        try:
+            value = st.experimental_get_query_params().get("view", [""])[0]
+        except Exception:  # noqa: BLE001
+            return False
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else ""
+    return str(value).strip().lower() == QUAD_VIEW_VALUE
+
+
+@st.cache_data(ttl=QUAD_CACHE_SECONDS, show_spinner=False)
+def load_quad_single(symbol: str) -> dict:
+    """4분할 '단독' 칸 묶음 — 현재가·전일 대비·일봉·주봉·15분봉 판정.
+
+    추세 차트와 같은 로더(load_timeframes·load_intraday_bars)와 같은 판정(judge_trend)을
+    쓰므로 탭에서 보는 값과 같다. 15분봉은 참고용이라 실패해도 그 배지만 '—'로 둔다.
+    """
+    sym = find_symbol(symbol) or resolve_trend_symbol(symbol)
+    daily, weekly, source = load_timeframes(sym)
+    data = {
+        "sym": sym,
+        "name": sym.name,
+        "daily": daily,
+        "source": source,
+        "summary": summarize(daily, "일봉"),
+        "daily_verdict": judge_trend(daily, "일봉"),
+        "weekly_verdict": judge_trend(weekly, "주봉"),
+        "m15_verdict": None,
+    }
+    try:
+        m15_bars, _ = load_intraday_bars(sym)
+        data["m15_verdict"] = judge_trend(m15_bars, INTRADAY_TF)
+    except Exception:  # noqa: BLE001 — 15분봉은 참고용(배지만 비운다)
+        pass
+    return data
+
+
+def _quad_badges_html(data: dict) -> str:
+    """주봉·일봉·15분봉 추세 배지 세 개 — 추세 차트와 같은 판정·강도 표기(예: 강한 롱 (4/4))."""
+    chips = []
+    for tf, verdict in (("주봉", data["weekly_verdict"]),
+                        ("일봉", data["daily_verdict"]),
+                        (INTRADAY_TF, data["m15_verdict"])):
+        if verdict is None:
+            chips.append(f'<span class="tc-tf-chip">{tf} · —</span>')
+            continue
+        chips.append(
+            f'<span class="tc-tf-chip {verdict.verdict} {verdict.strength.css}">'
+            f'{tf} · {verdict.strength_text}</span>')
+    return f'<div class="q-badges">{"".join(chips)}</div>'
+
+
+def render_quad_single(symbol: str, key_ns: str) -> None:
+    """4분할 단독 칸 — 현재가·등락 + 주봉/일봉/15분봉 배지 + 작은 가격 차트.
+
+    차트는 추세 차트와 같은 build_trend_figure(compact=True)라 색·지표 규칙이 같다.
+    """
+    try:
+        data = load_quad_single(symbol)
+    except TrendChartError as exc:
+        st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+        return
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+        return
+
+    md(_tc_head_html(data["name"], data["sym"], data["summary"], data["source"], "일봉"))
+    md(_quad_badges_html(data))
+    try:
+        fig = build_trend_figure(data["daily"], data["name"], "일봉",
+                                 height=QUAD_SINGLE_HEIGHT, compact=True)
+        _mm_plot(fig, key=f"quad_single_plot_{key_ns}")
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"이 칸의 차트를 그리지 못했습니다 — {exc}")
+
+
+def _quad_pair_snapshot():
+    """페어 스냅샷 한 번 — 두 칸이 같은 캐시(load_pair_snapshot)를 나눠 쓴다."""
+    try:
+        return load_pair_snapshot(), ""
+    except DataError as exc:
+        return None, f"이 칸만 불러오지 못했습니다 — 마이크로 선물 데이터: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        return None, f"이 칸만 불러오지 못했습니다 — 페어 계산: {exc}"
+
+
+@st.fragment(run_every=QUAD_PAIR_REFRESH_SECONDS)
+def _quad_cell(state_key: str, default_label: str, title: str) -> None:
+    """4분할 왼쪽 칸 — 제목 옆 선택 상자로 페어 세 개 또는 S&P500 단독을 고른다.
+
+    fragment라서 1분마다 이 칸만 다시 그린다(페이지 전체·다른 칸은 그대로).
+    선택은 session_state(state_key)에 남아 새로 그려져도 유지된다.
+    """
+    if state_key in st.session_state and st.session_state[state_key] not in QUAD_CELL_OPTIONS:
+        del st.session_state[state_key]
+
+    cap_col, pick_col = st.columns([1.0, 2.1], vertical_alignment="center")
+    with cap_col:
+        md(f'<div class="q-cap"><span class="bar"></span>{title}</div>')
+    with pick_col:
+        picked = st.segmented_control(
+            "이 칸에 넣을 페어", list(QUAD_CELL_OPTIONS),
+            default=default_label, key=state_key, label_visibility="collapsed",
+            help="이 칸에 넣을 페어(또는 S&P500 단독)를 고릅니다. 위·아래 칸을 각각 다르게 고를 수 있습니다.",
+        )
+
+    choice = QUAD_CELL_OPTIONS.get(picked or default_label, QUAD_SINGLE)
+    if choice == QUAD_SINGLE:
+        render_quad_single(QUAD_SINGLE_SYMBOL, state_key)
+        return
+
+    snap, error = _quad_pair_snapshot()
+    if error:
+        st.error(error)
+        return
+    pair = next((p for p in snap.pairs if p.spread_label == choice), None)
+    if pair is None:
+        st.warning(f"이 칸만 불러오지 못했습니다 — {choice} 페어를 찾지 못했습니다.")
+        return
+    _render_pair(pair, compact=True)
+
+
+def render_quad_view() -> None:
+    """?view=quad — 2×2: 왼쪽 위·아래(페어/단독) · 오른쪽 위 추세 차트 · 오른쪽 아래 시장 지도."""
+    md(QUAD_CSS)
+
+    head_col, rf_col = st.columns([5.0, 1.0], vertical_alignment="center")
+    with head_col:
+        md('<div class="q-head"><span class="t">📈 종목 분석</span>'
+           '<span class="tag">4분할</span>'
+           '<a class="q-back" href="?view=">전체 화면(탭)으로</a></div>')
+    with rf_col:
+        _refresh_button("quad_refresh")
+
+    top_left, top_right = st.columns(2, gap="small")
+    with top_left:
+        with st.container(key="quad_cell_top"):
+            _quad_cell(QUAD_TOP_KEY, QUAD_TOP_DEFAULT, "⚖️ 왼쪽 위")
+    with top_right:
+        with st.container(key="quad_cell_trend"):
+            md(f'<div class="q-cap"><span class="bar"></span>📈 추세 차트'
+               f'<span class="s">{QUAD_TREND_SYMBOL} · {QUAD_TREND_TIMEFRAME}</span></div>')
+            try:
+                trend_sym = find_symbol(QUAD_TREND_SYMBOL) or resolve_trend_symbol(QUAD_TREND_SYMBOL)
+                render_trend_view(trend_sym, QUAD_TREND_TIMEFRAME, compact=True)
+            except TrendChartError as exc:
+                st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+
+    bottom_left, bottom_right = st.columns(2, gap="small")
+    with bottom_left:
+        with st.container(key="quad_cell_bottom"):
+            _quad_cell(QUAD_BOTTOM_KEY, QUAD_BOTTOM_DEFAULT, "⚖️ 왼쪽 아래")
+    with bottom_right:
+        with st.container(key="quad_cell_map"):
+            market_label = market_labels().get(QUAD_MARKET, QUAD_MARKET)
+            metric_label = metric_labels().get(QUAD_METRIC, QUAD_METRIC)
+            md(f'<div class="q-cap"><span class="bar"></span>🗺️ 시장 지도'
+               f'<span class="s">{market_label} · {metric_label}</span></div>')
+            try:
+                with st.spinner("시장 지도를 그리는 중…"):
+                    map_snap = load_market_map(QUAD_MARKET)
+                render_market_body(map_snap, QUAD_METRIC, kst_hm(), compact=True)
+            except MarketMapError as exc:
+                st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
 
 
 # --------------------------------------------------------------------------
@@ -2575,6 +2920,11 @@ def _stamp_html() -> str:
 # --------------------------------------------------------------------------
 if STAMP_KEY not in st.session_state:
     st.session_state[STAMP_KEY] = kst_stamp()
+
+# ?view=quad 이면 탭을 그리지 않고 4분할 화면만 그린다(평소 주소는 지금과 완전히 같다)
+if quad_requested():
+    render_quad_view()
+    st.stop()
 
 md(
     '<div class="app-head"><span class="app-title">📈 종목 분석</span>'
