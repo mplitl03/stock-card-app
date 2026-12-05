@@ -3190,6 +3190,8 @@ def test_quad_mode_source_guard() -> None:
         '_quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)',
         "list(TV_CHARTS), index=list(TV_CHARTS).index(default_label)",
         "cell=f\"quad_{side}\"",
+        # 왼쪽 칸 제목 줄은 선택창 + 범례 버튼 두 칸 — 노란 위·아래 배지 자리는 없앴다
+        "pick_col, leg_col = st.columns([8.5, 1], vertical_alignment=\"center\", gap=\"small\")",
         # 화면 높이를 꽉 채우는 구조 — 두 열(왼쪽 차트 2, 오른쪽 판정+지도), 뷰포트 높이 미디어 쿼리
         "left_col, right_col = st.columns(QUAD_SPLIT_OPTIONS[split], gap=\"small\")",
         "@media (min-width: 700px) and (min-height: 480px)",
@@ -3204,6 +3206,11 @@ def test_quad_mode_source_guard() -> None:
         "_quad_frame_fitter()",
     ):
         assert token in src, f"4분할 코드에 '{token}' 없음"
+
+    # 노란 위·아래 배지(q-tag)는 2026-12-05에 없앴다 — 상수·CSS가 되살아나면 폰에서 한 줄을 또 먹는다
+    assert "QUAD_SIDE_BADGES" not in src, "위·아래 배지 상수(QUAD_SIDE_BADGES)가 남아 있습니다"
+    assert ".q-tag" not in src, "위·아래 배지 CSS(.q-tag)가 남아 있습니다"
+    assert 'class="q-tag"' not in src, "위·아래 배지 마크업이 남아 있습니다"
 
     # 오른쪽 위는 얇은 카드 네 장이 가로 한 줄, 오른쪽 아래 지도가 남는 높이 전부를 갖는다
     # (2026-12-05 사용자 요청: "4개를 일렬로", 반반 지시를 대체)
@@ -3356,9 +3363,11 @@ def test_quad_view_renders() -> None:
         assert heights == [322], f"4분할 차트 높이 {heights}"
 
         body = " ".join(str(m.value) for m in at.markdown)
-        for token in ("4분할", 'data-side="top"', 'data-side="bottom"', "추세 판정", "시장 지도",
+        for token in ("4분할", "추세 판정", "시장 지도",
                       "코스피", "S&P500", "나스닥100", "다우", "q-tc-row", "fp-gap"):
             assert token in body, f"4분할 화면에 '{token}' 없음"
+        # 칸 앞의 노란 위·아래 배지는 2026-12-05에 없앴다 — 한 줄을 통째로 먹던 자리
+        assert "q-tag" not in body, "위·아래 배지(q-tag)가 다시 그려집니다"
         assert len(re.findall(r'<div class="q-tc ', body)) == 4, "4대 지수 카드가 4개가 아닙니다"
 
         # 왼쪽 위·아래 두 칸 모두 트레이딩뷰 iframe(실시간 차트)이 그려진다 — 같은 화면에 둘

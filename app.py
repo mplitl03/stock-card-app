@@ -184,7 +184,6 @@ QUAD_LIVE_TOP_KEY = "quad_live_top"      # 왼쪽 위 실시간 차트 선택 �
 QUAD_LIVE_BOTTOM_KEY = "quad_live_bottom"  # 왼쪽 아래 실시간 차트 선택 키
 QUAD_LIVE_TOP_DEFAULT = "S&P500 ↔ 나스닥100 (ES/NQ)"   # 왼쪽 위 기본
 QUAD_LIVE_BOTTOM_DEFAULT = "S&P500 단독"               # 왼쪽 아래 기본
-QUAD_SIDE_BADGES = {"top": "위", "bottom": "아래"}   # 칸 앞 배지(좁아도 안 잘림)
 # 트레이딩뷰 15분봉은 아래 RSI 패널까지 들어가므로 210px 아래로는 줄이지 않는다
 QUAD_LIVE_HEIGHT = 225
 # 좌우 열 폭 비율 — 왼쪽(실시간 차트 두 칸) : 오른쪽(판정 카드·시장 지도). 2026-12-05 요청
@@ -2724,10 +2723,6 @@ QUAD_CSS = """
 .q-cap-2 { align-items: flex-start; }
 .q-cap-2 .t { display: flex; flex-direction: column; line-height: 1.2; }
 .q-cap-2 .s { font-size: .55rem; line-height: 1.55; }
-/* 왼쪽 칸의 위/아래 배지 */
-.q-tag { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
-  font-size: .6rem; font-weight: 800; color: #1A1206; border-radius: 999px;
-  background: linear-gradient(180deg, #EFCB6E, #D9A93A); padding: .1rem .42rem; white-space: nowrap; }
 /* 실시간 차트 위 괴리율·RSI 배지 — 한 줄(활성 페어 + 짧은 기준 시각) */
 .st-key-quad_badge_quad_top, .st-key-quad_badge_quad_bottom { min-height: 1.35rem; }
 .q-live { display: flex; align-items: center; gap: .4rem; white-space: nowrap; overflow: hidden; }
@@ -3055,10 +3050,9 @@ def _quad_live_cell(side: str, default_label: str) -> None:
         del st.session_state[state_key]
     legend_key = f"quad_legend_{side}"
 
-    cap_col, pick_col, leg_col = st.columns([0.42, 3.85, 0.45],
-                                           vertical_alignment="center", gap="small")
-    with cap_col:
-        md(f'<div class="q-tag" data-side="{side}">{QUAD_SIDE_BADGES[side]}</div>')
+    # 칸 앞의 노란 위·아래 배지는 없앴다(2026-12-05 사용자 요청 — 위아래로 놓여 있어
+    # 정보가 없고, 폰에서는 한 줄을 통째로 먹었다). 그만큼 선택창이 넓다.
+    pick_col, leg_col = st.columns([8.5, 1], vertical_alignment="center", gap="small")
     with pick_col:
         choice = st.selectbox(
             "실시간 차트", list(TV_CHARTS), index=list(TV_CHARTS).index(default_label),
