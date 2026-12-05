@@ -2575,7 +2575,7 @@ def render_market_map_tab() -> None:
     if not clicked and state is None:
         st.info(
             "시장과 기준을 고르고 **🗺️ 지금 시장 지도 그리기**를 누르면, 그 순간의 일봉 종가로 "
-            f"지수·섹터·주도주 지도를 그립니다({MM_REFRESH_SECONDS // 60}분마다 자동 갱신)."
+            f"지수·섹터·주도주 지도를 그립니다(약 {(MM_CACHE_SECONDS + 59) // 60}분 캐시)."
         )
         _mm_help()
         return
