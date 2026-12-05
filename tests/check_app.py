@@ -2097,8 +2097,9 @@ def test_kst_hm_source_guard() -> None:
     assert src.count('"at": kst_hm()') == 3, src.count('"at": kst_hm()')
     # 시장 지도 본문은 4분할과 같이 쓰려고 state["at"] 대신 asof_at 인자로 받는다
     assert src.count('{state["at"]} KST</b>') == 2, src.count('{state["at"]} KST</b>')
-    # 시장 지도 본문은 4분할(compact·한 줄)과 5번 탭 두 모습이 같은 함수라 asof_at을 두 번 쓴다
-    assert src.count("{asof_at} KST") == 2, src.count("{asof_at} KST")
+    # 시장 지도 본문은 4분할과 5번 탭이 같은 함수를 쓴다 — 4분할 제목은 render_quad_view가 kst_hm()으로 그린다
+    assert src.count("kst_hm()") >= 3, src.count("kst_hm()")
+    assert src.count("{asof_at} KST") == 1, src.count("{asof_at} KST")
 
 
 def test_refresh_source_guard() -> None:

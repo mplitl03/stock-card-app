@@ -2596,10 +2596,7 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
     asof = snap.asof.isoformat() if snap.asof else "-"
     metrics = metric_labels()
     if compact:
-        # 4분할 칸은 제목 줄(위) 아래에 기준·시각만 한 줄로 작게 붙인다
-        md(
-            f'<div class="q-asof">{asof} 종가 · {snap.ok_count}종목/{len(snap.sectors)}섹터 · '
-            f'{asof_at} KST</div>')
+        pass   # 4분할 칸의 기준일·시각은 제목 칸(render_quad_view)에서 함께 그린다
     else:
         md(
             f'<div class="fp-asof">기준일 <b>{asof}</b> 종가 · {snap.label} '
@@ -2693,9 +2690,13 @@ QUAD_CSS = """
 }
 /* 칸 제목 줄 — 한 줄로, 넘치면 말줄임 */
 .q-cap { display: flex; align-items: center; gap: .3rem; font-size: .74rem; font-weight: 800;
-  color: #E9EEF6; white-space: nowrap; overflow: hidden; margin: 0; line-height: 1.15; }
+  color: #E9EEF6; white-space: nowrap; overflow: visible; margin: 0; line-height: 1.2; }
 .q-cap .bar { width: 3px; height: .74rem; background: var(--gold); border-radius: 2px; flex: 0 0 auto; }
-.q-cap .s { font-size: .6rem; font-weight: 600; color: #66738A; overflow: hidden; text-overflow: ellipsis; }
+.q-cap .s { font-size: .6rem; font-weight: 600; color: #66738A; line-height: 1.6; }
+/* 두 줄 제목(시장 지도 + 기준일·시각) — 줄 높이를 줘 작은 글씨 위가 잘리지 않게 */
+.q-cap-2 { align-items: flex-start; }
+.q-cap-2 .t { display: flex; flex-direction: column; line-height: 1.2; }
+.q-cap-2 .s { font-size: .55rem; line-height: 1.55; }
 /* 왼쪽 칸의 위/아래 배지 */
 .q-tag { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
   font-size: .6rem; font-weight: 800; color: #1A1206; border-radius: 999px;
@@ -2958,30 +2959,43 @@ def render_quad_view() -> None:
             _quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)
     with bottom_right:
         with st.container(key="quad_cell_map"):
+            # 제목(기준일·시각 포함)을 먼저 그리려고, 선택값은 세션에서 읽어 지도를 먼저 불러온다
+            default_market = next((name for name, code in QUAD_MARKET_OPTIONS.items()
+                                   if code == QUAD_MARKET), "미국")
+            market_label = st.session_state.get(QUAD_MARKET_KEY) or default_market
+            metrics = metric_labels()
+            metric = st.session_state.get(QUAD_METRIC_KEY) or QUAD_METRIC
+            map_snap, map_error = None, ""
+            try:
+                with st.spinner("시장 지도를 그리는 중…"):
+                    map_snap = load_market_map(QUAD_MARKET_OPTIONS[market_label])
+            except MarketMapError as exc:
+                map_error = f"이 칸만 불러오지 못했습니다 — {exc}"
+            except Exception as exc:  # noqa: BLE001
+                map_error = f"이 칸만 불러오지 못했습니다 — {exc}"
+
             # 제목과 시장·기준 선택을 한 줄에
             cap_col, mkt_col, met_col = st.columns([1.0, 0.85, 1.1],
                                                    vertical_alignment="center", gap="small")
             with cap_col:
-                md('<div class="q-cap"><span class="bar"></span>🗺️ 시장 지도</div>')
+                asof = map_snap.asof.isoformat() if map_snap is not None and map_snap.asof else "-"
+                md('<div class="q-cap q-cap-2"><span class="bar"></span>'
+                   f'<span class="t">🗺️ 시장 지도<span class="s">{asof} 종가 · {kst_hm()} KST</span>'
+                   '</span></div>')
             with mkt_col:
-                market_label = st.selectbox(
+                st.selectbox(
                     "시장", list(QUAD_MARKET_OPTIONS), key=QUAD_MARKET_KEY,
                     index=list(QUAD_MARKET_OPTIONS.values()).index(QUAD_MARKET),
                     label_visibility="collapsed", help="이 칸에 그릴 시장(미국·한국)을 고릅니다.")
             with met_col:
-                metrics = metric_labels()
-                metric = st.selectbox(
+                st.selectbox(
                     "기준", list(metrics), format_func=lambda k: metrics[k], key=QUAD_METRIC_KEY,
                     index=list(metrics).index(QUAD_METRIC), label_visibility="collapsed",
                     help="등락률 기준(오늘·1개월·3개월)을 고릅니다.")
-            try:
-                with st.spinner("시장 지도를 그리는 중…"):
-                    map_snap = load_market_map(QUAD_MARKET_OPTIONS[market_label])
+            if map_error:
+                st.error(map_error)
+            else:
                 render_market_body(map_snap, metric, kst_hm(), compact=True)
-            except MarketMapError as exc:
-                st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
 
 
 # --------------------------------------------------------------------------
