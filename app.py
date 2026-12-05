@@ -196,7 +196,11 @@ QUAD_TREND_TF_KEY = "quad_trend_tf"     # 오른쪽 위 주기 선택(4대 지�
 QUAD_TREND_TIMEFRAME = "일봉"
 # 오른쪽 위 2×2 네모 칸 — 코스피·S&P500·나스닥100·다우를 같은 주기로 나란히
 QUAD_TREND_NAMES = ("코스피", "S&P500", "나스닥100", "다우")
-QUAD_TREND_CACHE_SECONDS = 180
+# 판정 카드도 화면이 서 있는 동안 스스로 움직인다 — 2026-12-05 사용자 질문
+# "여기 있는 추세 판정의 데이터도 실시간으로 변동되는 거지"
+QUAD_TREND_REFRESH_SECONDS = 60    # 카드 블록만 다시 계산하는 주기(fragment run_every)
+QUAD_TREND_CACHE_SECONDS = 45      # 캐시를 갱신 주기보다 짧게 — 매 분 새 시세로 판정
+QUAD_TREND_DRAWN_KEY = "quad_trend_drawn"   # 처음 그릴 때만 spinner(자동 갱신엔 안 띄운다)
 QUAD_MARKET_KEY = "quad_map_market"     # 오른쪽 아래 시장 선택
 QUAD_METRIC_KEY = "quad_map_metric"     # 오른쪽 아래 기준 선택
 QUAD_MARKET_OPTIONS: dict[str, str] = {"미국": "us", "한국": "kr"}
@@ -2431,7 +2435,11 @@ def render_futures_pair_tab() -> None:
 # --------------------------------------------------------------------------
 # 탭 5: 🗺️ 시장 지도
 # --------------------------------------------------------------------------
-MM_CACHE_SECONDS = 300       # 시장 지도 데이터를 5분 재사용
+# 오른쪽 아래 지도 칸도 스스로 다시 그린다(fragment run_every=MM_REFRESH_SECONDS).
+# 캐시를 갱신 주기보다 짧게 두어 매번 새 값이 나오고, 같은 값을 다시 그리며 낭비하지 않는다.
+MM_REFRESH_SECONDS = 300     # 지도 칸 자동 갱신 주기(5분)
+MM_CACHE_SECONDS = 270       # 시장 지도 데이터 재사용(4분 30초) — 갱신 주기보다 짧다
+MM_DRAWN_KEY = "quad_map_drawn"   # 지도 칸을 한 번이라도 그렸는지(첫 그림만 spinner)
 
 
 @st.cache_data(ttl=MM_CACHE_SECONDS, show_spinner=False)
@@ -2567,7 +2575,7 @@ def render_market_map_tab() -> None:
     if not clicked and state is None:
         st.info(
             "시장과 기준을 고르고 **🗺️ 지금 시장 지도 그리기**를 누르면, 그 순간의 일봉 종가로 "
-            f"지수·섹터·주도주 지도를 그립니다({MM_CACHE_SECONDS // 60}분 캐시)."
+            f"지수·섹터·주도주 지도를 그립니다({MM_REFRESH_SECONDS // 60}분마다 자동 갱신)."
         )
         _mm_help()
         return
@@ -3115,6 +3123,86 @@ def _quad_frame_fitter() -> None:
         _embed_html(QUAD_FITTER_HTML, 1)
 
 
+@st.fragment(run_every=QUAD_TREND_REFRESH_SECONDS)
+def _quad_trend_cards() -> None:
+    """오른쪽 위 4대 지수 판정 카드 — 1분마다 스스로 다시 계산해 그린다(2026-12-05).
+
+    제목·주기 selectbox는 fragment 바깥(render_quad_view)에 두어 자동 갱신 때
+    다시 그려지지 않는다(위젯이 처음 값으로 돌아가지 않는다). 주기는 세션에서 읽는다.
+    카드가 한 줄로 서 있는 칸이라, 실패해도 st.error 상자(줄을 밀어낸다) 대신 같은
+    카드 네 장에 '불러오지 못했습니다'로 남겨 칸 높이가 흔들리지 않게 한다.
+    """
+    tf = pick_timeframe(st.session_state.get(QUAD_TREND_TF_KEY) or QUAD_TREND_TIMEFRAME)
+    try:
+        if st.session_state.get(QUAD_TREND_DRAWN_KEY):
+            rows = load_quad_trend_cards(tf)
+        else:
+            # 첫 그림만 spinner — 자동 갱신마다 띄우면 카드 줄이 밀려 깜빡인다
+            with st.spinner("네 지수를 판정하는 중…"):
+                rows = load_quad_trend_cards(tf)
+    except Exception:  # noqa: BLE001 — 칸 높이를 지키려고 같은 카드 줄로 남긴다
+        rows = [{"name": name, "summary": None, "verdict": None, "error": "load"}
+                for name in QUAD_TREND_NAMES]
+    st.session_state[QUAD_TREND_DRAWN_KEY] = True
+    md(_quad_trend_cards_html(rows, tf))
+
+
+def _quad_market_code() -> str:
+    """오른쪽 아래 칸이 그릴 시장 코드 — selectbox가 남긴 세션 값(없으면 기본 미국)."""
+    label = st.session_state.get(QUAD_MARKET_KEY) or ""
+    return QUAD_MARKET_OPTIONS.get(label, QUAD_MARKET)
+
+
+@st.fragment(run_every=MM_REFRESH_SECONDS)
+def _quad_map_caption() -> None:
+    """오른쪽 아래 지도 제목 — 기준일 종가와 지금 시각을 지도와 같은 주기로 다시 쓴다.
+
+    제목을 fragment 바깥에 두면 시각이 페이지를 연 때에 멈춰, 5분마다 새로 그려지는
+    지도 옆에 옛 시각이 남는다(휴장일에는 값이 그대로라 더 헷갈린다).
+    자료는 지도와 같은 캐시(load_market_map)를 써서 추가 조회가 없다.
+    """
+    asof = "-"
+    try:
+        snap = load_market_map(_quad_market_code())
+        asof = snap.asof.isoformat() if snap is not None and snap.asof else "-"
+    except Exception:  # noqa: BLE001 — 제목만 실패해도 지도 칸은 그대로 그린다
+        pass
+    md('<div class="q-cap q-cap-2"><span class="bar"></span>'
+       f'<span class="t">🗺️ 시장 지도<span class="s">{asof} 종가 · {kst_hm()} KST</span>'
+       '</span></div>')
+
+
+@st.fragment(run_every=MM_REFRESH_SECONDS)
+def _quad_map_chart(assume_width: int) -> None:
+    """오른쪽 아래 시장 지도 그림 — 5분마다 스스로 다시 그린다(2026-12-05).
+
+    제목·시장/기준 selectbox는 fragment 바깥에 두어 자동 갱신 때 위젯이 초기화되지
+    않는다(선택값은 세션에서 읽는다). 시세는 load_market_map 캐시를 그대로 쓰되 TTL을
+    갱신 주기보다 짧게 두어 매번 새 값이 나온다.
+    자동 갱신 때는 spinner를 띄우지 않는다 — spinner가 지도 자리를 차지했다가 사라지면
+    칸 높이가 출렁인다. 첫 그림에만 spinner를 쓰고, 이후에는 이전 그림을 둔 채로
+    새 그림으로 바꾼다(Streamlit이 fragment를 다시 도는 동안 이전 화면을 흐리게 둔다).
+    """
+    metric = st.session_state.get(QUAD_METRIC_KEY) or QUAD_METRIC
+    if metric not in metric_labels():
+        metric = QUAD_METRIC
+    first = not st.session_state.get(MM_DRAWN_KEY)
+    try:
+        if first:
+            with st.spinner("시장 지도를 그리는 중…"):
+                snap = load_market_map(_quad_market_code())
+        else:
+            snap = load_market_map(_quad_market_code())
+    except MarketMapError as exc:
+        st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+        return
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+        return
+    st.session_state[MM_DRAWN_KEY] = True
+    render_market_body(snap, metric, kst_hm(), compact=True, assume_width=assume_width)
+
+
 def render_quad_view() -> None:
     """?view=quad — 네 칸: 왼쪽 위·아래(실시간 차트 2) · 오른쪽 위(판정 카드) · 오른쪽 아래(시장 지도).
 
@@ -3164,46 +3252,27 @@ def render_quad_view() -> None:
             _quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)
     with right_col:
         with st.container(key="quad_cell_trend"):
-            # 제목과 주기 선택을 한 줄에 — 아래는 4대 지수 얇은 판정 카드 네 장(가로 한 줄)
+            # 제목과 주기 선택을 한 줄에(위젯은 fragment 바깥 — 자동 갱신에 초기화되지 않는다).
+            # 아래 카드 네 장은 _quad_trend_cards(fragment)가 1분마다 스스로 다시 그린다.
             cap_col, tf_col = st.columns([1.2, 1.0], vertical_alignment="center", gap="small")
             with tf_col:
-                trend_tf = pick_timeframe(st.selectbox(
+                st.selectbox(
                     "주기", list(TIMEFRAMES), index=list(TIMEFRAMES).index(QUAD_TREND_TIMEFRAME),
                     key=QUAD_TREND_TF_KEY, label_visibility="collapsed",
-                    help="네 지수를 같은 주기(주봉·일봉·15분봉)로 한꺼번에 판정합니다."))
+                    help="네 지수를 같은 주기(주봉·일봉·15분봉)로 한꺼번에 판정합니다. "
+                         f"카드는 {QUAD_TREND_REFRESH_SECONDS // 60}분마다 자동으로 다시 판정합니다.")
             with cap_col:
                 md('<div class="q-cap"><span class="bar"></span>📈 추세 판정</div>')
-            try:
-                with st.spinner("네 지수를 판정하는 중…"):
-                    trend_rows = load_quad_trend_cards(trend_tf)
-                md(_quad_trend_cards_html(trend_rows, trend_tf))
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+            _quad_trend_cards()
 
         with st.container(key="quad_cell_map"):
-            # 제목(기준일·시각 포함)을 먼저 그리려고, 선택값은 세션에서 읽어 지도를 먼저 불러온다
-            default_market = next((name for name, code in QUAD_MARKET_OPTIONS.items()
-                                   if code == QUAD_MARKET), "미국")
-            market_label = st.session_state.get(QUAD_MARKET_KEY) or default_market
+            # 제목과 시장·기준 선택을 한 줄에 — 제목은 기준일·시각을 지도와 함께 새로 쓰고,
+            # 선택 상자는 fragment 바깥에 둔다(자동 갱신 때 선택이 초기화되지 않는다).
             metrics = metric_labels()
-            metric = st.session_state.get(QUAD_METRIC_KEY) or QUAD_METRIC
-            map_snap, map_error = None, ""
-            try:
-                with st.spinner("시장 지도를 그리는 중…"):
-                    map_snap = load_market_map(QUAD_MARKET_OPTIONS[market_label])
-            except MarketMapError as exc:
-                map_error = f"이 칸만 불러오지 못했습니다 — {exc}"
-            except Exception as exc:  # noqa: BLE001
-                map_error = f"이 칸만 불러오지 못했습니다 — {exc}"
-
-            # 제목과 시장·기준 선택을 한 줄에
             cap_col, mkt_col, met_col = st.columns([1.0, 0.85, 1.1],
                                                    vertical_alignment="center", gap="small")
             with cap_col:
-                asof = map_snap.asof.isoformat() if map_snap is not None and map_snap.asof else "-"
-                md('<div class="q-cap q-cap-2"><span class="bar"></span>'
-                   f'<span class="t">🗺️ 시장 지도<span class="s">{asof} 종가 · {kst_hm()} KST</span>'
-                   '</span></div>')
+                _quad_map_caption()
             with mkt_col:
                 st.selectbox(
                     "시장", list(QUAD_MARKET_OPTIONS), key=QUAD_MARKET_KEY,
@@ -3214,11 +3283,7 @@ def render_quad_view() -> None:
                     "기준", list(metrics), format_func=lambda k: metrics[k], key=QUAD_METRIC_KEY,
                     index=list(metrics).index(QUAD_METRIC), label_visibility="collapsed",
                     help="등락률 기준(오늘·1개월·3개월)을 고릅니다.")
-            if map_error:
-                st.error(map_error)
-            else:
-                render_market_body(map_snap, metric, kst_hm(), compact=True,
-                                   assume_width=map_assume_width)
+            _quad_map_chart(map_assume_width)
 
     # 히트맵(플롯리)은 Streamlit이 높이를 그림에 박아 두므로, 칸 높이가 바뀐 뒤 한 번
     # resize를 보내 다시 맞춘다 — 이 iframe은 높이 0으로 자리를 차지하지 않는다.

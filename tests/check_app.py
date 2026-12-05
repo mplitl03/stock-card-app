@@ -3181,10 +3181,10 @@ def test_quad_mode_source_guard() -> None:
         'QUAD_TREND_NAMES = ("코스피", "S&P500", "나스닥100", "다우")',
         'key=QUAD_TREND_TF_KEY', 'def load_quad_trend_cards(', 'def _quad_trend_cards_html(',
         "judge_trend(bars, tf)", "_tc_pips(st_)",
-        "md(_quad_trend_cards_html(trend_rows, trend_tf))",
+        "md(_quad_trend_cards_html(rows, tf))",
         # 오른쪽 아래: 시장·기준 선택
         'key=QUAD_MARKET_KEY', 'key=QUAD_METRIC_KEY',
-        "render_market_body(map_snap, metric, kst_hm(), compact=True,",
+        "render_market_body(snap, metric, kst_hm(), compact=True, assume_width=assume_width)",
         # 왼쪽 두 칸은 4번 탭의 실시간 차트를 그대로 쓴다(같은 TV_CHARTS 9가지·같은 배지)
         "_quad_live_cell(\"top\", QUAD_LIVE_TOP_DEFAULT)",
         '_quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)',
@@ -3262,6 +3262,63 @@ def test_quad_mode_source_guard() -> None:
     assert "_add_price_panel(fig, 1, x, ind, start, view, detail)" in tc
     assert tc.count("def _add_price_panel") == 1, "가격 칸 코드가 둘로 갈렸습니다"
     assert tc.count("go.Candlestick(") == 1, "캔들 코드가 둘로 갈렸습니다"
+
+
+def test_quad_auto_refresh_source_guard() -> None:
+    """⏱️ 4분할 자동 갱신 — 판정 카드 1분 · 시장 지도 5분, 위젯은 fragment 바깥."""
+    src = (ROOT / "app.py").read_text()
+
+    def const(name: str) -> int:
+        found = re.search(rf"^{name}\s*=\s*(\d+)", src, re.M)
+        assert found, f"{name} 상수가 없습니다"
+        return int(found.group(1))
+
+    # ① 판정 카드: 1분마다 스스로 다시 계산, 캐시는 그보다 짧아 매번 새 값
+    trend_period = const("QUAD_TREND_REFRESH_SECONDS")
+    trend_cache = const("QUAD_TREND_CACHE_SECONDS")
+    assert trend_period == 60, f"판정 카드 갱신 주기 {trend_period}초"
+    assert 0 < trend_cache < trend_period, \
+        f"판정 캐시 {trend_cache}초가 갱신 주기 {trend_period}초보다 길면 1분마다 같은 값이 나온다"
+    assert "@st.fragment(run_every=QUAD_TREND_REFRESH_SECONDS)\ndef _quad_trend_cards(" in src, \
+        "판정 카드가 fragment(run_every)로 감싸이지 않았습니다"
+    cards = src.split("def _quad_trend_cards(", 1)[1].split("\ndef ", 1)[0]
+    assert "st.session_state.get(QUAD_TREND_TF_KEY)" in cards, \
+        "fragment가 주기를 세션에서 읽지 않습니다(위젯이 fragment 안에 있으면 초기화된다)"
+    assert "st.selectbox" not in cards, "주기 selectbox가 fragment 안에 들어가 자동 갱신마다 초기화됩니다"
+
+    # ② 시장 지도: 5분마다 다시 그림, 캐시는 그보다 짧게
+    map_period = const("MM_REFRESH_SECONDS")
+    map_cache = const("MM_CACHE_SECONDS")
+    assert map_period == 300, f"시장 지도 갱신 주기 {map_period}초"
+    assert 0 < map_cache < map_period, \
+        f"지도 캐시 {map_cache}초가 갱신 주기 {map_period}초보다 길면 5분마다 같은 값을 다시 그린다"
+    assert "@st.fragment(run_every=MM_REFRESH_SECONDS)\ndef _quad_map_chart(" in src, \
+        "시장 지도 그림이 fragment(run_every)로 감싸이지 않았습니다"
+    chart = src.split("def _quad_map_chart(", 1)[1].split("\ndef ", 1)[0]
+    assert "st.session_state.get(QUAD_METRIC_KEY)" in chart and "_quad_market_code()" in chart, \
+        "fragment가 시장·기준을 세션에서 읽지 않습니다"
+    assert "st.selectbox" not in chart, "시장·기준 selectbox가 fragment 안에 들어가 자동 갱신마다 초기화됩니다"
+    # 자동 갱신에는 spinner를 띄우지 않는다 — 지도 자리를 차지했다 사라지면 칸 높이가 출렁인다
+    assert chart.index("first") < chart.index("st.spinner"), "첫 그림 판별 없이 spinner를 띄웁니다"
+    assert "st.session_state[MM_DRAWN_KEY]" in chart
+
+    # ③ 지도 제목(기준일 종가 · KST 시각)도 같은 주기로 새로 쓴다 — 옛 시각이 남지 않게
+    assert "@st.fragment(run_every=MM_REFRESH_SECONDS)\ndef _quad_map_caption(" in src
+    caption = src.split("def _quad_map_caption(", 1)[1].split("\n\ndef ", 1)[0]
+    assert "종가 · {kst_hm()} KST" in caption, "지도 제목의 기준일·KST 시각 문구가 사라졌습니다"
+    assert "load_market_map(" in caption, "제목이 지도와 같은 캐시를 쓰지 않아 시각과 자료가 어긋납니다"
+
+    # ④ 4분할 칸은 fragment를 부르기만 한다(위젯은 fragment 바깥)
+    view = src.split("def render_quad_view(", 1)[1].split("\ndef ", 1)[0]
+    assert "_quad_trend_cards()" in view and "_quad_map_chart(map_assume_width)" in view \
+        and "_quad_map_caption()" in view
+    assert view.index("key=QUAD_TREND_TF_KEY") < view.index("_quad_trend_cards()"), \
+        "주기 selectbox가 판정 fragment 뒤에 있습니다"
+    assert view.index("key=QUAD_METRIC_KEY") < view.index("_quad_map_chart("), \
+        "기준 selectbox가 지도 fragment 뒤에 있습니다"
+
+    # ⑤ 갱신 주기는 실제 시세 조회량을 넘기지 않는다(4지수/분 · 45종목/5분)
+    assert trend_period >= 60 and map_period >= 300, "야후 호출이 너무 잦아진 주기입니다"
 
 
 def test_quad_view_renders() -> None:
@@ -3413,6 +3470,7 @@ def main() -> int:
     check("📱 위젯 JSON 15분봉 판정(m15)·fallback·배지 3개", test_widget_json_m15_unit)
     check("📱 위젯 스크립트 실행(행·칸 폭·틴트 캡슐)", test_widget_script_runs)
     check("🧩 4분할 소스 가드(탭 재사용·칸 선택·query 게이트)", test_quad_mode_source_guard)
+    check("⏱️ 4분할 자동 갱신(판정 1분 · 지도 5분 · 위젯 바깥)", test_quad_auto_refresh_source_guard)
     check("🧩 4분할 화면 렌더(?view=quad · 네 칸 · 선택 전환)", test_quad_view_renders)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
