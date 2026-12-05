@@ -3079,7 +3079,7 @@ def test_widget_script_runs() -> None:
     assert states == [v[2] for v in expects.values()], (states, expects)
 
     # 상태 캡슐 색·알파(강조) — 눌림 블루·과열 레드·중립 그레이
-    pair_caps = caps(med, 27, 17)
+    pair_caps = caps(med, 26, 17)
     assert len(pair_caps) == 4, pair_caps
     wants = []
     for _gap, _rsi, state, hot in expects.values():
@@ -3092,10 +3092,10 @@ def test_widget_script_runs() -> None:
 
     # 글씨 크기 — 괴리율 16pt 굵은 mono, 페어명 12pt, 상태 9.5pt
     gap_nodes = [n for n in med if n["kind"] == "text" and n["text"].endswith("%")]
-    assert {n["f"] for n in gap_nodes} == {14}, {n["f"] for n in gap_nodes}
+    assert {n["f"] for n in gap_nodes} == {13.5}, {n["f"] for n in gap_nodes}
     name_nodes = [n for n in med if n["kind"] == "text" and n["text"] in labels]
-    assert {n["f"] for n in name_nodes} == {11.5}, name_nodes
-    assert {n["f"] for n in med if n["kind"] == "text" and n["text"] == "눌림"} == {8.5}
+    assert {n["f"] for n in name_nodes} == {11}, name_nodes
+    assert {n["f"] for n in med if n["kind"] == "text" and n["text"] == "눌림"} == {8}
 
     # 본장 실시간 표시 + 현물 세 심볼만 조회
     assert any(x.startswith("● 실시간 ") for x in t), t

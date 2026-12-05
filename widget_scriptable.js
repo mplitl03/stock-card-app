@@ -106,8 +106,8 @@ function layoutFor(family) {
 const MED_LEFT = {
   title: 13, time: 8.5,
   headFont: 9.5, headH: 11, headGapBefore: 5, headGapAfter: 3,
-  rowH: 25, rowGap: 1.5, name: 11.5, nameW: 38,
-  cellW: 25, cellGap: 1.5, badgeW: 25, badgeH: 17, badgeFont: 9, badgeRadius: 5,
+  rowH: 25, rowGap: 1.5, name: 11, nameW: 36,
+  cellW: 25, cellGap: 1.5, badgeW: 25, badgeH: 17, badgeFont: 8.5, badgeRadius: 5,
 };
 
 // 점수("3/4")·판정(롱/숏/중립)·미리 계산된 강도(롱3 …) → 캡슐 톤.
@@ -525,7 +525,7 @@ async function buildList(widget, family, data) {
 // 왼쪽(지수 추세)과 오른쪽(페어 괴리율)을 같은 줄 위에 한 줄씩 같이 그린다.
 // 줄 높이를 양쪽이 공유하므로 글꼴이 조금 달라도 위아래가 어긋나지 않는다.
 const MED_ROW_H = 25;
-const MED_LEFT_W = 132;
+const MED_LEFT_W = 124;
 const MED_DIV = 13;   // 6 + 1pt 선 + 6
 
 function medRow(widget, h) {
@@ -561,18 +561,18 @@ function medPairCard(holder, pr, L) {
   card.borderColor = new Color(C.divider, 0.9);
   card.centerAlignContent();
   card.spacing = 0;
-  card.setPadding(0, 7, 0, 7);
+  card.setPadding(0, 5, 0, 5);
 
   const name = card.addText(pr.label);
-  name.font = Font.semiboldSystemFont(11.5);
+  name.font = Font.semiboldSystemFont(11);
   name.textColor = new Color(C.text);
   name.lineLimit = 1;
   name.minimumScaleFactor = 0.8;
 
-  card.addSpacer(4);
+  card.addSpacer(3);
 
   const rsi = card.addText(pr.rsi == null ? "—" : pr.rsi.toFixed(1));
-  rsi.font = Font.mediumMonospacedSystemFont(8.5);
+  rsi.font = Font.mediumMonospacedSystemFont(8);
   rsi.textColor = new Color(C.sub);
   rsi.lineLimit = 1;
 
@@ -580,7 +580,7 @@ function medPairCard(holder, pr, L) {
 
   const gapText = pr.gap == null ? "—" : fmtPct(pr.gap);
   const gap = card.addText(gapText);
-  gap.font = Font.boldMonospacedSystemFont(14);
+  gap.font = Font.boldMonospacedSystemFont(13.5);
   gap.textColor = new Color(
     pr.gap == null ? C.none : pr.gap > 0 ? C.up : pr.gap < 0 ? C.down : C.neutral
   );
@@ -592,7 +592,7 @@ function medPairCard(holder, pr, L) {
 
   const tk = PAIR_TONE[pr.state] || PAIR_TONE["중립"];
   const badge = card.addStack();
-  badge.size = new Size(27, 17);
+  badge.size = new Size(26, 17);
   badge.cornerRadius = 5;
   badge.backgroundColor = new Color(tk.bg, pr.hot ? tk.hot : tk.a);
   badge.borderWidth = 0.5;
@@ -600,7 +600,7 @@ function medPairCard(holder, pr, L) {
   badge.centerAlignContent();
   badge.addSpacer();
   const label = badge.addText(pr.state || "—");
-  label.font = Font.semiboldSystemFont(8.5);
+  label.font = Font.semiboldSystemFont(8);
   label.textColor = new Color(pr.state ? tk.fg : C.none);
   label.lineLimit = 1;
   label.minimumScaleFactor = 0.8;
