@@ -69,6 +69,7 @@ const PAIR_ROWS = [
   { base: "ES", quote: "NQ", label: "S&P/나스" },
   { base: "NQ", quote: "YM", label: "나스/다우" },
   { base: "ES", quote: "YM", label: "S&P/다우" },
+  { base: "SOX", quote: "NQ", label: "반도/나스" },
 ];
 const SPOT_FRESH_SECONDS = 600;   // regularMarketTime이 10분 안이면 실시간으로 본다
 const US_OPEN_MIN = 9 * 60 + 30;  // 09:30 ET
@@ -356,6 +357,14 @@ async function loadPairs() {
   const byCode = {};
   for (let i = 0; i < symbols.length; i++) {
     byCode[symbols[i][0]] = { series: closesOf(results[i]), meta: metaOf(results[i]) };
+  }
+
+  // 반도체지수(^SOX)는 따로 받는다 — 실시간 판정(현물 신선도)에는 끼우지 않는다
+  try {
+    const soxRes = await fetchChart("^SOX");
+    byCode["SOX"] = { series: closesOf(soxRes), meta: metaOf(soxRes) };
+  } catch (e) {
+    byCode["SOX"] = { series: [], meta: null };
   }
 
   const rows = [];

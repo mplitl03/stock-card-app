@@ -2924,7 +2924,9 @@ def _widget_pair_arrays() -> dict:
     ym = [round(47000 * (1 + 0.004 * math.sin(i * 0.7)), 2) for i in range(n)]
     nq = [round(y * r, 2) for y, r in zip(ym, q)]
     sp = [round(y * r, 2) for y, r in zip(ym, s)]
-    return {"^GSPC": sp, "^NDX": nq, "^DJI": ym, "ES=F": sp, "NQ=F": nq, "YM=F": ym}
+    sox = [round(y * r, 2) for y, r in zip(nq, ratio(-0.010, 0.0009))]   # 반도/나스 — 눌림
+    return {"^GSPC": sp, "^NDX": nq, "^DJI": ym, "^SOX": sox,
+            "ES=F": sp, "NQ=F": nq, "YM=F": ym}
 
 
 def _widget_chart(closes: list, market_time: int, start: int = 1764000000) -> dict:
@@ -3057,29 +3059,28 @@ def test_widget_script_runs() -> None:
 
     # 오른쪽 패널 — 카드 3장(높이 35) + 한글 페어명
     cards = [n for n in med if n["kind"] == "stack" and n["bg"] == "#141C29"]
-    assert len(cards) == 3 and {c["h"] for c in cards} == {25}, cards
-    labels = ("S&P/나스", "나스/다우", "S&P/다우")
+    assert len(cards) == 4 and {c["h"] for c in cards} == {25}, cards
+    labels = ("S&P/나스", "나스/다우", "S&P/다우", "반도/나스")
     assert all(lb in t for lb in labels), t
     assert "ES/NQ" not in " ".join(t) and "NQ/YM" not in " ".join(t), "영문 티커 표기가 남았습니다"
 
     # 위젯이 직접 계산한 괴리율·RSI가 파이썬 기준식과 같은지
     pairs = {"S&P/나스": ("^GSPC", "^NDX"), "나스/다우": ("^NDX", "^DJI"),
-             "S&P/다우": ("^GSPC", "^DJI")}
+             "S&P/다우": ("^GSPC", "^DJI"), "반도/나스": ("^SOX", "^NDX")}
     expects = {lb: _pair_expected(arr[a], arr[b]) for lb, (a, b) in pairs.items()}
     for lb, (gap, rsi, state, _hot) in expects.items():
         gap_text = f"{gap:+.2f}%"
         assert gap_text in t, (lb, gap_text, [x for x in t if x.endswith("%")])
     rsi_texts = [x for x in t if x.replace(".", "").isdigit() and len(x) <= 5 and "." in x]
-    assert len(rsi_texts) == 3, rsi_texts
+    assert len(rsi_texts) == 4, rsi_texts
     for got, (gap, rsi, state, hot) in zip(rsi_texts, expects.values()):
         assert abs(float(got) - rsi) < 0.06, (got, rsi)
     states = [x for x in t if x in {"눌림", "과열", "중립"}]
     assert states == [v[2] for v in expects.values()], (states, expects)
-    assert [s for s in states] == ["눌림", "과열", "중립"], states
 
     # 상태 캡슐 색·알파(강조) — 눌림 블루·과열 레드·중립 그레이
     pair_caps = caps(med, 27, 17)
-    assert len(pair_caps) == 3, pair_caps
+    assert len(pair_caps) == 4, pair_caps
     wants = []
     for _gap, _rsi, state, hot in expects.values():
         wants.append(({"눌림": ("#3182F6", 0.36), "과열": ("#F04452", 0.36),
@@ -3098,13 +3099,13 @@ def test_widget_script_runs() -> None:
 
     # 본장 실시간 표시 + 현물 세 심볼만 조회
     assert any(x.startswith("● 실시간 ") for x in t), t
-    assert sorted(r.rsplit("/", 1)[-1].split("?")[0] for r in reqs) == ["^DJI", "^GSPC", "^NDX"], reqs
+    assert sorted(r.rsplit("/", 1)[-1].split("?")[0] for r in reqs) == ["^DJI", "^GSPC", "^NDX", "^SOX"], reqs
 
     # ── 장외(토요일)엔 선물 세 개 ──
     weekend = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
     fut_charts = {sym: _widget_chart(arr[sym], int(weekend.timestamp()) - 600) for sym in arr}
     med2, reqs2 = run("medium", fut_charts, now_ms=int(weekend.timestamp() * 1000))
-    assert sorted(r.rsplit("/", 1)[-1].split("?")[0] for r in reqs2) == ["ES=F", "NQ=F", "YM=F"], reqs2
+    assert sorted(r.rsplit("/", 1)[-1].split("?")[0] for r in reqs2) == ["ES=F", "NQ=F", "YM=F", "^SOX"], reqs2
     assert any(x.startswith("● 선물 ") for x in texts(med2)), texts(med2)
     # 장외에도 계산은 같다
     assert f"{expects['S&P/나스'][0]:+.2f}%" in texts(med2)
@@ -3112,7 +3113,7 @@ def test_widget_script_runs() -> None:
     # ── 본장인데 현물 시세가 낡으면 선물로 fallback ──
     stale = {sym: _widget_chart(arr[sym], int(now.timestamp()) - 3600) for sym in arr}
     med3, reqs3 = run("medium", stale, now_ms=now_ms)
-    assert len(reqs3) == 6, reqs3
+    assert len(reqs3) == 7, reqs3
     assert any("ES=F" in r for r in reqs3), reqs3
     assert any(x.startswith("● 선물 ") for x in texts(med3)), texts(med3)
 
