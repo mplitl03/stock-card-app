@@ -2752,9 +2752,9 @@ QUAD_CSS = """
 .q-verdict .tc-tf-pair { margin-top: .1rem; gap: .22rem; }
 .q-verdict .tc-tf-chip { font-size: .58rem; padding: .08rem .32rem; }
 [class*="st-key-quad_cell_"] .mm-hint { font-size: .6rem; margin: .04rem 0 0 0; }
-/* 판정 카드 칸 아래 여백 — 카드 2×2 상자는 높이를 늦게 잡아 마지막 줄 아래가 잘리고
-   아래 칸(시장 지도)이 그 위로 올라온다(2026-12-05: 화면을 꽉 채우며 드러남). 여백을 줘 카드가 온전히 보이게 한다. */
-.st-key-quad_cell_trend { padding-bottom: 1.25rem; }
+/* 판정 카드 칸의 아래 여백은 미디어 쿼리에서 0으로 지운다 — 카드 상자가 칸 높이를 정확히 채우므로
+   잘림 걱정이 없고, 여백을 두면 오른쪽 구분선이 왼쪽 중간선보다 위로 올라온다(2026-12-05 반반 정렬). */
+.st-key-quad_cell_trend { padding-bottom: 0; }
 /* 칸 제목 옆 선택 상자 — 좁은 칸에서도 글자가 넘치지 않게 낮게(높이 28px) */
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] { margin-bottom: 0; }
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] { min-height: 1.75rem; }
@@ -2801,21 +2801,43 @@ QUAD_CSS = """
   [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
     display: flex !important; flex-direction: column !important;
   }
-  /* 칸 상자 — 왼쪽 위·아래와 오른쪽 아래(지도)는 남는 높이를 나눠 갖고, 판정 카드는 자연 높이 */
+  /* 칸 상자 — 네 칸이 남는 높이를 절반씩 나눠 갖는다.
+     오른쪽도 위(판정 카드)/아래(시장 지도) 반반이라 가로 구분선이 왼쪽 차트 중간선과 같은 높이에 온다
+     (2026-12-05 사용자 결정: "아무래도 반반이 좋을 듯"). */
   [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_top),
   [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_bottom),
+  [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_trend),
   [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_map) {
     flex: 1 1 0 !important; min-height: 0 !important;
   }
-  [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_trend) {
-    flex: 0 0 auto !important;
-  }
   .st-key-quad_cell_top, .st-key-quad_cell_bottom,
-  .st-key-quad_cell_map {
+  .st-key-quad_cell_map, .st-key-quad_cell_trend {
     height: 100% !important; min-height: 0 !important;
   }
-  /* 판정 카드 칸은 자연 높이 — 카드가 잘리지 않게 높이를 잡지 않는다 */
-  .st-key-quad_cell_trend { height: auto !important; min-height: 0 !important; }
+  /* 판정 카드 칸 — 제목 줄은 제 높이, 2×2 카드 상자가 남는 높이(절반)를 그대로 채운다 */
+  .st-key-quad_cell_trend { padding-bottom: 0 !important; display: flex !important; flex-direction: column !important; }
+  .st-key-quad_cell_trend > [data-testid="stLayoutWrapper"] {
+    flex: 0 0 auto !important; min-height: 0 !important;
+  }
+  /* 카드 HTML까지의 사슬(stElementContainer > stMarkdown > div > stMarkdownContainer)에 높이를 물려준다 */
+  .st-key-quad_cell_trend [data-testid="stElementContainer"]:has(.q-tc-grid),
+  .st-key-quad_cell_trend [data-testid="stMarkdown"]:has(.q-tc-grid),
+  .st-key-quad_cell_trend [data-testid="stMarkdown"] > div:has(.q-tc-grid),
+  .st-key-quad_cell_trend [data-testid="stMarkdownContainer"]:has(.q-tc-grid) {
+    flex: 1 1 auto !important; height: 100% !important; min-height: 0 !important;
+    display: flex !important; flex-direction: column !important;
+  }
+  .st-key-quad_cell_trend [data-testid="stMarkdownContainer"]:has(.q-tc-grid) {
+    margin-bottom: 0 !important;
+  }
+  /* 카드 2×2가 절반 높이를 정확히 반씩 — 카드는 세로로 커지고 글자 크기는 그대로 */
+  .st-key-quad_cell_trend .q-tc-grid { flex: 1 1 auto; min-height: 0; height: 100%; grid-template-rows: 1fr 1fr; }
+  /* 카드 안 — 지수명·가격은 위, 판정은 가운데, 20·60선 기준은 아래쪽에 고르게 펼쳐
+     세로로 커진 카드 안에 빈 공간이 한쪽에 몰리지 않게 한다. */
+  .st-key-quad_cell_trend .q-tc {
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: .75rem .7rem .7rem .7rem;
+  }
   /* 왼쪽 칸: 제목·배지는 제 높이, 트레이딩뷰 iframe이 남는 높이 전부 (화면이 크면 캔들·RSI도 커진다) */
   .st-key-quad_cell_top [data-testid="stLayoutWrapper"]:has(> [data-testid="stElementContainer"] iframe),
   .st-key-quad_cell_bottom [data-testid="stLayoutWrapper"]:has(> [data-testid="stElementContainer"] iframe) {

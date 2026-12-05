@@ -3188,6 +3188,23 @@ def test_quad_mode_source_guard() -> None:
     ):
         assert token in src, f"4분할 코드에 '{token}' 없음"
 
+    # 4분할 오른쪽도 위/아래 반반 — 판정 카드 칸이 지도 칸과 같은 몫(1 1 0)을 받고,
+    # 카드 2×2가 그 절반 높이를 두 줄(1fr 1fr)로 정확히 나눠 채운다(2026-12-05 사용자 결정)
+    half = src[src.index("/* 칸 상자 — 네 칸이 남는 높이를 절반씩"):]
+    half = half[:half.index("/* 왼쪽 칸:")]
+    for token in (
+        ':has(> .st-key-quad_cell_top),', ':has(> .st-key-quad_cell_bottom),',
+        ':has(> .st-key-quad_cell_trend),', ':has(> .st-key-quad_cell_map)',
+        "flex: 1 1 0 !important",
+        ".st-key-quad_cell_map, .st-key-quad_cell_trend {\n    height: 100% !important",
+        ".st-key-quad_cell_trend .q-tc-grid { flex: 1 1 auto; min-height: 0; height: 100%; grid-template-rows: 1fr 1fr; }",
+        "justify-content: space-between;",
+    ):
+        assert token in half or token in src, f"오른쪽 반반 CSS에 '{token}' 없음"
+    # 판정 칸이 자연 높이(flex 0 0 auto)로 남거나, 지도 칸 위에 여백을 남기면 구분선이 어긋난다
+    assert "padding-bottom: 1.25rem" not in src, "판정 칸에 다시 여백이 생겨 구분선이 어긋납니다"
+    assert ':has(> .st-key-quad_cell_trend) {\n    flex: 0 0 auto' not in src, "판정 칸이 자연 높이로 남아 있습니다"
+
     # ?view=quad 일 때만, 탭을 그리기 전에 4분할 화면을 그리고 멈춘다
     gate = src.index("if quad_requested():")
     tabs = src.index("tab_card, tab_trend, tab_screener, tab_pair, tab_map = st.tabs(")
