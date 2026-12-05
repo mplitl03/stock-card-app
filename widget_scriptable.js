@@ -588,14 +588,14 @@ function medPairCard(holder, pr) {
 
   card.addSpacer(2);
 
-  const rsiCell = medCell(card, 19, MED_ROW_H - 4);
+  const rsiCell = medCell(card, 24, MED_ROW_H - 4);
   const rsi = rsiCell.addText(pr.rsi == null ? "—" : pr.rsi.toFixed(1));
   rsi.font = Font.mediumMonospacedSystemFont(8);
   rsi.textColor = new Color(C.sub);
   rsi.lineLimit = 1;
   rsi.leftAlignText();
 
-  const gapCell = medCell(card, 46, MED_ROW_H - 4);
+  const gapCell = medCell(card, 45, MED_ROW_H - 4);
   const gap = gapCell.addText(pr.gap == null ? "—" : fmtPct(pr.gap));
   gap.font = Font.boldMonospacedSystemFont(12.5);
   gap.textColor = new Color(
@@ -651,13 +651,13 @@ async function buildMedium(widget, data) {
   // ── 첫 줄: 제목 + 시각 ──
   const head = medRow(widget);
   const hLeft = medCell(head, MED_LEFT_W, 16);
-  const titleCell = medCell(hLeft, 90, 16);
+  const titleCell = medCell(hLeft, 78, 16);
   const title = titleCell.addText("지수 추세");
   title.font = Font.boldSystemFont(L.title);
   title.textColor = new Color(C.text);
   title.lineLimit = 1;
   title.leftAlignText();
-  const stampCell = medCell(hLeft, MED_LEFT_W - 90, 16);
+  const stampCell = medCell(hLeft, MED_LEFT_W - 78, 16);
   const stamp = stampCell.addText(data && data.updated_at ? data.updated_at : "--:--");
   stamp.font = Font.mediumMonospacedSystemFont(L.time);
   stamp.textColor = new Color(C.faint);
