@@ -2709,8 +2709,7 @@ QUAD_CSS = """
 .q-head .t { font-size: .95rem; font-weight: 800; color: #F3F7FD; white-space: nowrap; }
 .q-head .tag { font-size: .58rem; font-weight: 800; color: var(--gold); border: 1px solid #4A4023;
   background: rgba(231, 188, 85, .10); border-radius: 999px; padding: .04rem .4rem; }
-.st-key-quad_to_tabs button, .st-key-quad_refresh button,
-.st-key-quad_legend_btn_top button, .st-key-quad_legend_btn_bottom button {
+.st-key-quad_to_tabs button, .st-key-quad_refresh button {
   min-height: 1.75rem !important; height: 1.75rem !important;
   padding: 0 .45rem !important; font-size: .72rem !important; line-height: 1 !important;
 }
@@ -3048,23 +3047,16 @@ def _quad_live_cell(side: str, default_label: str) -> None:
     state_key = QUAD_LIVE_TOP_KEY if side == "top" else QUAD_LIVE_BOTTOM_KEY
     if state_key in st.session_state and st.session_state[state_key] not in TV_CHARTS:
         del st.session_state[state_key]
-    legend_key = f"quad_legend_{side}"
 
-    # 칸 앞의 노란 위·아래 배지는 없앴다(2026-12-05 사용자 요청 — 위아래로 놓여 있어
-    # 정보가 없고, 폰에서는 한 줄을 통째로 먹었다). 그만큼 선택창이 넓다.
-    pick_col, leg_col = st.columns([8.5, 1], vertical_alignment="center", gap="small")
-    with pick_col:
-        choice = st.selectbox(
-            "실시간 차트", list(TV_CHARTS), index=list(TV_CHARTS).index(default_label),
-            key=state_key, label_visibility="collapsed",
-            help="트레이딩뷰 실시간 15분봉 차트(20·60 이평선 + RSI 14)와 위 괴리율·RSI 배지입니다. "
-                 "위·아래 칸을 각각 다르게 고를 수 있습니다.")
-    with leg_col:
-        if st.button("🏷️", key=f"quad_legend_btn_{side}", help=CHART_LEGEND_HELP):
-            st.session_state[legend_key] = not bool(st.session_state.get(legend_key, False))
-            st.rerun()
-    _embed_live_chart(choice, cell=f"quad_{side}", compact=True,
-                      legend=bool(st.session_state.get(legend_key, False)))
+    # 칸 앞의 노란 위·아래 배지와 오른쪽 🏷️ 범례 버튼은 없앴다(2026-12-05 사용자 요청 —
+    # 4분할은 세로가 모자라 배지·버튼이 한 줄을 통째로 먹었다). 선택창 하나가 폭을 다 쓴다.
+    # 범례는 4번 탭에서만 켜고, 4분할 차트는 legend=False(범례 숨김)로 그린다.
+    choice = st.selectbox(
+        "실시간 차트", list(TV_CHARTS), index=list(TV_CHARTS).index(default_label),
+        key=state_key, label_visibility="collapsed",
+        help="트레이딩뷰 실시간 15분봉 차트(20·60 이평선 + RSI 14)와 위 괴리율·RSI 배지입니다. "
+             "위·아래 칸을 각각 다르게 고를 수 있습니다.")
+    _embed_live_chart(choice, cell=f"quad_{side}", compact=True, legend=False)
 
 
 QUAD_FITTER_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;background:transparent;}</style></head>

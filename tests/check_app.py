@@ -3190,8 +3190,9 @@ def test_quad_mode_source_guard() -> None:
         '_quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)',
         "list(TV_CHARTS), index=list(TV_CHARTS).index(default_label)",
         "cell=f\"quad_{side}\"",
-        # 왼쪽 칸 제목 줄은 선택창 + 범례 버튼 두 칸 — 노란 위·아래 배지 자리는 없앴다
-        "pick_col, leg_col = st.columns([8.5, 1], vertical_alignment=\"center\", gap=\"small\")",
+        # 왼쪽 칸 제목 줄은 선택창 하나가 폭을 다 쓴다 — 노란 위·아래 배지도, 🏷️ 버튼도 없다
+        'choice = st.selectbox(\n        "실시간 차트"',
+        "legend=False",
         # 화면 높이를 꽉 채우는 구조 — 두 열(왼쪽 차트 2, 오른쪽 판정+지도), 뷰포트 높이 미디어 쿼리
         "left_col, right_col = st.columns(QUAD_SPLIT_OPTIONS[split], gap=\"small\")",
         "@media (min-width: 700px) and (min-height: 480px)",
@@ -3211,6 +3212,14 @@ def test_quad_mode_source_guard() -> None:
     assert "QUAD_SIDE_BADGES" not in src, "위·아래 배지 상수(QUAD_SIDE_BADGES)가 남아 있습니다"
     assert ".q-tag" not in src, "위·아래 배지 CSS(.q-tag)가 남아 있습니다"
     assert 'class="q-tag"' not in src, "위·아래 배지 마크업이 남아 있습니다"
+
+    # 4분할 칸의 🏷️ 범례 버튼도 2026-12-05에 없앴다 — 범례 버튼은 4번 탭에만 둔다
+    quad_live = src[src.index("def _quad_live_cell"):src.index("QUAD_FITTER_HTML")]
+    assert "quad_legend" not in quad_live, "4분할 칸에 🏷️ 범례 버튼(quad_legend)이 남아 있습니다"
+    assert "st.columns" not in quad_live, "4분할 칸 제목 줄이 아직 두 칸으로 갈라져 있습니다"
+    assert "legend=False" in quad_live, "4분할 차트가 범례를 끄고 그려지지 않습니다"
+    assert 'CHART_LEGEND_BTN_KEY' in src and 'key=CHART_LEGEND_BTN_KEY' in src, \
+        "4번 탭의 🏷️ 범례 버튼까지 사라졌습니다"
 
     # 오른쪽 위는 얇은 카드 네 장이 가로 한 줄, 오른쪽 아래 지도가 남는 높이 전부를 갖는다
     # (2026-12-05 사용자 요청: "4개를 일렬로", 반반 지시를 대체)
@@ -3373,6 +3382,12 @@ def test_quad_view_renders() -> None:
         # 왼쪽 위·아래 두 칸 모두 트레이딩뷰 iframe(실시간 차트)이 그려진다 — 같은 화면에 둘
         embeds = _chart_iframes(at)
         assert len(embeds) == 2, f"실시간 차트 iframe {len(embeds)}개"
+        # 🏷️ 범례 버튼은 4분할에서 없앴다 — 버튼도 없고, 차트도 범례를 끄고 그려져야 한다
+        assert not [b for b in at.get("button") if "quad_legend" in (b.key or "")], \
+            "4분할 칸에 🏷️ 범례 버튼이 남아 있습니다"
+        for e in embeds:
+            assert '"hide_legend": true' in (e.proto.srcdoc or ""), \
+                "4분할 차트에 범례 숨김(hide_legend)이 빠졌습니다"
         # 칸 높이를 따라 플롯리를 다시 그리는 크기 맞춤 iframe은 차트가 아니다
         assert len(at.get("iframe")) == 3, f"iframe {len(at.get('iframe'))}개 — 맞춤용 1개가 더 있어야 합니다"
 
