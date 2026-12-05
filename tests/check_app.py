@@ -3069,16 +3069,16 @@ def test_widget_script_runs() -> None:
     for lb, (gap, rsi, state, _hot) in expects.items():
         gap_text = f"{gap:+.2f}%"
         assert gap_text in t, (lb, gap_text, [x for x in t if x.endswith("%")])
-    rsi_texts = [x for x in t if x.startswith("RSI ")]
+    rsi_texts = [x for x in t if x.replace(".", "").isdigit() and len(x) <= 5 and "." in x]
     assert len(rsi_texts) == 3, rsi_texts
     for got, (gap, rsi, state, hot) in zip(rsi_texts, expects.values()):
-        assert abs(float(got.split()[1]) - rsi) < 0.06, (got, rsi)
+        assert abs(float(got) - rsi) < 0.06, (got, rsi)
     states = [x for x in t if x in {"눌림", "과열", "중립"}]
     assert states == [v[2] for v in expects.values()], (states, expects)
     assert [s for s in states] == ["눌림", "과열", "중립"], states
 
     # 상태 캡슐 색·알파(강조) — 눌림 블루·과열 레드·중립 그레이
-    pair_caps = caps(med, 29, 17)
+    pair_caps = caps(med, 27, 17)
     assert len(pair_caps) == 3, pair_caps
     wants = []
     for _gap, _rsi, state, hot in expects.values():
@@ -3093,8 +3093,8 @@ def test_widget_script_runs() -> None:
     gap_nodes = [n for n in med if n["kind"] == "text" and n["text"].endswith("%")]
     assert {n["f"] for n in gap_nodes} == {14}, {n["f"] for n in gap_nodes}
     name_nodes = [n for n in med if n["kind"] == "text" and n["text"] in labels]
-    assert {n["f"] for n in name_nodes} == {12}, name_nodes
-    assert {n["f"] for n in med if n["kind"] == "text" and n["text"] == "눌림"} == {9}
+    assert {n["f"] for n in name_nodes} == {11.5}, name_nodes
+    assert {n["f"] for n in med if n["kind"] == "text" and n["text"] == "눌림"} == {8.5}
 
     # 본장 실시간 표시 + 현물 세 심볼만 조회
     assert any(x.startswith("● 실시간 ") for x in t), t

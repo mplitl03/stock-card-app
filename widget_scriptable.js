@@ -105,7 +105,7 @@ function layoutFor(family) {
 const MED_LEFT = {
   title: 13, time: 8.5,
   headFont: 9.5, headH: 11, headGapBefore: 5, headGapAfter: 3,
-  rowH: 24, rowGap: 1.5, name: 11.5, nameW: 38,
+  rowH: 25, rowGap: 1.5, name: 11.5, nameW: 38,
   cellW: 25, cellGap: 1.5, badgeW: 25, badgeH: 17, badgeFont: 9, badgeRadius: 5,
 };
 
@@ -551,18 +551,18 @@ function medPairCard(holder, pr, L) {
   card.borderWidth = 0.5;
   card.borderColor = new Color(C.divider, 0.9);
   card.centerAlignContent();
+  card.spacing = 0;
   card.setPadding(0, 7, 0, 7);
 
-  const leftCol = card.addStack();
-  leftCol.layoutVertically();
-  leftCol.size = new Size(54, 0);
-
-  const name = leftCol.addText(pr.label);
-  name.font = Font.semiboldSystemFont(12);
+  const name = card.addText(pr.label);
+  name.font = Font.semiboldSystemFont(11.5);
   name.textColor = new Color(C.text);
   name.lineLimit = 1;
+  name.minimumScaleFactor = 0.8;
 
-  const rsi = leftCol.addText(pr.rsi == null ? "RSI —" : "RSI " + pr.rsi.toFixed(1));
+  card.addSpacer(4);
+
+  const rsi = card.addText(pr.rsi == null ? "—" : pr.rsi.toFixed(1));
   rsi.font = Font.mediumMonospacedSystemFont(8.5);
   rsi.textColor = new Color(C.sub);
   rsi.lineLimit = 1;
@@ -583,7 +583,7 @@ function medPairCard(holder, pr, L) {
 
   const tk = PAIR_TONE[pr.state] || PAIR_TONE["중립"];
   const badge = card.addStack();
-  badge.size = new Size(29, 17);
+  badge.size = new Size(27, 17);
   badge.cornerRadius = 5;
   badge.backgroundColor = new Color(tk.bg, pr.hot ? tk.hot : tk.a);
   badge.borderWidth = 0.5;
@@ -591,7 +591,7 @@ function medPairCard(holder, pr, L) {
   badge.centerAlignContent();
   badge.addSpacer();
   const label = badge.addText(pr.state || "—");
-  label.font = Font.semiboldSystemFont(9);
+  label.font = Font.semiboldSystemFont(8.5);
   label.textColor = new Color(pr.state ? tk.fg : C.none);
   label.lineLimit = 1;
   label.minimumScaleFactor = 0.8;
