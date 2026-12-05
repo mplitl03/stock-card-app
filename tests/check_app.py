@@ -3136,6 +3136,15 @@ def test_widget_script_runs() -> None:
     assert "w.presentMedium()" in src and "presentSmall" not in src, "Scriptable 미리보기는 medium"
 
 
+def _chart_iframes(at) -> list:
+    """4분할 화면의 트레이딩뷰 임베드만 골라낸다.
+
+    칸마다 iframe이 하나씩 있고, 화면 높이에 맞춰 플롯리를 다시 그리는
+    크기 맞춤 iframe(_quad_frame_fitter)도 하나 있어 st.iframe 개수만으로는 못 센다.
+    """
+    return [e for e in at.get("iframe") if "tradingview-widget-container" in (e.proto.srcdoc or "")]
+
+
 def test_quad_mode_source_guard() -> None:
     """🧩 4분할 — ?view=quad 게이트, 네 칸 선택(실시간 차트·추세·지도), 탭 렌더 재사용(복제 없음)."""
     src = (ROOT / "app.py").read_text()
@@ -3164,10 +3173,18 @@ def test_quad_mode_source_guard() -> None:
         'key=QUAD_MARKET_KEY', 'key=QUAD_METRIC_KEY',
         "render_market_body(map_snap, metric, kst_hm(), compact=True)",
         # 왼쪽 두 칸은 4번 탭의 실시간 차트를 그대로 쓴다(같은 TV_CHARTS 9가지·같은 배지)
-        '_quad_live_cell("top", QUAD_LIVE_TOP_DEFAULT)',
+        "_quad_live_cell(\"top\", QUAD_LIVE_TOP_DEFAULT)",
         '_quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)',
         "list(TV_CHARTS), index=list(TV_CHARTS).index(default_label)",
         "cell=f\"quad_{side}\"",
+        # 화면 높이를 꽉 채우는 구조 — 두 열(왼쪽 차트 2, 오른쪽 판정+지도), 뷰포트 높이 미디어 쿼리
+        "left_col, right_col = st.columns(2, gap=\"small\")",
+        "@media (min-width: 700px) and (min-height: 480px)",
+        "height: 100dvh !important",
+        ".st-key-quad_cell_map .js-plotly-plot",
+        "def _quad_frame_fitter()",
+        "QUAD_FITTER_HTML",
+        "_quad_frame_fitter()",
     ):
         assert token in src, f"4분할 코드에 '{token}' 없음"
 
@@ -3242,20 +3259,22 @@ def test_quad_view_renders() -> None:
         assert len(re.findall(r'<div class="q-tc ', body)) == 4, "4대 지수 카드가 4개가 아닙니다"
 
         # 왼쪽 위·아래 두 칸 모두 트레이딩뷰 iframe(실시간 차트)이 그려진다 — 같은 화면에 둘
-        embeds = at.get("iframe")
+        embeds = _chart_iframes(at)
         assert len(embeds) == 2, f"실시간 차트 iframe {len(embeds)}개"
+        # 칸 높이를 따라 플롯리를 다시 그리는 크기 맞춤 iframe은 차트가 아니다
+        assert len(at.get("iframe")) == 3, f"iframe {len(at.get('iframe'))}개 — 맞춤용 1개가 더 있어야 합니다"
 
         # 선택을 바꾸면 그 칸만 바뀐다(위지 아래가 바뀌어도 서로 영향 없음)
         at.selectbox(key="quad_live_bottom").set_value("다우 단독 (MYM)").run()
         _no_exception(at)
         assert at.selectbox(key="quad_live_bottom").value == "다우 단독 (MYM)"
         assert at.selectbox(key="quad_live_top").value == "S&P500 ↔ 나스닥100 (ES/NQ)"
-        assert len(at.get("iframe")) == 2, "실시간 차트 두 칸이 그려지지 않았습니다"
+        assert len(_chart_iframes(at)) == 2, "실시간 차트 두 칸이 그려지지 않았습니다"
 
         # 두 칸 같은 심볼을 골라도 키 충돌 없이 두 위젯이 남는다
         at.selectbox(key="quad_live_bottom").set_value("S&P500 ↔ 나스닥100 (ES/NQ)").run()
         _no_exception(at)
-        assert len(at.get("iframe")) == 2, "같은 심볼 두 칸이 그려지지 않았습니다"
+        assert len(_chart_iframes(at)) == 2, "같은 심볼 두 칸이 그려지지 않았습니다"
 
         # 주기를 바꾸면 4대 지수 카드가 그 주기로 다시 판정된다
         at.selectbox(key="quad_trend_tf").set_value("주봉").run()

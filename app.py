@@ -2752,12 +2752,100 @@ QUAD_CSS = """
 .q-verdict .tc-tf-pair { margin-top: .1rem; gap: .22rem; }
 .q-verdict .tc-tf-chip { font-size: .58rem; padding: .08rem .32rem; }
 [class*="st-key-quad_cell_"] .mm-hint { font-size: .6rem; margin: .04rem 0 0 0; }
+/* 판정 카드 칸 아래 여백 — 카드 2×2 상자는 높이를 늦게 잡아 마지막 줄 아래가 잘리고
+   아래 칸(시장 지도)이 그 위로 올라온다(2026-12-05: 화면을 꽉 채우며 드러남). 여백을 줘 카드가 온전히 보이게 한다. */
+.st-key-quad_cell_trend { padding-bottom: 1.25rem; }
 /* 칸 제목 옆 선택 상자 — 좁은 칸에서도 글자가 넘치지 않게 낮게(높이 28px) */
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] { margin-bottom: 0; }
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] { min-height: 1.75rem; }
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] * { font-size: .68rem !important; }
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] > div { min-height: 1.75rem; padding-top: 0; padding-bottom: 0; }
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] svg { width: .85rem; height: .85rem; }
+
+/* ────────────────────────────────────────────────────────────────────────
+   화면 꽉 채우기 (태블릿·데스크톱) — 2026-12-05
+   4분할 전체를 뷰포트 높이(100dvh)에 묶고, 네 칸이 남는 세로 공간을 나눠 갖는다.
+   · 왼쪽 두 칸(실시간 차트)은 절반씩 — iframe이 자기 칸의 남는 높이를 그대로 쓴다
+   · 오른쪽 위(판정 카드)는 자연 높이, 오른쪽 아래(히트맵)가 남는 높이 전부
+   창 크기가 달라도(가로·세로 태블릿, 데스크톱) 아래 빈 공간이 생기지 않는다.
+   폰처럼 좁은 화면은 이 묶음을 풀고 지금처럼 스크롤한다(칸이 너무 작아진다).
+   ──────────────────────────────────────────────────────────────────────── */
+@media (min-width: 700px) and (min-height: 480px) {
+  html, body, [data-testid="stApp"], [data-testid="stAppViewContainer"] {
+    height: 100vh !important; height: 100dvh !important;
+    max-height: 100dvh !important; overflow: hidden !important;
+  }
+  [data-testid="stMain"], [data-testid="stMainBlockContainer"] {
+    height: 100vh !important; height: 100dvh !important; min-height: 0 !important;
+  }
+  [data-testid="stMainBlockContainer"] {
+    display: flex !important; flex-direction: column !important; box-sizing: border-box !important;
+  }
+  /* 최상위 세로 블록(머리 줄 + 칸 한 줄)이 남는 높이 전부 */
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {
+    flex: 1 1 auto !important; min-height: 0 !important; height: 100% !important;
+    display: flex !important; flex-direction: column !important;
+  }
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] {
+    flex: 0 0 auto !important; min-height: 0 !important;
+  }
+  /* 네 칸을 담은 두 열 한 줄 = 남는 높이 전부 (머리 줄은 제 높이만) */
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]:has(> [data-testid="stHorizontalBlock"]):not(:has(.q-head)) {
+    flex: 1 1 0 !important; min-height: 0 !important;
+  }
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+    height: 100% !important; min-height: 0 !important;
+  }
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+    display: flex !important; flex-direction: column !important;
+  }
+  /* 칸 상자 — 왼쪽 위·아래와 오른쪽 아래(지도)는 남는 높이를 나눠 갖고, 판정 카드는 자연 높이 */
+  [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_top),
+  [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_bottom),
+  [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_map) {
+    flex: 1 1 0 !important; min-height: 0 !important;
+  }
+  [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_trend) {
+    flex: 0 0 auto !important;
+  }
+  .st-key-quad_cell_top, .st-key-quad_cell_bottom,
+  .st-key-quad_cell_map {
+    height: 100% !important; min-height: 0 !important;
+  }
+  /* 판정 카드 칸은 자연 높이 — 카드가 잘리지 않게 높이를 잡지 않는다 */
+  .st-key-quad_cell_trend { height: auto !important; min-height: 0 !important; }
+  /* 왼쪽 칸: 제목·배지는 제 높이, 트레이딩뷰 iframe이 남는 높이 전부 (화면이 크면 캔들·RSI도 커진다) */
+  .st-key-quad_cell_top [data-testid="stLayoutWrapper"]:has(> [data-testid="stElementContainer"] iframe),
+  .st-key-quad_cell_bottom [data-testid="stLayoutWrapper"]:has(> [data-testid="stElementContainer"] iframe) {
+    flex: 1 1 0 !important; min-height: 0 !important;
+  }
+  .st-key-quad_cell_top [data-testid="stElementContainer"]:has(> iframe),
+  .st-key-quad_cell_bottom [data-testid="stElementContainer"]:has(> iframe) {
+    flex: 1 1 0 !important; height: 100% !important; min-height: 0 !important;
+  }
+  .st-key-quad_cell_top iframe, .st-key-quad_cell_bottom iframe {
+    height: 100% !important; min-height: 0 !important; display: block !important;
+  }
+  /* 오른쪽 아래: 히트맵 그림이 남는 높이 전부 */
+  .st-key-quad_cell_map [data-testid="stLayoutWrapper"]:has(.js-plotly-plot) {
+    flex: 1 1 0 !important; min-height: 0 !important;
+  }
+  .st-key-quad_cell_map [data-testid="stElementContainer"]:has(.js-plotly-plot) {
+    flex: 1 1 0 !important; height: 100% !important; min-height: 0 !important;
+  }
+  .st-key-quad_cell_map [data-testid="stFullScreenFrame"],
+  .st-key-quad_cell_map [data-testid="stPlotlyChart"],
+  .st-key-quad_cell_map .js-plotly-plot {
+    flex: 1 1 0 !important; height: 100% !important; min-height: 0 !important;
+  }
+  /* 크기 맞춤용 iframe은 자리를 차지하지 않는다 */
+  .st-key-quad_fit, .st-key-quad_fit > [data-testid="stVerticalBlock"] {
+    height: 0 !important; min-height: 0 !important; overflow: hidden !important;
+  }
+  .st-key-quad_fit iframe { height: 0 !important; border: none !important; }
+}
 </style>
 """
 
@@ -2909,10 +2997,61 @@ def _quad_live_cell(side: str, default_label: str) -> None:
                       legend=bool(st.session_state.get(legend_key, False)))
 
 
+QUAD_FITTER_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;background:transparent;}</style></head>
+<body>
+<script>
+(function () {
+  /* 칸 높이에 맞춰 다시 그리기 — 부모(Streamlit 앱) 창에 resize를 보내면
+     플롯리 차트가 자기 상자 크기로 다시 맞춰진다(같은 출처 iframe).
+     칸 크기나 그림 크기가 바뀐 뒤에만 보내므로 되돌이(무한 루프)가 없다. */
+  var P = window.parent;
+  var last = "";
+  function signed() {
+    try {
+      var d = P.document, out = [];
+      d.querySelectorAll(".js-plotly-plot").forEach(function (g) {
+        var r = g.getBoundingClientRect();
+        var s = g.querySelector("svg.main-svg");
+        out.push("p" + Math.round(r.width) + "x" + Math.round(r.height) + "/" +
+          (s ? Math.round(s.getBoundingClientRect().height) : 0));
+      });
+      d.querySelectorAll("iframe").forEach(function (f) {
+        var r = f.getBoundingClientRect();
+        out.push("f" + Math.round(r.width) + "x" + Math.round(r.height));
+      });
+      return out.join("|");
+    } catch (e) { return ""; }
+  }
+  function fit() {
+    var s = signed();
+    if (!s || s === last) return;
+    last = s;
+    try { P.dispatchEvent(new Event("resize")); } catch (e) {}
+  }
+  setTimeout(fit, 400);          // 첫 그림이 뜬 뒤 한 번
+  setInterval(fit, 1200);        // 화면 회전·칸 크기 변화·다시 그리기에 맞춰
+})();
+</script>
+</body></html>"""
+
+
+def _quad_frame_fitter() -> None:
+    """4분할 높이 맞춤용 구이프레임 — 칸 높이가 바뀌면 플롯리 그림을 다시 맞춘다.
+
+    Streamlit의 플롯리 차트는 그림 안에 높이를 박아 두어(compact 지도 322px),
+    2×2 칸이 화면 높이를 따라 커져도 그림은 그 높이에 머물러 아래가 빈다.
+    이 iframe(높이 0)이 부모 창에 resize를 보내면 플롯리가 제 상자에 맞춰 다시
+    그려진다. 트레이딩뷰 iframe은 제 문서가 height:100%라 자체로 따라온다.
+    """
+    with st.container(key="quad_fit"):
+        _embed_html(QUAD_FITTER_HTML, 1)
+
+
 def render_quad_view() -> None:
-    """?view=quad — 2×2: 왼쪽 위·아래(페어/단독) · 오른쪽 위 추세 차트 · 오른쪽 아래 시장 지도.
+    """?view=quad — 네 칸: 왼쪽 위·아래(실시간 차트 2) · 오른쪽 위(판정 카드) · 오른쪽 아래(시장 지도).
 
     네 칸 모두 제목 줄의 selectbox로 내용을 바꾼다 — 선택은 session_state에 남는다.
+    칸은 화면 높이(100dvh)를 따라 커진다(QUAD_CSS의 미디어 쿼리 참고).
     """
     md(QUAD_CSS)
 
@@ -2930,11 +3069,16 @@ def render_quad_view() -> None:
                      help="네 칸의 배지·시세·차트를 지금 값으로 다시 불러옵니다."):
             refresh_quad()
 
-    top_left, top_right = st.columns(2, gap="small")
-    with top_left:
+    # 두 열로 한 줄 — 왼쪽 열에 실시간 차트 두 칸, 오른쪽 열에 판정 카드·시장 지도.
+    #   열 하나로 두어야 오른쪽에서 판정 카드는 자연 높이를 갖고 히트맵이 남는 높이를
+    #   전부 차지한다(화면 꽉 채우기는 QUAD_CSS의 미디어 쿼리가 맡는다).
+    left_col, right_col = st.columns(2, gap="small")
+    with left_col:
         with st.container(key="quad_cell_top"):
             _quad_live_cell("top", QUAD_LIVE_TOP_DEFAULT)
-    with top_right:
+        with st.container(key="quad_cell_bottom"):
+            _quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)
+    with right_col:
         with st.container(key="quad_cell_trend"):
             # 제목과 주기 선택을 한 줄에 — 아래는 4대 지수 2×2 판정 카드
             cap_col, tf_col = st.columns([1.55, 0.95], vertical_alignment="center", gap="small")
@@ -2953,11 +3097,6 @@ def render_quad_view() -> None:
             except Exception as exc:  # noqa: BLE001
                 st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
 
-    bottom_left, bottom_right = st.columns(2, gap="small")
-    with bottom_left:
-        with st.container(key="quad_cell_bottom"):
-            _quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)
-    with bottom_right:
         with st.container(key="quad_cell_map"):
             # 제목(기준일·시각 포함)을 먼저 그리려고, 선택값은 세션에서 읽어 지도를 먼저 불러온다
             default_market = next((name for name, code in QUAD_MARKET_OPTIONS.items()
@@ -2996,6 +3135,10 @@ def render_quad_view() -> None:
                 st.error(map_error)
             else:
                 render_market_body(map_snap, metric, kst_hm(), compact=True)
+
+    # 히트맵(플롯리)은 Streamlit이 높이를 그림에 박아 두므로, 칸 높이가 바뀐 뒤 한 번
+    # resize를 보내 다시 맞춘다 — 이 iframe은 높이 0으로 자리를 차지하지 않는다.
+    _quad_frame_fitter()
 
 
 # --------------------------------------------------------------------------
