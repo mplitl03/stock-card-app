@@ -763,72 +763,6 @@ def _color_range(values: Sequence[float], metric: str) -> float:
     return max(floor, min(peak, cap))
 
 
-def _has_hangul(text: str) -> bool:
-    return any("가" <= ch <= "힣" for ch in text)
-
-
-def _text_px(text: str, font: float = HEAT_FONT) -> float:
-    """글자 폭 어림치(px). 한글은 글자당 font, 라틴·숫자는 그 0.62배로 본다."""
-    total = 0.0
-    for ch in text:
-        if "가" <= ch <= "힣":
-            total += font
-        elif ch == " ":
-            total += font * 0.32
-        else:
-            total += font * 0.62
-    return total
-
-
-def _split_label(label: str) -> str:
-    """두 줄로 나눌 자리를 고른다 — 한글/라틴 경계를 우선하고, 되도록 가운데 가까이."""
-    n = len(label)
-    mid = n / 2.0
-    best_i, best_score = None, -1e9
-    for i in range(2, n - 1):
-        head, tail = label[:i], label[i:]
-        boundary = _has_hangul(head) != _has_hangul(tail)
-        score = (3.0 if boundary else 0.0)
-        if boundary and _has_hangul(head[-1]):
-            score += 1.0
-        if head.isascii() and not tail.isascii():
-            score += 1.0                      # POSCO / 홀딩 처럼 라틴 뒤에 한글
-        if head[-1].isascii() and tail[0].isascii() and head[-1].isalnum() and tail[0].isalnum():
-            score -= 2.0                      # 라틴 단어를 중간에서 자르지 않는다
-        if _has_hangul(head) and not any(ch.isascii() and ch.isalnum() for ch in head):
-            score += 0.6                      # 앞줄이 한글로만 이루어짐
-        if 2 <= len(head) <= 6 and 2 <= len(tail) <= 6:
-            score += 0.5
-        score -= abs(i - mid) * 0.35
-        if score > best_score:
-            best_i, best_score = i, score
-    cut = best_i or max(2, min(n - 2, round(mid)))
-    return f"{label[:cut]}<br>{label[cut:]}"
-
-
-def _fit_tile_text(label: str, value_text: str, area: float) -> Tuple[str, str]:
-    """칸 넓이 추정치로 (이름, 등락률) 글자를 정한다. 작은 칸은 글자를 비운다.
-
-    트리맵 칸은 가로로 길기도 하고 세로로 길기도 해서, 넓이의 제곱근에 0.68을 곱한
-    값을 '가늘게 놓였을 때의 폭'으로 본다. 글자가 칸 밖으로 나가는 것보다 비우는 편이 낫다.
-    """
-    if area < 1500:
-        return ("", "")
-    width = math.sqrt(max(area, 1.0))
-    narrow = width * 0.68          # 가늘게 놓였을 때를 가정한 폭
-    tall = width * 1.35
-    if _text_px(label) <= narrow - 6:
-        name = label
-    elif _has_hangul(label) and area >= 2600 and _text_px(label) <= (narrow - 6) * 2.1:
-        name = _split_label(label)
-    else:
-        return ("", "")
-    lines = 2 if "<br>" in name else 1
-    need_h = lines * HEAT_FONT * 1.5 + HEAT_FONT * 1.7
-    show_value = (area >= 2600 and tall >= need_h and _text_px(value_text) <= narrow - 4)
-    return (name, value_text if show_value else "")
-
-
 def _srgb(hex_color: str) -> Tuple[float, float, float]:
     h = hex_color.lstrip("#")
     return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))  # type: ignore[return-value]
@@ -888,16 +822,15 @@ def build_heatmap_figure(snap: MarketSnapshot, metric: str = METRIC_TODAY,
                          assume_width: Optional[int] = None) -> go.Figure:
     """섹터 > 종목 2단 트리맵. 크기=압축 시총, 색=지표 등락률(중립=다크그레이).
 
-    assume_width: 글자가 칸에 들어가는지 판단할 때 쓰는 화면 폭(모바일 390 기준).
-                  Streamlit처럼 폭을 모를 때 라벨을 칸 밖으로 내보내지 않으려고 쓴다.
+    이름·등락률은 칸 크기와 상관없이 늘 넘긴다. 칸이 작으면 플롯리 트리맵이 글자를 칸에
+    맞춰 줄이거나 감추므로, 서버에서 넓이를 어림해 이름을 지우지 않는다(4분할처럼 실제
+    렌더 크기가 추정과 달라지면 큰 칸의 이름까지 비어 버렸다).
+    assume_width: 예전에 글자 폭을 가늠할 때 쓰던 값 — 이제는 쓰지 않는다(호출부 호환용).
     """
     metric = metric if metric in METRIC_LABELS else METRIC_TODAY
     values = [q.value(metric) for q in snap.quotes if q.ok] or [0.0]
     bound = _color_range(values, metric)
     root_fill = background if background.startswith("#") else "#0A0E15"
-    view_w = assume_width or width or 390
-    plot_area = max(1.0, view_w * (height - 40) * 0.84)
-    total_size = sum(_squash(q.weight) for q in snap.quotes if q.ok) or 1.0
 
     labels: List[str] = []
     parents: List[str] = []
@@ -924,14 +857,12 @@ def build_heatmap_figure(snap: MarketSnapshot, metric: str = METRIC_TODAY,
         for q in members:
             value = q.value(metric)
             size = _squash(q.weight)
-            area = plot_area * (size / total_size)
-            name, pct = _fit_tile_text(q.label, _fmt_pct(value), area)
-            labels.append(name)
+            labels.append(q.label)
             parents.append(sec_id)
             ids.append(f"q:{sec.name}:{q.code}")
             sizes.append(size)
             colors.append(value)
-            texts.append(pct)
+            texts.append(_fmt_pct(value))
             hover.append(_heat_hover(q.name, sec.name, q, value, metric))
 
     fig = go.Figure(go.Treemap(

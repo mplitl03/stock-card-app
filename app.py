@@ -206,6 +206,9 @@ QUAD_METRIC = "today"
 QUAD_MAP_HEIGHT = 322              # 오른쪽 아래 히트맵 — 추세 칸이 카드만 남아 키웠다
 QUAD_MAP_ASSUME_WIDTH = 620             # 히트맵이 글자 폭을 가늠할 때 쓰는 칸 폭(px)
 QUAD_MAP_SHOW_RS = False                 # 오른쪽 아래에 RS 지도까지 겹쳐 볼지(세로가 길어진다)
+# 히트맵 바탕 — 그림 배경을 투명으로 두면 브라우저의 '웹사이트 강제 어둡게'(삼성 인터넷 등)가
+# 그 자리를 밝게 칠해 타일이 뿌옇게(파스텔) 보인다. 앱 테마색으로 못박아 그 여지를 없앤다.
+HEATMAP_BG = "#0A0E15"
 
 CSS = """
 <style>
@@ -229,6 +232,8 @@ CSS = """
   --flat: #8C98AC;
   --radius: 14px;
   --shadow: 0 1px 0 rgba(255,255,255,.02), 0 10px 26px rgba(0,0,0,.34);
+  /* 이 화면은 이미 어두운 테마 — 브라우저의 '웹사이트 강제 어둡게'가 색을 다시 뒤집지 않게 */
+  color-scheme: dark;
 }
 
 /* ---- 기본 바탕 ---- */
@@ -2623,6 +2628,7 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
             snap, metric,
             height=QUAD_MAP_HEIGHT if compact else 560,
             assume_width=(assume_width or QUAD_MAP_ASSUME_WIDTH) if compact else None,
+            background=HEATMAP_BG,   # 투명 금지 — 브라우저 강제 다크가 밝게 칠하는 자리
         )
         _mm_plot(heat, "quad_mm_heat" if compact else "mm_heat")
     except Exception as exc:  # noqa: BLE001
@@ -2673,6 +2679,13 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
 # --------------------------------------------------------------------------
 QUAD_CSS = """
 <style>
+/* 이 화면은 이미 어두운 테마 — 삼성 인터넷 같은 브라우저의 '웹사이트 강제 어둡게'가
+   페이지를 밝은 문서로 보고 색을 뒤집지 않도록 어두운 스킴임을 먼저 알린다. */
+:root { color-scheme: dark; }
+/* 히트맵은 그림 안에서도 바탕을 칠하지만, 다시 그려지는 사이에도 밝은 자리가 비치지 않게 상자에도 같은 색 */
+.st-key-quad_cell_map [data-testid="stPlotlyChart"],
+.st-key-quad_cell_map .js-plotly-plot,
+.st-key-quad_cell_map .js-plotly-plot .plot-container { background: #0A0E15 !important; }
 /* 4분할은 화면 폭·높이를 꽉 쓴다 — 1280×720 한 화면에 네 칸이 스크롤 없이 들어오게 압축 */
 [data-testid="stMainBlockContainer"], .block-container {
   max-width: 100% !important;

@@ -1374,6 +1374,9 @@ def test_market_map_module() -> None:
             sector_nodes = [p for p in trace.parents if p == ""]
             assert len(sector_nodes) == len(snap.sectors)
             assert len(trace.labels) == len(snap.sectors) + snap.ok_count
+            # 이름은 넓이 추정으로 지우지 않는다 — 4분할 큰 칸에서 이름이 비던 회귀 방지
+            assert all(str(label).strip() for label in trace.labels), "이름이 빈 칸이 있습니다"
+            assert all(str(text).strip() for text in trace.text), "등락률이 빈 칸이 있습니다"
             assert trace.branchvalues == "total"
             bars = [t for t in fig.data if getattr(t.marker, "showscale", False)]
             assert len(bars) == 1, "색 범례 트레이스가 하나여야 합니다"
@@ -1450,6 +1453,11 @@ def test_market_map_tab() -> None:
     specs = [json.loads(c.proto.spec) for c in charts]
     kinds = {spec["data"][0]["type"] for spec in specs}
     assert kinds == {"treemap", "scatter"}, kinds
+    # 히트맵 바탕은 투명이 아니라 앱 테마색으로 못박는다(브라우저 강제 다크가 밝게 칠하던 자리)
+    heat_spec = next(spec for spec in specs if spec["data"][0]["type"] == "treemap")
+    assert heat_spec["layout"]["paper_bgcolor"] == "#0A0E15", heat_spec["layout"]["paper_bgcolor"]
+    assert heat_spec["layout"]["plot_bgcolor"] == "#0A0E15"
+    assert heat_spec["data"][0]["root"]["color"] == "#0A0E15"
 
     # 기준을 3개월로 바꾸면 다시 조회하지 않고 차트가 갈아입는다
     snap_before = at.session_state["mm_state"]["snap"]
@@ -3188,6 +3196,10 @@ def test_quad_mode_source_guard() -> None:
         "height: 100dvh !important",
         ".st-key-quad_cell_map .js-plotly-plot",
         "def _quad_frame_fitter()",
+        # 지도 배경은 투명이 아니라 앱 테마색 — 삼성 인터넷 자동 다크가 밝게 칠하는 자리
+        'HEATMAP_BG = "#0A0E15"',
+        "background=HEATMAP_BG",
+        ":root { color-scheme: dark; }",
         "QUAD_FITTER_HTML",
         "_quad_frame_fitter()",
     ):
