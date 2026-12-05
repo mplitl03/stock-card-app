@@ -532,7 +532,8 @@ function medRow(widget, h) {
   const row = widget.addStack();
   row.centerAlignContent();
   row.spacing = 0;
-  row.size = new Size(0, h);
+  // 폭은 위젯에 맡긴다(0으로 고정하면 기기에서 내용 폭으로 줄어드는 경우가 있다)
+  row.size = new Size(0, 0);
   return row;
 }
 
