@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import streamlit as st
@@ -177,34 +178,30 @@ CHART_LEGEND_HELP = ("차트 왼쪽 위에 지표 이름과 지금 값(MA 20 · 
 # --------------------------------------------------------------------------
 # 🧩 4분할(태블릿 가로) 모드 — 주소 끝에 ?view=quad 로 연다
 # --------------------------------------------------------------------------
-# 왼쪽 두 칸은 화면에서 페어·단독을 그때그때 고른다(선택은 session_state에 남는다).
-# 기본값만 여기서 정하고, 칸마다 같은 네 가지를 고를 수 있다.
+# 왼쪽 두 칸은 실시간 차트(트레이딩뷰 15분봉 + 괴리율·RSI 배지)를 그때그때 고른다.
 QUAD_VIEW_VALUE = "quad"
-QUAD_TOP_KEY = "quad_pair_top"          # 왼쪽 위 칸 선택 키
-QUAD_BOTTOM_KEY = "quad_pair_bottom"    # 왼쪽 아래 칸 선택 키
-QUAD_SINGLE = "SINGLE"                  # 페어가 아니라 한 지수만 보는 칸
-QUAD_CELL_OPTIONS: dict[str, str] = {   # 화면에 뜨는 이름 -> 페어 스프레드 이름(또는 단독)
-    "S&P/나스닥(ES/NQ)": "ES/NQ",
-    "나스닥/다우(NQ/YM)": "NQ/YM",
-    "S&P/다우(ES/YM)": "ES/YM",
-    "S&P500 단독": QUAD_SINGLE,
-}
-QUAD_TOP_DEFAULT = "S&P/나스닥(ES/NQ)"    # 왼쪽 위 기본
-QUAD_BOTTOM_DEFAULT = "S&P500 단독"       # 왼쪽 아래 기본
-QUAD_SINGLE_SYMBOL = "S&P500"            # 단독 칸이 보여 주는 지수(추세 차트와 같은 이름·티커)
-# 오른쪽 위 추세 차트 · 오른쪽 아래 시장 지도 기본값
-QUAD_TREND_SYMBOL = "S&P500"
+QUAD_LIVE_TOP_KEY = "quad_live_top"      # 왼쪽 위 실시간 차트 선택 키
+QUAD_LIVE_BOTTOM_KEY = "quad_live_bottom"  # 왼쪽 아래 실시간 차트 선택 키
+QUAD_LIVE_TOP_DEFAULT = "S&P500 ↔ 나스닥100 (ES/NQ)"   # 왼쪽 위 기본
+QUAD_LIVE_BOTTOM_DEFAULT = "S&P500 단독"               # 왼쪽 아래 기본
+QUAD_SIDE_BADGES = {"top": "위", "bottom": "아래"}   # 칸 앞 배지(좁아도 안 잘림)
+# 트레이딩뷰 15분봉은 아래 RSI 패널까지 들어가므로 210px 아래로는 줄이지 않는다
+QUAD_LIVE_HEIGHT = 225
+# 오른쪽 위 추세 판정 · 오른쪽 아래 시장 지도 기본값(화면에서 칸마다 고른다)
+QUAD_TREND_TF_KEY = "quad_trend_tf"     # 오른쪽 위 주기 선택(4대 지수 공통)
 QUAD_TREND_TIMEFRAME = "일봉"
+# 오른쪽 위 2×2 네모 칸 — 코스피·S&P500·나스닥100·다우를 같은 주기로 나란히
+QUAD_TREND_NAMES = ("코스피", "S&P500", "나스닥100", "다우")
+QUAD_TREND_CACHE_SECONDS = 180
+QUAD_MARKET_KEY = "quad_map_market"     # 오른쪽 아래 시장 선택
+QUAD_METRIC_KEY = "quad_map_metric"     # 오른쪽 아래 기준 선택
+QUAD_MARKET_OPTIONS: dict[str, str] = {"미국": "us", "한국": "kr"}
 QUAD_MARKET = "us"
 QUAD_METRIC = "today"
-# 차트 높이(px) — 가로로 눕힌 태블릿에서 스크롤이 최소가 되게 낮게 잡는다
-QUAD_TREND_HEIGHT = 280
-QUAD_SINGLE_HEIGHT = 200
-QUAD_MAP_HEIGHT = 270
+# 차트 높이(px) — 1280×720 한 화면에 네 칸이 다 들어오게 낮게 잡는다
+QUAD_MAP_HEIGHT = 322              # 오른쪽 아래 히트맵 — 추세 칸이 카드만 남아 키웠다
 QUAD_MAP_ASSUME_WIDTH = 620             # 히트맵이 글자 폭을 가늠할 때 쓰는 칸 폭(px)
 QUAD_MAP_SHOW_RS = False                 # 오른쪽 아래에 RS 지도까지 겹쳐 볼지(세로가 길어진다)
-QUAD_CACHE_SECONDS = 300                 # 4분할 단독 칸 시세 재사용 시간
-QUAD_PAIR_REFRESH_SECONDS = 60           # 왼쪽 칸만 1분마다 다시 그린다(페이지 전체는 그대로)
 
 CSS = """
 <style>
@@ -748,6 +745,11 @@ a.sd-disc-link:hover { text-decoration: underline; }
   [data-testid="stMainBlockContainer"], .block-container { padding: .85rem .7rem 2.4rem .7rem; }
   .app-title { font-size: 1.3rem; }
   .rf-stamp { font-size: .64rem; }
+  /* 머리 줄만은 폰에서도 한 줄 — 새로고침·4분할·갱신 시각 */
+  .st-key-app_head_row [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; }
+  .st-key-app_head_row [data-testid="stColumn"] { min-width: 0 !important; }
+  .st-key-app_head_row button { padding-left: .3rem !important; padding-right: .3rem !important;
+    font-size: .78rem !important; }
   [data-testid="stTabs"] [data-baseweb="tab"] { font-size: .78rem; padding: .4rem .5rem; }
   .mm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fp-gap { gap: .26rem; }
@@ -1479,10 +1481,13 @@ def _tc_head_html(name: str, sym, summary: dict, source: str, timeframe: str,
     unit = {INTRADAY_TF: "15분"}.get(timeframe, "주" if timeframe == "주봉" else "일")
     partial = f" · 이번 {unit} 진행 중" if summary.get("partial") else ""
     shown = min(DISPLAY_BARS[timeframe], summary["bars"])
+    # compact(4분할 칸)는 이름·현재가 한 줄만 — 기준 시점 줄은 칸이 좁아 접는다
+    meta = ("" if compact else
+            f'<div class="tc-meta">{when} {timeframe} 기준{partial} · 최근 {shown}봉 · '
+            f'전체 {summary["bars"]}봉 · 출처 {source}</div>')
     return (
         f'<div class="tc-head">'
-        f'<div><div class="tc-name">{name}<span class="mk">{sym.market}</span></div>'
-        f'<div class="tc-meta">{when} {timeframe} 기준{partial} · 최근 {shown}봉 · 전체 {summary["bars"]}봉 · 출처 {source}</div></div>'
+        f'<div><div class="tc-name">{name}<span class="mk">{sym.market}</span></div>{meta}</div>'
         f'<div class="tc-price">{_tc_price_text(summary["close"])}'
         f'<span class="chg {tone}">{chg}</span></div></div>'
         + ("" if compact else f'<div class="tc-meta">등락률은 직전 {unit} 봉 종가 대비</div>')
@@ -1540,7 +1545,7 @@ def _tc_verdict_html(verdict, big, small, compact: bool = False) -> str:
     작은 주기=15분봉이 되어 칩과 해석 문구가 그에 맞게 바뀐다.
     강도(4/4 강한 롱 · 3/4 롱 · 1/4 숏 · 0/4 강한 숏)는 제목·색·미터·칩에 같이 실린다.
 
-    compact=True는 4분할 칸용 — 제목·점수·행동·주기 칩만 남기고 4기준 줄·밴드·RSI·
+    compact=True는 좁은 칸용 — 제목·점수·행동·주기 칩만 남기고 4기준 줄·밴드·RSI·
     대조 문구는 접는다(같은 판정 객체·같은 강도 규칙을 그대로 쓴다).
     """
     big_verdict, big_tf = big
@@ -1751,9 +1756,9 @@ def render_trend_chart_tab() -> None:
 
 
 def render_trend_view(sym, tf, *, compact: bool = False) -> None:
-    """한 지수·종목의 판정 카드와 차트 — 2번 탭과 4분할 오른쪽 위 칸이 함께 쓴다.
+    """한 지수·종목의 판정 카드와 차트 — 2번 탭이 쓴다.
 
-    조회·지표·판정·색 규칙은 이 한 함수 하나뿐이다. compact=True면 4분할 칸에 맞춰
+    조회·지표·판정·색 규칙은 이 한 함수 하나뿐이다. compact=True면 좁은 칸에 맞춰
     상세 선 토글·범례·아래 안내·도움말을 빼고 차트 높이만 낮춘다(판정 카드도 요약형).
     """
     tf = pick_timeframe(tf)
@@ -1799,7 +1804,7 @@ def render_trend_view(sym, tf, *, compact: bool = False) -> None:
                            value=False, key="tc_detail")
     try:
         fig = build_trend_figure(bars, sym.name, tf, detail=detail,
-                                 height=QUAD_TREND_HEIGHT if compact else None)
+                                 height=QUAD_MAP_HEIGHT if compact else None)
     except Exception as exc:  # noqa: BLE001
         st.error(f"차트를 그리지 못했습니다: {exc}")
         return
@@ -2005,12 +2010,17 @@ def _usd(value: float, digits: int = 0) -> str:
     return f"${value:,.{digits}f}"
 
 
-def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_legend: bool = False) -> str:
+def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_legend: bool = False,
+                           cell: str = "", compact: bool = False) -> str:
     """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·20/60 이평선+RSI(시그널선)).
 
     `reload_count`는 제목 오른쪽 🔄를 누를 때마다 +1 된다. 값이 HTML에 실려 문서가
     바뀌므로, 위젯 iframe이 새 문서로 다시 뜨면서 최신 시세를 다시 받아온다.
     `show_legend`는 🏷️ 버튼 — 켜면 차트 왼쪽 위에 지표 이름·값이 뜬다(기본 꺼짐: 캔들을 가리지 않게).
+    `cell`은 4분할처럼 한 화면에 같은 위젯이 둘 이상일 때의 구분표 — 문서에 실어
+    React가 두 iframe을 다른 요소로 유지하게 한다(화면·동작은 같다).
+    `compact`는 4분할 칸용 — 좁은 높이에서 캔들과 RSI가 같이 보이도록 위 툴바·아래
+    기간 막대·왼쪽 그리기 도구를 접는다(차트 자체·지표·색은 그대로).
     """
     options: dict[str, object] = {
         "autosize": True,
@@ -2023,10 +2033,12 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_leg
         "backgroundColor": "#0E1117",
         "gridColor": "rgba(42, 50, 66, 0.35)",
         "allow_symbol_change": True,
-        "hide_top_toolbar": False,
+        "hide_top_toolbar": compact,     # 4분할 칸은 툴바를 접어 캔들·RSI에 높이를 준다
+        "hide_side_toolbar": compact,    # 그리기 도구(왼쪽)도 접는다 — 터치 실수 방지
         "hide_legend": not show_legend,  # 🏷️ 기본은 숨김(심볼명·시고저종·지표 값이 모바일 차트를 가림) — 누르면 켜서 지표 이름 확인
         "hide_volume": True,             # 거래량 막대·'227.05K' 박스 숨김 → 모바일에서 캔들 아래쪽 가림 방지
-        "withdateranges": True,
+        "withdateranges": not compact,   # 4분할 칸은 아래 기간 막대도 뺀다
+        "allow_symbol_change": not compact,
         # 지표 기본값 — 문자열 id("STD;SMA")로는 기간을 못 바꿔 9이평선에 고정되고,
         # {"id": ..., "inputs": {...}} 개체형만 기간이 먹는다(2026-12-03 위젯 실측).
         # studies_overrides 는 이 위젯에서 지표를 통째로 지워 버려 색·굵기 지정에 못 쓴다.
@@ -2042,9 +2054,13 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_leg
     if spec.get("compare"):
         options["compareSymbols"] = [{"symbol": spec["compare"], "position": "SameScale"}]
     config = json.dumps(options, ensure_ascii=False)
-    return f"""<style>html,body{{height:100%;margin:0;padding:0;background:#0E1117;overflow:hidden;}}</style>
-<div class="tradingview-widget-container" data-reload="{reload_count}" style="height:100%;width:100%;">
-  <div class="tradingview-widget-container__widget" style="height:calc(100% - 32px);width:100%;"></div>
+    # 4분할 칸은 아래 출처 줄을 14px로 줄여 그만큼 캔들·RSI에 높이를 준다(표기는 그대로 남긴다)
+    credit = 14 if compact else 32
+    credit_css = (".tradingview-widget-copyright{height:14px;line-height:14px;font-size:9px;}"
+                  if compact else "")
+    return f"""<style>html,body{{height:100%;margin:0;padding:0;background:#0E1117;overflow:hidden;}}{credit_css}</style>
+<div class="tradingview-widget-container" data-reload="{reload_count}" data-cell="{cell}" style="height:100%;width:100%;">
+  <div class="tradingview-widget-container__widget" style="height:calc(100% - {credit}px);width:100%;"></div>
   <div class="tradingview-widget-copyright"><a href="https://kr.tradingview.com/" rel="noopener nofollow" target="_blank"><span class="blue-text">{spec["label"]}</span></a><span class="trademark"> by TradingView</span></div>
   <script type="text/javascript" src="{TV_EMBED_SRC}" async>{config}</script>
 </div>"""
@@ -2114,10 +2130,16 @@ def _pair_badges_safe():
     return data
 
 
-def _gap_badges_html(data, active: str) -> str:
-    """페어별 배지 한 줄 — 지금 차트의 페어를 맨 앞·밝게 보여 준다."""
+def _gap_badges_html(data, active: str, only_active: bool = False) -> str:
+    """페어별 배지 한 줄 — 지금 차트의 페어를 맨 앞·밝게 보여 준다.
+
+    only_active는 4분할 칸용 — 고른 페어 하나만 남겨 배지 줄을 한 줄로 줄인다
+    (단독 차트처럼 맞는 페어가 없을 때는 세 페어를 작게 다 보여 준다).
+    """
     # 정렬은 안정적이라(같은 키는 원래 순서 유지) 나머지는 PAIRS 순서대로 남는다.
     badges = sorted(data.badges.values(), key=lambda b: b.label != active)
+    if only_active and active:
+        badges = [b for b in badges if b.label == active]
     chips = ""
     for badge in badges:
         klass = f"g {badge.key}" + (" on" if badge.label == active else " off")
@@ -2131,7 +2153,7 @@ def _gap_badges_html(data, active: str) -> str:
 
 
 @st.fragment(run_every=BADGE_REFRESH_SECONDS)
-def _render_gap_badge(active: str) -> None:
+def _render_gap_badge(active: str, compact: bool = False) -> None:
     """실시간 차트 바로 위의 20일선 괴리율·RSI 배지 — 1분마다 스스로 다시 계산한다.
 
     fragment로 감싸 두어 자동 갱신 때는 이 블록만 다시 돌고, 아래 트레이딩뷰
@@ -2146,6 +2168,14 @@ def _render_gap_badge(active: str) -> None:
         md(
             '<div class="fp-gap-note">⚠️ 20일선 괴리율·RSI를 지금 불러오지 못했습니다. '
             '실시간 차트는 그대로 보실 수 있고, <b>다음 자동 갱신</b>이나 <b>🔄 새로고침</b>에 다시 시도합니다.</div>')
+        return
+    if compact:
+        # 4분할 칸: 고른 페어 배지 하나 + 짧은 기준 시각 안내만(세로를 아낀다)
+        mode = "🟢 본장 실시간" if data.is_realtime_spot else "🟡 장외 선물"
+        md(
+            f'<div class="q-live">{_gap_badges_html(data, active, only_active=True)}'
+            f'<div class="q-live-note">{mode} · {BADGE_REFRESH_SECONDS // 60}분 자동 · '
+            f'일봉 {data.asof:%m-%d}</div></div>')
         return
     hint = ("차트에 맞는 페어를 맨 앞·밝게 표시" if active
             else "다우 단독 차트라 세 페어를 참고로만 표시")
@@ -2189,8 +2219,7 @@ def _render_live_chart() -> None:
              "'S&P500 ↔ 나스닥100'은 앞 지수 차트에 뒤 지수를 비교선(같은 %축)으로 겹쳤고, "
              "'비율'은 두 지수의 비율(스프레드) 차트라 일봉만 열립니다.",
     )
-    _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
-    _embed_html(tradingview_chart_html(TV_CHARTS[choice], chart_reload_count(), chart_legend_on()), TV_HEIGHT)
+    _embed_live_chart(choice)
     md(
         '<div class="tv-note">실시간 CFD 참고 차트 (무료 · 주중 24시간 실시간 · 20·60 이평선 + RSI 14(노란 시그널선 포함) 기본 적용). '
         '두 이평선은 트레이딩뷰가 색을 모두 파란색 계열로 고정해 두어 색만으로는 구분이 안 됩니다 — '
@@ -2215,15 +2244,6 @@ def _ratio_boxes(pair) -> str:
     return f'<div class="fp-grid">{boxes}</div>'
 
 
-def _ratio_line_html(pair) -> str:
-    """4분할 칸용 한 줄 비율 — 세 비율을 작은 글씨로 나란히(같은 RatioPlan 값)."""
-    parts = " · ".join(
-        f'{name} <b>{plan.base_n}:{plan.quote_n}</b>'
-        for name, plan in (("금액", pair.money), ("변동성", pair.vol), ("ATR", pair.atr))
-    )
-    return f'<div class="q-ratio">{parts}</div>'
-
-
 def _pair_stats_html(pair) -> str:
     """스프레드 숫자 한 줄 — 탭·4분할 공용."""
     return (
@@ -2233,30 +2253,17 @@ def _pair_stats_html(pair) -> str:
         f'{pair.spread_points}일 범위 {pair.spread_min:.4f} ~ {pair.spread_max:.4f}</div>')
 
 
-def _pair_verdict_html(pair, compact: bool = False) -> str:
-    """스프레드 자리 판정 상자 — 탭·4분할 공용(compact면 해설 한 줄을 뺀다)."""
-    note = "" if compact else f'<div class="n">{pair.verdict_note}</div>'
+def _pair_verdict_html(pair) -> str:
+    """스프레드 자리 판정 상자."""
+    note = f'<div class="n">{pair.verdict_note}</div>'
     return (
         f'<div class="fp-verdict {pair.verdict_key}">'
         f'<div class="t">{pair.verdict_title}</div>'
         f'<div class="a">{pair.verdict_action}</div>{note}</div>')
 
 
-def _render_pair(pair, compact: bool = False) -> None:
-    """페어 한 쌈 — 비율 3종 · 계약 입력기 · 스프레드 차트 · 자리 판정.
-
-    compact=True는 4분할 칸용 — 소개 문단·계약 입력기·하루 흔들림 상자를 빼고
-    비율 한 줄 · 스프레드 차트 · 숫자 한 줄 · 판정 상자만 그린다(같은 pair 객체).
-    """
-    if compact:
-        md(
-            f'<div class="q-pair">{pair.base_name}({pair.base}) ↔ {pair.quote_name}({pair.quote}) · '
-            f'스프레드 <b>{pair.spread_label}</b></div>')
-        md(_ratio_line_html(pair))
-        st.image(pair.chart_png, width="stretch")
-        md(_pair_stats_html(pair) + _pair_verdict_html(pair, compact=True))
-        return
-
+def _render_pair(pair) -> None:
+    """페어 한 쌈 — 비율 3종 · 계약 입력기 · 스프레드 차트 · 자리 판정."""
     md(
         f'<div class="app-sub">{pair.base_name}({pair.base}) ↔ {pair.quote_name}({pair.quote}) · '
         f'스프레드 <b>{pair.spread_label}</b> 기준</div>')
@@ -2587,10 +2594,12 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
     히트맵(높이 QUAD_MAP_HEIGHT)과 색 안내만 보인다. 지도의 색 규칙·계산은 같은 함수.
     """
     asof = snap.asof.isoformat() if snap.asof else "-"
+    metrics = metric_labels()
     if compact:
+        # 4분할 칸은 제목 줄(위) 아래에 기준·시각만 한 줄로 작게 붙인다
         md(
-            f'<div class="fp-asof">기준일 <b>{asof}</b> 종가 · {snap.ok_count}종목 / '
-            f'{len(snap.sectors)}섹터 · <b>{asof_at} KST</b></div>')
+            f'<div class="q-asof">{asof} 종가 · {snap.ok_count}종목/{len(snap.sectors)}섹터 · '
+            f'{asof_at} KST</div>')
     else:
         md(
             f'<div class="fp-asof">기준일 <b>{asof}</b> 종가 · {snap.label} '
@@ -2602,10 +2611,10 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
         md(_mm_sec_html("주요 지수", "오늘 등락률 · 추세 배지"))
         md(_mm_index_html(index_rows(snap)))
 
-    # ---- 섹션 B: 히트맵
-    metrics = metric_labels()
-    md(_mm_sec_html("섹터·주도주 히트맵",
-                    f"{metrics[metric]} 기준 · 칸 크기 = 시총 가중치"))
+    # ---- 섹션 B: 히트맵 (4분할 칸은 제목 줄을 위에서 합쳤으므로 섹션 제목을 뺀다)
+    if not compact:
+        md(_mm_sec_html("섹터·주도주 히트맵",
+                        f"{metrics[metric]} 기준 · 칸 크기 = 시총 가중치"))
     try:
         heat = build_heatmap_figure(
             snap, metric,
@@ -2615,15 +2624,16 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
         _mm_plot(heat, "quad_mm_heat" if compact else "mm_heat")
     except Exception as exc:  # noqa: BLE001
         st.warning(f"히트맵을 그리지 못했습니다: {exc}")
-    md(
-        '<div class="mm-hint">빨강·주황 = 상승, 파랑·남색 = 하락, 회색 = 보합 근처. '
-        + ("" if compact else '칸이 작아 이름이 안 보이면 칸을 눌러 확인하세요.')
-        + '</div>')
+    if not compact:
+        # 4분할 칸은 히트맵 아래 색 막대(오늘 등락률 -3.3% ~ +3.3%)가 같은 안내를 하므로 뺀다
+        md(
+            '<div class="mm-hint">빨강·주황 = 상승, 파랑·남색 = 하락, 회색 = 보합 근처. '
+            '칸이 작아 이름이 안 보이면 칸을 눌러 확인하세요.</div>')
 
     if compact:
         if QUAD_MAP_SHOW_RS:
             try:
-                rs = build_rs_map_figure(snap, height=QUAD_SINGLE_HEIGHT)
+                rs = build_rs_map_figure(snap, height=QUAD_MAP_HEIGHT)
                 _mm_plot(rs, "quad_mm_rs")
             except Exception as exc:  # noqa: BLE001
                 st.warning(f"RS 지도를 그리지 못했습니다: {exc}")
@@ -2660,48 +2670,111 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
 # --------------------------------------------------------------------------
 QUAD_CSS = """
 <style>
-/* 4분할은 화면 폭을 꽉 쓴다 — 기본 화면의 가운데 정렬 폭 제한을 이 페이지에서만 푼다 */
+/* 4분할은 화면 폭·높이를 꽉 쓴다 — 1280×720 한 화면에 네 칸이 스크롤 없이 들어오게 압축 */
 [data-testid="stMainBlockContainer"], .block-container {
   max-width: 100% !important;
-  padding: .7rem 1.0rem 1.0rem 1.0rem !important;
+  padding: .3rem .6rem .25rem .6rem !important;
 }
-.q-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-.q-head .t { font-size: 1.05rem; font-weight: 800; color: #F3F7FD; }
-.q-head .tag { font-size: .62rem; font-weight: 800; color: var(--gold); border: 1px solid #4A4023;
-  background: rgba(231, 188, 85, .10); border-radius: 999px; padding: .06rem .45rem; }
-.q-head .q-back { font-size: .64rem; color: #66738A; text-decoration: none; }
-.q-cap { display: flex; align-items: center; gap: .38rem; font-size: .8rem; font-weight: 800;
-  color: #E9EEF6; white-space: nowrap; overflow: hidden; margin: .05rem 0 .1rem 0; }
-.q-cap .bar { width: 3px; height: .82rem; background: var(--gold); border-radius: 2px; flex: 0 0 auto; }
-.q-cap .s { font-size: .64rem; font-weight: 600; color: #66738A; }
-.q-ratio { font-size: .7rem; color: #8C98AC; margin: .05rem 0 .18rem 0; white-space: nowrap; overflow: hidden; }
-.q-ratio b { color: #F3D488; }
-.q-pair { font-size: .7rem; color: #8C98AC; margin: .05rem 0 .05rem 0; white-space: nowrap;
+[data-testid="stHeader"] { height: 0 !important; min-height: 0 !important; }
+/* 블록 사이 간격을 촘촘하게 (기본값은 칸 사이가 넓다) */
+[data-testid="stMainBlockContainer"] div[data-testid="stVerticalBlock"] { gap: .2rem !important; }
+[data-testid="stMainBlockContainer"] div[data-testid="stVerticalBlock"] > * { flex-shrink: 0; }
+[data-testid="stMainBlockContainer"] div[data-testid="stHorizontalBlock"] { gap: .4rem !important; }
+[data-testid="stMainBlockContainer"] [data-testid="stButton"] { margin: 0; }
+/* 위 막대 — 제목 + 탭으로 + 새로고침을 약 30px 한 줄로 */
+.q-head { display: flex; align-items: center; gap: .4rem; height: 1.75rem; }
+.q-head .t { font-size: .95rem; font-weight: 800; color: #F3F7FD; white-space: nowrap; }
+.q-head .tag { font-size: .58rem; font-weight: 800; color: var(--gold); border: 1px solid #4A4023;
+  background: rgba(231, 188, 85, .10); border-radius: 999px; padding: .04rem .4rem; }
+.st-key-quad_to_tabs button, .st-key-quad_refresh button,
+.st-key-quad_legend_btn_top button, .st-key-quad_legend_btn_bottom button {
+  min-height: 1.75rem !important; height: 1.75rem !important;
+  padding: 0 .45rem !important; font-size: .72rem !important; line-height: 1 !important;
+}
+/* 칸 제목 줄 — 한 줄로, 넘치면 말줄임 */
+.q-cap { display: flex; align-items: center; gap: .3rem; font-size: .74rem; font-weight: 800;
+  color: #E9EEF6; white-space: nowrap; overflow: hidden; margin: 0; line-height: 1.15; }
+.q-cap .bar { width: 3px; height: .74rem; background: var(--gold); border-radius: 2px; flex: 0 0 auto; }
+.q-cap .s { font-size: .6rem; font-weight: 600; color: #66738A; overflow: hidden; text-overflow: ellipsis; }
+/* 왼쪽 칸의 위/아래 배지 */
+.q-tag { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  font-size: .6rem; font-weight: 800; color: #1A1206; border-radius: 999px;
+  background: linear-gradient(180deg, #EFCB6E, #D9A93A); padding: .1rem .42rem; white-space: nowrap; }
+/* 실시간 차트 위 괴리율·RSI 배지 — 한 줄(활성 페어 + 짧은 기준 시각) */
+.st-key-quad_badge_quad_top, .st-key-quad_badge_quad_bottom { min-height: 1.35rem; }
+.q-live { display: flex; align-items: center; gap: .4rem; white-space: nowrap; overflow: hidden; }
+.q-live .fp-gap { margin: 0; flex: 0 0 auto; }
+.q-live .fp-gap .g { font-size: .64rem; padding: .1rem .36rem; gap: .22rem; }
+.q-live-note { font-size: .58rem; font-weight: 650; color: #66738A; overflow: hidden;
+  text-overflow: ellipsis; }
+/* 오른쪽 위 — 4대 지수 판정 네모 칸 2×2 (추세 차트와 같은 배지·강도 규칙) */
+.q-tc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; }
+.q-tc { border: 1px solid #2A3547; border-radius: 10px; padding: .55rem .6rem .58rem .6rem;
+  background: rgba(255, 255, 255, .025); min-width: 0; }
+.q-tc.long { border-color: #4A2B2B; background: linear-gradient(180deg, rgba(239, 68, 68, .13), rgba(239, 68, 68, .02)); }
+.q-tc.short { border-color: #24384F; background: linear-gradient(180deg, rgba(59, 130, 246, .13), rgba(59, 130, 246, .02)); }
+.q-tc.neutral { border-color: #4A4023; background: linear-gradient(180deg, rgba(231, 188, 85, .11), rgba(231, 188, 85, .02)); }
+.q-tc .n { display: flex; align-items: baseline; justify-content: space-between; gap: .3rem;
+  font-size: .8rem; font-weight: 800; color: #E9EEF6; white-space: nowrap; overflow: hidden; }
+.q-tc .n .p { font-size: .78rem; font-weight: 800; color: #C9D3E2; font-variant-numeric: tabular-nums; }
+.q-tc .n .p i { font-style: normal; margin-left: .22rem; font-size: .62rem; font-weight: 700; }
+.q-tc .n .p i.up { color: var(--up); }
+.q-tc .n .p i.down { color: var(--down); }
+.q-tc .n .p i.flat { color: var(--flat); }
+.q-tc .v { margin-top: .14rem; font-size: .94rem; font-weight: 850; white-space: nowrap; }
+.q-tc .c { display: flex; gap: .4rem; margin-top: .14rem; font-size: .64rem; font-weight: 700;
+  color: #8C98AC; white-space: nowrap; }
+.q-tc .c .long { color: #FF8A80; }
+.q-tc .c .short { color: #8FB8F0; }
+.q-tc .c .neutral { color: #B9C6D8; }
+.q-tc .v b { font-weight: 850; }
+.q-tc.long .v { color: #FF8A80; }
+.q-tc.short .v { color: #8FB8F0; }
+.q-tc.neutral .v { color: #E7BC55; }
+.q-tc.long.s4 .v { color: #FF4D3D; }
+.q-tc.short.s4 .v { color: #4D8EF7; }
+.q-tc .v .tc-pips { margin-left: .26rem; }
+.q-tc .v .tc-pips i { width: .3rem; height: .3rem; }
+.q-tc .e { font-size: .58rem; color: #F0928C; margin-top: .08rem; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
-.q-pair b { color: #F3D488; }
-.q-badges { display: flex; gap: .26rem; flex-wrap: wrap; margin: .18rem 0 .1rem 0; }
-.q-badges .tc-tf-chip { font-size: .64rem; padding: .14rem .4rem; }
+.q-asof { font-size: .58rem; color: #66738A; margin: 0; line-height: 1.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 칸 안에서는 기존 탭의 카드·글자를 한 단계 작게 줄인다(같은 마크업, 크기만 조절) */
-.q-cell .tc-head { padding: .2rem .05rem .1rem; }
-.q-cell .tc-name { font-size: .86rem; }
-.q-cell .tc-price { font-size: .92rem; }
-.q-cell .tc-meta { font-size: .62rem; }
-.q-cell .tc-verdict.q-verdict { padding: .4rem .55rem; margin: .12rem 0 .1rem 0; }
-.q-verdict .tc-vd-title { font-size: .82rem; }
-.q-verdict .tc-vd-score { font-size: .66rem; margin-top: .1rem; }
-.q-verdict .tc-vd-action { font-size: .7rem; margin-top: .1rem; }
-.q-verdict .tc-tf-pair { margin-top: .18rem; gap: .24rem; }
-.q-verdict .tc-tf-chip { font-size: .6rem; padding: .12rem .36rem; }
-.q-cell .fp-stats { font-size: .7rem; margin: .05rem 0 .15rem 0; }
-.q-cell .fp-verdict { padding: .38rem .55rem; margin: .12rem 0 0 0; }
-.q-cell .fp-verdict .t { font-size: .8rem; }
-.q-cell .fp-verdict .a { font-size: .71rem; margin-top: .1rem; }
-/* 칸 제목 옆 선택 상자 — 좁은 칸에서도 글자가 넘치지 않게(selectbox) */
-.q-cell [data-testid="stSelectbox"] { margin-bottom: 0; }
-.q-cell [data-testid="stSelectbox"] div[data-baseweb="select"] { min-height: 2.05rem; }
-.q-cell [data-testid="stSelectbox"] div[data-baseweb="select"] * { font-size: .72rem !important; }
+[class*="st-key-quad_cell_"] .tc-head { margin: 0; }
+[class*="st-key-quad_cell_"] .tc-name { font-size: .82rem; }
+[class*="st-key-quad_cell_"] .tc-price { font-size: .88rem; }
+[class*="st-key-quad_cell_"] .tc-meta { font-size: .6rem; }
+.q-verdict { padding: .3rem .5rem .28rem .5rem !important; margin: .06rem 0 0 0 !important; border-radius: 10px; }
+.q-verdict .tc-vd-title { font-size: .8rem; }
+.q-verdict .tc-vd-score { font-size: .64rem; margin: .06rem 0 .1rem 0; }
+.q-verdict .tc-vd-action { font-size: .68rem; margin-top: .1rem; padding: .18rem .4rem; border-radius: 7px; }
+.q-verdict .tc-tf-pair { margin-top: .1rem; gap: .22rem; }
+.q-verdict .tc-tf-chip { font-size: .58rem; padding: .08rem .32rem; }
+[class*="st-key-quad_cell_"] .mm-hint { font-size: .6rem; margin: .04rem 0 0 0; }
+/* 칸 제목 옆 선택 상자 — 좁은 칸에서도 글자가 넘치지 않게 낮게(높이 28px) */
+[data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] { margin-bottom: 0; }
+[data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] { min-height: 1.75rem; }
+[data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] * { font-size: .68rem !important; }
+[data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] > div { min-height: 1.75rem; padding-top: 0; padding-bottom: 0; }
+[data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] svg { width: .85rem; height: .85rem; }
 </style>
 """
+
+
+def open_quad_view() -> None:
+    """탭 화면 위의 🧩 4분할 — 주소에 view=quad를 붙여 4분할 화면으로 넘어간다."""
+    st.query_params["view"] = QUAD_VIEW_VALUE
+    st.rerun()
+
+
+def open_tabs_view() -> None:
+    """4분할 위의 📑 탭으로 — 주소에서 view를 빼고 탭 화면으로 돌아간다."""
+    try:
+        if "view" in st.query_params:
+            del st.query_params["view"]
+    except Exception:  # noqa: BLE001 — 아주 옛 Streamlit
+        pass
+    st.rerun()
 
 
 def quad_requested() -> bool:
@@ -2718,161 +2791,193 @@ def quad_requested() -> bool:
     return str(value).strip().lower() == QUAD_VIEW_VALUE
 
 
-@st.cache_data(ttl=QUAD_CACHE_SECONDS, show_spinner=False)
-def load_quad_single(symbol: str) -> dict:
-    """4분할 '단독' 칸 묶음 — 현재가·전일 대비·일봉·주봉·15분봉 판정.
+@st.cache_data(ttl=QUAD_TREND_CACHE_SECONDS, show_spinner=False)
+def load_quad_trend_cards(tf: str) -> list[dict]:
+    """4대 지수(코스피·S&P500·나스닥100·다우)의 한 주기 롱/숏 판정 — 3분 캐시.
 
-    추세 차트와 같은 로더(load_timeframes·load_intraday_bars)와 같은 판정(judge_trend)을
-    쓰므로 탭에서 보는 값과 같다. 15분봉은 참고용이라 실패해도 그 배지만 '—'로 둔다.
+    4분할 오른쪽 위 2×2 카드용이다. 판정은 추세 차트와 같은 judge_trend·summarize를
+    그대로 쓰고(새 계산 없음), 한 지수가 실패해도 그 카드만 오류로 남기고 나머지는 그린다.
     """
-    sym = find_symbol(symbol) or resolve_trend_symbol(symbol)
-    daily, weekly, source = load_timeframes(sym)
-    data = {
-        "sym": sym,
-        "name": sym.name,
-        "daily": daily,
-        "source": source,
-        "summary": summarize(daily, "일봉"),
-        "daily_verdict": judge_trend(daily, "일봉"),
-        "weekly_verdict": judge_trend(weekly, "주봉"),
-        "m15_verdict": None,
-    }
-    try:
-        m15_bars, _ = load_intraday_bars(sym)
-        data["m15_verdict"] = judge_trend(m15_bars, INTRADAY_TF)
-    except Exception:  # noqa: BLE001 — 15분봉은 참고용(배지만 비운다)
-        pass
-    return data
+    tf = pick_timeframe(tf)
+
+    def one(name: str) -> dict:
+        try:
+            sym = find_symbol(name) or resolve_trend_symbol(name)
+            if tf == INTRADAY_TF:
+                bars, _ = load_intraday_bars(sym)
+            elif tf == "주봉":
+                _, bars, _ = load_timeframes(sym)
+            else:
+                bars, _, _ = load_timeframes(sym)
+            return {"name": name, "summary": summarize(bars, tf),
+                    "verdict": judge_trend(bars, tf), "error": ""}
+        except Exception as exc:  # noqa: BLE001 — 카드 하나만 실패로 남긴다
+            return {"name": name, "summary": None, "verdict": None, "error": str(exc)}
+
+    with ThreadPoolExecutor(max_workers=len(QUAD_TREND_NAMES)) as pool:
+        return list(pool.map(one, QUAD_TREND_NAMES))
 
 
-def _quad_badges_html(data: dict) -> str:
-    """주봉·일봉·15분봉 추세 배지 세 개 — 추세 차트와 같은 판정·강도 표기(예: 강한 롱 (4/4))."""
-    chips = []
-    for tf, verdict in (("주봉", data["weekly_verdict"]),
-                        ("일봉", data["daily_verdict"]),
-                        (INTRADAY_TF, data["m15_verdict"])):
+def _quad_trend_cards_html(rows: list, tf: str) -> str:
+    """4대 지수 판정 네모 칸 2×2 — 지수명·현재가·등락과 롱/숏 배지·강도 미터.
+
+    배지 문구·색·강도 미터는 추세 차트와 같은 규칙(strength.label · strength.css · _tc_pips)이다.
+    """
+    cards = []
+    for row in rows:
+        verdict = row.get("verdict")
         if verdict is None:
-            chips.append(f'<span class="tc-tf-chip">{tf} · —</span>')
+            cards.append(
+                f'<div class="q-tc none"><div class="n">{row["name"]}</div>'
+                f'<div class="e">불러오지 못했습니다</div></div>')
             continue
-        chips.append(
-            f'<span class="tc-tf-chip {verdict.verdict} {verdict.strength.css}">'
-            f'{tf} · {verdict.strength_text}</span>')
-    return f'<div class="q-badges">{"".join(chips)}</div>'
-
-
-def render_quad_single(symbol: str, key_ns: str) -> None:
-    """4분할 단독 칸 — 현재가·등락 + 주봉/일봉/15분봉 배지 + 작은 가격 차트.
-
-    차트는 추세 차트와 같은 build_trend_figure(compact=True)라 색·지표 규칙이 같다.
-    """
-    try:
-        data = load_quad_single(symbol)
-    except TrendChartError as exc:
-        st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
-        return
-    except Exception as exc:  # noqa: BLE001
-        st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
-        return
-
-    md(_tc_head_html(data["name"], data["sym"], data["summary"], data["source"], "일봉", compact=True))
-    md(_quad_badges_html(data))
-    try:
-        fig = build_trend_figure(data["daily"], data["name"], "일봉",
-                                 height=QUAD_SINGLE_HEIGHT, compact=True)
-        _mm_plot(fig, key=f"quad_single_plot_{key_ns}")
-    except Exception as exc:  # noqa: BLE001
-        st.warning(f"이 칸의 차트를 그리지 못했습니다 — {exc}")
-
-
-def _quad_pair_snapshot():
-    """페어 스냅샷 한 번 — 두 칸이 같은 캐시(load_pair_snapshot)를 나눠 쓴다."""
-    try:
-        return load_pair_snapshot(), ""
-    except DataError as exc:
-        return None, f"이 칸만 불러오지 못했습니다 — 마이크로 선물 데이터: {exc}"
-    except Exception as exc:  # noqa: BLE001
-        return None, f"이 칸만 불러오지 못했습니다 — 페어 계산: {exc}"
-
-
-@st.fragment(run_every=QUAD_PAIR_REFRESH_SECONDS)
-def _quad_cell(state_key: str, default_label: str, title: str) -> None:
-    """4분할 왼쪽 칸 — 제목 옆 선택 상자로 페어 세 개 또는 S&P500 단독을 고른다.
-
-    fragment라서 1분마다 이 칸만 다시 그린다(페이지 전체·다른 칸은 그대로).
-    선택은 session_state(state_key)에 남아 새로 그려져도 유지된다.
-    """
-    if state_key in st.session_state and st.session_state[state_key] not in QUAD_CELL_OPTIONS:
-        del st.session_state[state_key]
-
-    cap_col, pick_col = st.columns([1.0, 2.1], vertical_alignment="center")
-    with cap_col:
-        md(f'<div class="q-cap"><span class="bar"></span>{title}</div>')
-    with pick_col:
-        picked = st.selectbox(
-            "이 칸에 넣을 페어", list(QUAD_CELL_OPTIONS),
-            index=list(QUAD_CELL_OPTIONS).index(default_label),
-            key=state_key, label_visibility="collapsed",
-            help="이 칸에 넣을 페어(또는 S&P500 단독)를 고릅니다. 위·아래 칸을 각각 다르게 고를 수 있습니다.",
+        summary = row["summary"] or {}
+        close, change = summary.get("close"), summary.get("change")
+        price = f"{close:,.2f}" if close is not None else "—"
+        if change is None:
+            tone, chg = "flat", "—"
+        else:
+            tone = "up" if change > 0 else ("down" if change < 0 else "flat")
+            chg = f"{change:+.2f}%"
+        st_ = verdict.strength
+        icon = {"long": "📈", "short": "📉", "neutral": "⚖"}[verdict.verdict]
+        # 4개 기준을 짧게 — 20선↑/60선↓처럼 색으로 롱·숏을 보여 준다
+        crit = "".join(
+            f'<span class="{r.tone}">{short}{"↑" if r.tone == "long" else "↓" if r.tone == "short" else "·"}</span>'
+            for short, r in zip(("20선", "60선", "일목", "MACD"), verdict.rows)
         )
+        cards.append(
+            f'<div class="q-tc {verdict.verdict} {st_.css}">'
+            f'<div class="n">{row["name"]}'
+            f'<span class="p">{price}<i class="{tone}">{chg}</i></span></div>'
+            f'<div class="v">{icon} {st_.label} <b>({verdict.long}/{verdict.total})</b>'
+            f'{_tc_pips(st_)}</div>'
+            f'<div class="c">{crit}</div></div>')
+    return f'<div class="q-tc-grid">{"".join(cards)}</div>'
 
-    choice = QUAD_CELL_OPTIONS.get(picked or default_label, QUAD_SINGLE)
-    if choice == QUAD_SINGLE:
-        render_quad_single(QUAD_SINGLE_SYMBOL, state_key)
-        return
 
-    snap, error = _quad_pair_snapshot()
-    if error:
-        st.error(error)
-        return
-    pair = next((p for p in snap.pairs if p.spread_label == choice), None)
-    if pair is None:
-        st.warning(f"이 칸만 불러오지 못했습니다 — {choice} 페어를 찾지 못했습니다.")
-        return
-    _render_pair(pair, compact=True)
+def _embed_live_chart(choice: str, *, cell: str = "", compact: bool = False,
+                      legend: bool | None = None) -> None:
+    """괴리율·RSI 배지 + 트레이딩뷰 실시간 차트 — 4번 탭과 4분할 칸이 함께 쓴다.
+
+    배지(`_render_gap_badge`)만 fragment로 1분마다 스스로 갱신하고, iframe은 그
+    바깥에서 한 번만 그린다 — fragment 안에 iframe을 넣으면 1분마다 차트가
+    깜빡이며 처음 상태로 되돌아간다(2026-12-05 사용자 지적).
+    `cell`은 한 화면에 같은 위젯이 둘일 때의 구분표(quad_top/quad_bottom).
+    """
+    shown_legend = chart_legend_on() if legend is None else legend
+    if compact:
+        # fragment 자리의 높이가 처음 값으로 남아 배지가 차트 밑에 깔리는 것을 막는다 —
+        # 배지 자리를 CSS로 최소 높이만큼 잡아 두고 그 안에 fragment를 그린다.
+        with st.container(key=f"quad_badge_{cell}"):
+            _render_gap_badge(TV_CHARTS[choice].get("pair", ""), compact=True)
+    else:
+        _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
+    _embed_html(
+        tradingview_chart_html(TV_CHARTS[choice], chart_reload_count(), shown_legend,
+                               cell=cell, compact=compact),
+        QUAD_LIVE_HEIGHT if compact else TV_HEIGHT)
+
+
+def _quad_live_cell(side: str, default_label: str) -> None:
+    """4분할 왼쪽 칸 — 제목 줄의 selectbox로 실시간 차트(TV_CHARTS 9가지)를 고른다.
+
+    배지·차트는 4번 탭과 같은 함수(_embed_live_chart)를 쓴다. 선택은
+    session_state(quad_live_top/quad_live_bottom)에 남아 새로 그려져도 유지된다.
+    """
+    state_key = QUAD_LIVE_TOP_KEY if side == "top" else QUAD_LIVE_BOTTOM_KEY
+    if state_key in st.session_state and st.session_state[state_key] not in TV_CHARTS:
+        del st.session_state[state_key]
+    legend_key = f"quad_legend_{side}"
+
+    cap_col, pick_col, leg_col = st.columns([0.42, 3.85, 0.45],
+                                           vertical_alignment="center", gap="small")
+    with cap_col:
+        md(f'<div class="q-tag" data-side="{side}">{QUAD_SIDE_BADGES[side]}</div>')
+    with pick_col:
+        choice = st.selectbox(
+            "실시간 차트", list(TV_CHARTS), index=list(TV_CHARTS).index(default_label),
+            key=state_key, label_visibility="collapsed",
+            help="트레이딩뷰 실시간 15분봉 차트(20·60 이평선 + RSI 14)와 위 괴리율·RSI 배지입니다. "
+                 "위·아래 칸을 각각 다르게 고를 수 있습니다.")
+    with leg_col:
+        if st.button("🏷️", key=f"quad_legend_btn_{side}", help=CHART_LEGEND_HELP):
+            st.session_state[legend_key] = not bool(st.session_state.get(legend_key, False))
+            st.rerun()
+    _embed_live_chart(choice, cell=f"quad_{side}", compact=True,
+                      legend=bool(st.session_state.get(legend_key, False)))
 
 
 def render_quad_view() -> None:
-    """?view=quad — 2×2: 왼쪽 위·아래(페어/단독) · 오른쪽 위 추세 차트 · 오른쪽 아래 시장 지도."""
+    """?view=quad — 2×2: 왼쪽 위·아래(페어/단독) · 오른쪽 위 추세 차트 · 오른쪽 아래 시장 지도.
+
+    네 칸 모두 제목 줄의 selectbox로 내용을 바꾼다 — 선택은 session_state에 남는다.
+    """
     md(QUAD_CSS)
 
-    head_col, rf_col = st.columns([5.0, 1.0], vertical_alignment="center")
+    head_col, tabs_col, rf_col = st.columns([4.9, 1.0, 0.55], vertical_alignment="center", gap="small")
     with head_col:
         md('<div class="q-head"><span class="t">📈 종목 분석</span>'
-           '<span class="tag">4분할</span>'
-           '<a class="q-back" href="?view=">전체 화면(탭)으로</a></div>')
+           '<span class="tag">4분할</span></div>')
+    with tabs_col:
+        if st.button("📑 탭으로", key="quad_to_tabs", width="stretch",
+                     help="일반 탭 화면(전체 화면)으로 돌아갑니다."):
+            open_tabs_view()
     with rf_col:
-        _refresh_button("quad_refresh")
+        # 4분할은 iframe 차트도 있어서 🔄가 배지·시세 캐시와 함께 차트 위젯까지 다시 띄운다
+        if st.button("🔄", key="quad_refresh", width="stretch",
+                     help="네 칸의 배지·시세·차트를 지금 값으로 다시 불러옵니다."):
+            refresh_quad()
 
     top_left, top_right = st.columns(2, gap="small")
     with top_left:
         with st.container(key="quad_cell_top"):
-            _quad_cell(QUAD_TOP_KEY, QUAD_TOP_DEFAULT, "⚖️ 왼쪽 위")
+            _quad_live_cell("top", QUAD_LIVE_TOP_DEFAULT)
     with top_right:
         with st.container(key="quad_cell_trend"):
-            md(f'<div class="q-cap"><span class="bar"></span>📈 추세 차트'
-               f'<span class="s">{QUAD_TREND_SYMBOL} · {QUAD_TREND_TIMEFRAME}</span></div>')
+            # 제목과 주기 선택을 한 줄에 — 아래는 4대 지수 2×2 판정 카드
+            cap_col, tf_col = st.columns([1.55, 0.95], vertical_alignment="center", gap="small")
+            with tf_col:
+                trend_tf = pick_timeframe(st.selectbox(
+                    "주기", list(TIMEFRAMES), index=list(TIMEFRAMES).index(QUAD_TREND_TIMEFRAME),
+                    key=QUAD_TREND_TF_KEY, label_visibility="collapsed",
+                    help="네 지수를 같은 주기(주봉·일봉·15분봉)로 한꺼번에 판정합니다."))
+            with cap_col:
+                md('<div class="q-cap"><span class="bar"></span>📈 추세 판정'
+                   f'<span class="s">{trend_tf} · 코스피·S&P500·나스닥100·다우</span></div>')
             try:
-                trend_sym = find_symbol(QUAD_TREND_SYMBOL) or resolve_trend_symbol(QUAD_TREND_SYMBOL)
-                render_trend_view(trend_sym, QUAD_TREND_TIMEFRAME, compact=True)
-            except TrendChartError as exc:
-                st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
+                with st.spinner("네 지수를 판정하는 중…"):
+                    trend_rows = load_quad_trend_cards(trend_tf)
+                md(_quad_trend_cards_html(trend_rows, trend_tf))
             except Exception as exc:  # noqa: BLE001
                 st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
 
     bottom_left, bottom_right = st.columns(2, gap="small")
     with bottom_left:
         with st.container(key="quad_cell_bottom"):
-            _quad_cell(QUAD_BOTTOM_KEY, QUAD_BOTTOM_DEFAULT, "⚖️ 왼쪽 아래")
+            _quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)
     with bottom_right:
         with st.container(key="quad_cell_map"):
-            market_label = {"us": "미국", "kr": "한국"}.get(QUAD_MARKET, QUAD_MARKET)
-            metric_label = metric_labels().get(QUAD_METRIC, QUAD_METRIC)
-            md(f'<div class="q-cap"><span class="bar"></span>🗺️ 시장 지도'
-               f'<span class="s">{market_label} · {metric_label}</span></div>')
+            # 제목과 시장·기준 선택을 한 줄에
+            cap_col, mkt_col, met_col = st.columns([1.0, 0.85, 1.1],
+                                                   vertical_alignment="center", gap="small")
+            with cap_col:
+                md('<div class="q-cap"><span class="bar"></span>🗺️ 시장 지도</div>')
+            with mkt_col:
+                market_label = st.selectbox(
+                    "시장", list(QUAD_MARKET_OPTIONS), key=QUAD_MARKET_KEY,
+                    index=list(QUAD_MARKET_OPTIONS.values()).index(QUAD_MARKET),
+                    label_visibility="collapsed", help="이 칸에 그릴 시장(미국·한국)을 고릅니다.")
+            with met_col:
+                metrics = metric_labels()
+                metric = st.selectbox(
+                    "기준", list(metrics), format_func=lambda k: metrics[k], key=QUAD_METRIC_KEY,
+                    index=list(metrics).index(QUAD_METRIC), label_visibility="collapsed",
+                    help="등락률 기준(오늘·1개월·3개월)을 고릅니다.")
             try:
                 with st.spinner("시장 지도를 그리는 중…"):
-                    map_snap = load_market_map(QUAD_MARKET)
-                render_market_body(map_snap, QUAD_METRIC, kst_hm(), compact=True)
+                    map_snap = load_market_map(QUAD_MARKET_OPTIONS[market_label])
+                render_market_body(map_snap, metric, kst_hm(), compact=True)
             except MarketMapError as exc:
                 st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
             except Exception as exc:  # noqa: BLE001
@@ -2910,6 +3015,12 @@ def _refresh_button(key: str, label: str = REFRESH_LABEL) -> None:
         refresh_data()
 
 
+def refresh_quad() -> None:
+    """4분할의 🔄 — 배지·시세 캐시를 비우고 트레이딩뷰 차트(iframe)도 새 문서로 다시 띄운다."""
+    st.session_state[CHART_RELOAD_KEY] = chart_reload_count() + 1
+    refresh_data()
+
+
 def _stale_state(key: str) -> bool:
     """새로고침 뒤에 세션에 남아 있는 옛 결과를 버린다(버렸으면 True).
 
@@ -2943,11 +3054,17 @@ md(
     '<span class="app-tag">STOCK CARD</span></div>')
 
 # 버튼은 헤더 옆이 아니라 '탭 바로 위' 한 줄에 놓아, 좁은 폰에서 제목이 두 줄로 끊기지 않게 한다
-rf_col, stamp_col = st.columns([1.15, 2.0], vertical_alignment="center")
-with rf_col:
-    _refresh_button("refresh_top")
-with stamp_col:
-    md(_stamp_html())
+with st.container(key="app_head_row"):
+    rf_col, quad_col, stamp_col = st.columns([1.05, 0.95, 1.55], vertical_alignment="center")
+    with rf_col:
+        _refresh_button("refresh_top")
+    with quad_col:
+        # 갤럭시탭 4분할로 한 번에 — 누르면 주소가 ?view=quad가 되어 네 칸 화면이 뜬다
+        if st.button("🧩 4분할", key="to_quad", width="stretch",
+                     help="갤럭시탭을 가로로 눕혀 네 칸(실시간 차트 2 + 추세 판정 + 시장 지도)을 한 화면에 봅니다."):
+            open_quad_view()
+    with stamp_col:
+        md(_stamp_html())
 
 tab_card, tab_trend, tab_screener, tab_pair, tab_map = st.tabs(
     ["📊 종목 분석", "📈 추세 차트", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도"]

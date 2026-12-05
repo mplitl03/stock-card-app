@@ -844,7 +844,7 @@ def test_live_chart_gap_badge() -> None:
 
     # 차트 바로 위에 붙어 있는지(소스 순서: 배지 -> 위젯)
     src = (ROOT / "app.py").read_text()
-    body = src.split("def _render_live_chart(", 1)[1].split("\ndef ", 1)[0]
+    body = src.split("def _embed_live_chart(", 1)[1].split("\ndef ", 1)[0]
     assert body.index("_render_gap_badge(") < body.index("_embed_html("), \
         "배지가 차트 위젯보다 아래에 그려집니다"
 
@@ -998,9 +998,11 @@ def test_chart_refresh_source_guard() -> None:
 
     head = src.split("def _render_live_chart(", 1)[1].split("\ndef ", 1)[0]
     assert "CHART_REFRESH_KEY" in head, "제목 줄에 새로고침 버튼이 없습니다"
-    assert head.index("CHART_REFRESH_KEY") < head.index("_render_gap_badge(") < head.index("_embed_html("), \
+    assert "_embed_live_chart(choice)" in head, "탭이 공용 배지·차트 함수를 쓰지 않습니다"
+    live = src.split("def _embed_live_chart(", 1)[1].split("\ndef ", 1)[0]
+    assert live.index("_render_gap_badge(") < live.index("_embed_html("), \
         "버튼·배지·차트 순서가 아닙니다"
-    assert "chart_reload_count()" in head, "위젯에 다시 로드 횟수를 넘기지 않습니다"
+    assert "chart_reload_count()" in live, "위젯에 다시 로드 횟수를 넘기지 않습니다"
 
     widget = src.split("def tradingview_chart_html(", 1)[1].split("\ndef ", 1)[0]
     assert "data-reload=" in widget, "위젯 HTML에 다시 로드 표식이 없습니다"
@@ -2095,8 +2097,8 @@ def test_kst_hm_source_guard() -> None:
     assert src.count('"at": kst_hm()') == 3, src.count('"at": kst_hm()')
     # 시장 지도 본문은 4분할과 같이 쓰려고 state["at"] 대신 asof_at 인자로 받는다
     assert src.count('{state["at"]} KST</b>') == 2, src.count('{state["at"]} KST</b>')
-    # 시장 지도 본문은 4분할(compact)·5번 탭 두 모습이 같은 함수라 asof_at을 두 번 쓴다
-    assert src.count('{asof_at} KST</b>') == 2, src.count('{asof_at} KST</b>')
+    # 시장 지도 본문은 4분할(compact·한 줄)과 5번 탭 두 모습이 같은 함수라 asof_at을 두 번 쓴다
+    assert src.count("{asof_at} KST") == 2, src.count("{asof_at} KST")
 
 
 def test_refresh_source_guard() -> None:
@@ -3134,18 +3136,37 @@ def test_widget_script_runs() -> None:
 
 
 def test_quad_mode_source_guard() -> None:
-    """🧩 4분할 — ?view=quad 게이트, 왼쪽 칸 선택(네 가지), 기존 탭 렌더 재사용(복제 없음)."""
+    """🧩 4분할 — ?view=quad 게이트, 네 칸 선택(실시간 차트·추세·지도), 탭 렌더 재사용(복제 없음)."""
     src = (ROOT / "app.py").read_text()
     for token in (
         'QUAD_VIEW_VALUE = "quad"',
-        "QUAD_CELL_OPTIONS",
-        'QUAD_TOP_KEY = "quad_pair_top"',
-        'QUAD_BOTTOM_KEY = "quad_pair_bottom"',
-        'QUAD_TOP_DEFAULT = "S&P/나스닥(ES/NQ)"',
-        'QUAD_BOTTOM_DEFAULT = "S&P500 단독"',
+        'QUAD_LIVE_TOP_KEY = "quad_live_top"',
+        'QUAD_LIVE_BOTTOM_KEY = "quad_live_bottom"',
+        'QUAD_LIVE_TOP_DEFAULT = "S&P500 ↔ 나스닥100 (ES/NQ)"',
+        'QUAD_LIVE_BOTTOM_DEFAULT = "S&P500 단독"',
         "def quad_requested()",
         "def render_quad_view()",
+        "def _quad_live_cell(",
+        "def _embed_live_chart(",
         'st.columns(2, gap="small")',
+        # 탭 ⇄ 4분할 전환 버튼(주소의 view 파라미터로 오간다)
+        'st.button("🧩 4분할", key="to_quad"',
+        'st.button("📑 탭으로", key="quad_to_tabs"',
+        'st.query_params["view"] = QUAD_VIEW_VALUE',
+        '"view" in st.query_params',
+        # 오른쪽 위: 주기 하나 + 4대 지수 2×2 카드(같은 judge_trend·강도 규칙)
+        'QUAD_TREND_NAMES = ("코스피", "S&P500", "나스닥100", "다우")',
+        'key=QUAD_TREND_TF_KEY', 'def load_quad_trend_cards(', 'def _quad_trend_cards_html(',
+        "judge_trend(bars, tf)", "_tc_pips(st_)",
+        "md(_quad_trend_cards_html(trend_rows, trend_tf))",
+        # 오른쪽 아래: 시장·기준 선택
+        'key=QUAD_MARKET_KEY', 'key=QUAD_METRIC_KEY',
+        "render_market_body(map_snap, metric, kst_hm(), compact=True)",
+        # 왼쪽 두 칸은 4번 탭의 실시간 차트를 그대로 쓴다(같은 TV_CHARTS 9가지·같은 배지)
+        '_quad_live_cell("top", QUAD_LIVE_TOP_DEFAULT)',
+        '_quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)',
+        "list(TV_CHARTS), index=list(TV_CHARTS).index(default_label)",
+        "cell=f\"quad_{side}\"",
     ):
         assert token in src, f"4분할 코드에 '{token}' 없음"
 
@@ -3155,31 +3176,25 @@ def test_quad_mode_source_guard() -> None:
     assert gate < tabs, "4분할 분기가 탭 렌더보다 뒤에 있습니다"
     assert "render_quad_view()\n    st.stop()" in src, "4분할에서 탭을 그리지 않고 멈추지 않습니다"
 
-    # 왼쪽 두 칸의 선택 상자 — 네 가지 옵션, 같은 옵션 목록, session_state 키
-    options = src[src.index("QUAD_CELL_OPTIONS"):src.index("QUAD_TOP_DEFAULT")]
-    for label in ("S&P/나스닥(ES/NQ)", "나스닥/다우(NQ/YM)", "S&P/다우(ES/YM)", "S&P500 단독"):
-        assert label in options, f"선택 옵션 '{label}' 없음"
-    assert "key=state_key" in src, "칸 선택이 session_state 키로 저장되지 않습니다"
-    assert "st.selectbox(" in src, "칸 선택 UI가 없습니다"
-    assert "index=list(QUAD_CELL_OPTIONS).index(default_label)" in src, "칸 선택 기본값이 없습니다"
-
     # 4분할은 새 구현이 아니라 기존 렌더에 compact 인자만 더해 쓴다
     assert "def render_trend_view(sym, tf, *, compact: bool = False)" in src
-    assert "def _render_pair(pair, compact: bool = False)" in src
     assert "def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False)" in src
-    assert "render_trend_view(trend_sym, QUAD_TREND_TIMEFRAME, compact=True)" in src
-    assert "_render_pair(pair, compact=True)" in src
-    assert "render_market_body(map_snap, QUAD_METRIC, kst_hm(), compact=True)" in src
-    # 기존 탭도 같은 함수를 그대로 부른다
+    # 기존 탭도 같은 함수를 그대로 부른다(왼쪽 칸도 4번 탭과 같은 실시간 차트)
     assert "    render_trend_view(sym, tf)\n" in src
-    assert "            _render_pair(pair)\n" in src
+    assert "    _render_pair(pair)\n" in src
     assert "    render_market_body(snap, metric, state[\"at\"])" in src
+    assert "    _embed_live_chart(choice)\n" in src
 
-    # 1분 자동 갱신은 칸별 fragment — 페이지 전체를 다시 그리지 않는다
-    assert "@st.fragment(run_every=QUAD_PAIR_REFRESH_SECONDS)" in src
-    assert "@st.fragment(run_every=QUAD_PAIR_REFRESH_SECONDS)\ndef _quad_cell" in src
+    # 배지(fragment)만 1분마다 돌고 iframe은 fragment 바깥에 있다 — 차트가 깜빡이지 않게
+    assert "@st.fragment(run_every=BADGE_REFRESH_SECONDS)\ndef _render_gap_badge" in src
+    badge = src[src.index("def _render_gap_badge"):src.index("def _render_live_chart")]
+    assert "_embed_html" not in badge, "iframe이 배지 fragment 안에 들어가 1분마다 차트가 리셋됩니다"
+    live = src[src.index("def _embed_live_chart"):]
+    live = live[:live.index("def _quad_live_cell")]
+    assert "_render_gap_badge(" in live and "_embed_html(" in live, \
+        "배지(fragment)와 iframe을 함께 그리는 공용 함수가 없습니다"
 
-    # 단독 칸의 차트도 같은 build_trend_figure(compact=True) — 가격 칸 코드는 하나
+    # 단독 칸 차트도 같은 build_trend_figure — 가격 칸 코드는 하나
     tc = (ROOT / "trend_chart.py").read_text()
     assert "compact: bool = False) -> go.Figure:" in tc
     assert "rows=1 if compact else 3" in tc
@@ -3189,7 +3204,7 @@ def test_quad_mode_source_guard() -> None:
 
 
 def test_quad_view_renders() -> None:
-    """🧩 ?view=quad — 탭 없이 네 칸, 칸 선택 기본값·전환, 차트 높이, 같은 페어 두 칸."""
+    """🧩 ?view=quad — 탭 없이 네 칸, 칸 선택 기본값·전환, 차트 높이, 같은 차트 두 칸."""
     import json
 
     import streamlit
@@ -3201,42 +3216,53 @@ def test_quad_view_renders() -> None:
         at.run()
         _no_exception(at)
         assert len(at.tabs) == 0, "4분할인데 탭을 그렸습니다"
-        sels = [at.selectbox(key="quad_pair_top"), at.selectbox(key="quad_pair_bottom")]
-        assert [(s.key, s.value) for s in sels] == [
-            ("quad_pair_top", "S&P/나스닥(ES/NQ)"),
-            ("quad_pair_bottom", "S&P500 단독"),
-        ], [(s.key, s.value) for s in sels]
-        assert list(sels[0].options) == ["S&P/나스닥(ES/NQ)", "나스닥/다우(NQ/YM)",
-                                         "S&P/다우(ES/YM)", "S&P500 단독"], sels[0].options
+        # 왼쪽 두 칸: 실시간 차트 9가지 중 고른다(기본 위 ES/NQ · 아래 S&P500 단독)
+        assert (at.selectbox(key="quad_live_top").value,
+                at.selectbox(key="quad_live_bottom").value) == (
+            "S&P500 ↔ 나스닥100 (ES/NQ)", "S&P500 단독")
+        assert list(at.selectbox(key="quad_live_top").options)[0] == "나스닥100 ↔ 다우 (MNQ)"
+        assert len(at.selectbox(key="quad_live_top").options) == 9
+        # 오른쪽 위: 주기 기본 일봉(종목 선택 없음 — 4대 지수를 함께 본다)
+        assert at.selectbox(key="quad_trend_tf").value == "일봉"
+        assert list(at.selectbox(key="quad_trend_tf").options) == ["주봉", "일봉", "15분봉"]
+        assert "quad_trend_symbol" not in {e.key for e in at.get("selectbox")}, \
+            "4대 지수 카드인데 종목 선택이 남아 있습니다"
+        assert (at.selectbox(key="quad_map_market").value, at.selectbox(key="quad_map_metric").value) == \
+            ("미국", "today")
 
+        # 오른쪽 위는 판정 카드만(차트 없음) — 차트는 아래 지도 히트맵 하나
         heights = sorted(json.loads(c.proto.spec)["layout"]["height"] for c in at.get("plotly_chart"))
-        assert heights == [200, 270, 280], f"4분할 차트 높이 {heights}"
-        assert len(at.get("image")) == 1, "왼쪽 위 페어 스프레드 차트가 없습니다"
+        assert heights == [322], f"4분할 차트 높이 {heights}"
 
         body = " ".join(str(m.value) for m in at.markdown)
-        for token in ("4분할", "왼쪽 위", "왼쪽 아래", "추세 차트", "시장 지도",
-                      "ES/NQ", "S&P500", "q-ratio", "fp-verdict"):
+        for token in ("4분할", 'data-side="top"', 'data-side="bottom"', "추세 판정", "시장 지도",
+                      "코스피", "S&P500", "나스닥100", "다우", "q-tc-grid", "fp-gap"):
             assert token in body, f"4분할 화면에 '{token}' 없음"
-        # 단독 칸: 주봉·일봉·15분봉 배지 세 개(같은 강도 표기 규칙)
-        assert body.count("tc-tf-chip") >= 3, "단독 칸의 세 주기 배지가 없습니다"
-        assert re.search(r"(주봉|일봉|15분봉) · (강한 롱|강한 숏|롱|숏|중립) \(\d/4\)", body), body[:400]
+        assert len(re.findall(r'<div class="q-tc ', body)) == 4, "4대 지수 카드가 4개가 아닙니다"
 
-        # 선택을 바꾸면 그 칸만 다른 페어로 바뀐다
-        at.selectbox(key="quad_pair_top").set_value("S&P/다우(ES/YM)").run()
+        # 왼쪽 위·아래 두 칸 모두 트레이딩뷰 iframe(실시간 차트)이 그려진다 — 같은 화면에 둘
+        embeds = at.get("iframe")
+        assert len(embeds) == 2, f"실시간 차트 iframe {len(embeds)}개"
+
+        # 선택을 바꾸면 그 칸만 바뀐다(위지 아래가 바뀌어도 서로 영향 없음)
+        at.selectbox(key="quad_live_bottom").set_value("다우 단독 (MYM)").run()
+        _no_exception(at)
+        assert at.selectbox(key="quad_live_bottom").value == "다우 단독 (MYM)"
+        assert at.selectbox(key="quad_live_top").value == "S&P500 ↔ 나스닥100 (ES/NQ)"
+        assert len(at.get("iframe")) == 2, "실시간 차트 두 칸이 그려지지 않았습니다"
+
+        # 두 칸 같은 심볼을 골라도 키 충돌 없이 두 위젯이 남는다
+        at.selectbox(key="quad_live_bottom").set_value("S&P500 ↔ 나스닥100 (ES/NQ)").run()
+        _no_exception(at)
+        assert len(at.get("iframe")) == 2, "같은 심볼 두 칸이 그려지지 않았습니다"
+
+        # 주기를 바꾸면 4대 지수 카드가 그 주기로 다시 판정된다
+        at.selectbox(key="quad_trend_tf").set_value("주봉").run()
         _no_exception(at)
         body = " ".join(str(m.value) for m in at.markdown)
-        assert "ES/YM" in body, "바꾼 페어가 화면에 없습니다"
-
-        # 두 칸이 같은 페어여도 키 충돌 없이 두 장이 그려진다
-        at.selectbox(key="quad_pair_bottom").set_value("S&P/다우(ES/YM)").run()
-        _no_exception(at)
-        assert len(at.get("image")) == 2, "같은 페어를 고른 두 칸이 그려지지 않았습니다"
-
-        # 두 칸 모두 단독이어도 차트 키가 부딪히지 않는다
-        at.selectbox(key="quad_pair_top").set_value("S&P500 단독").run()
-        _no_exception(at)
-        assert len(at.get("image")) == 1, "아래 칸 페어 차트가 사라졌습니다"
-        assert len(at.get("plotly_chart")) == 3, len(at.get("plotly_chart"))
+        assert "주봉" in body, "바꾼 주기가 판정 카드에 없습니다"
+        assert len(re.findall(r'<div class="q-tc ', body)) == 4, "주기를 바꾼 뒤 카드가 4개가 아닙니다"
+        assert len(at.get("plotly_chart")) == 1, len(at.get("plotly_chart"))
     finally:
         streamlit.query_params = saved
 
