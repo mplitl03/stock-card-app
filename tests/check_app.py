@@ -2095,7 +2095,8 @@ def test_kst_hm_source_guard() -> None:
     assert src.count('"at": kst_hm()') == 3, src.count('"at": kst_hm()')
     # 시장 지도 본문은 4분할과 같이 쓰려고 state["at"] 대신 asof_at 인자로 받는다
     assert src.count('{state["at"]} KST</b>') == 2, src.count('{state["at"]} KST</b>')
-    assert src.count('{asof_at} KST</b>') == 1, src.count('{asof_at} KST</b>')
+    # 시장 지도 본문은 4분할(compact)·5번 탭 두 모습이 같은 함수라 asof_at을 두 번 쓴다
+    assert src.count('{asof_at} KST</b>') == 2, src.count('{asof_at} KST</b>')
 
 
 def test_refresh_source_guard() -> None:
@@ -3158,8 +3159,9 @@ def test_quad_mode_source_guard() -> None:
     options = src[src.index("QUAD_CELL_OPTIONS"):src.index("QUAD_TOP_DEFAULT")]
     for label in ("S&P/나스닥(ES/NQ)", "나스닥/다우(NQ/YM)", "S&P/다우(ES/YM)", "S&P500 단독"):
         assert label in options, f"선택 옵션 '{label}' 없음"
-    assert "default=default_label, key=state_key" in src, "칸 선택이 session_state 키로 저장되지 않습니다"
-    assert "st.segmented_control(" in src, "칸 선택 UI가 없습니다"
+    assert "key=state_key" in src, "칸 선택이 session_state 키로 저장되지 않습니다"
+    assert "st.selectbox(" in src, "칸 선택 UI가 없습니다"
+    assert "index=list(QUAD_CELL_OPTIONS).index(default_label)" in src, "칸 선택 기본값이 없습니다"
 
     # 4분할은 새 구현이 아니라 기존 렌더에 compact 인자만 더해 쓴다
     assert "def render_trend_view(sym, tf, *, compact: bool = False)" in src
@@ -3199,16 +3201,16 @@ def test_quad_view_renders() -> None:
         at.run()
         _no_exception(at)
         assert len(at.tabs) == 0, "4분할인데 탭을 그렸습니다"
-        sels = at.get("segmented_control")
+        sels = [at.selectbox(key="quad_pair_top"), at.selectbox(key="quad_pair_bottom")]
         assert [(s.key, s.value) for s in sels] == [
             ("quad_pair_top", "S&P/나스닥(ES/NQ)"),
             ("quad_pair_bottom", "S&P500 단독"),
         ], [(s.key, s.value) for s in sels]
-        assert [s.options for s in sels][0] == ["S&P/나스닥(ES/NQ)", "나스닥/다우(NQ/YM)",
-                                               "S&P/다우(ES/YM)", "S&P500 단독"], sels[0].options
+        assert list(sels[0].options) == ["S&P/나스닥(ES/NQ)", "나스닥/다우(NQ/YM)",
+                                         "S&P/다우(ES/YM)", "S&P500 단독"], sels[0].options
 
         heights = sorted(json.loads(c.proto.spec)["layout"]["height"] for c in at.get("plotly_chart"))
-        assert heights == [200, 300, 300], f"4분할 차트 높이 {heights}"
+        assert heights == [200, 270, 280], f"4분할 차트 높이 {heights}"
         assert len(at.get("image")) == 1, "왼쪽 위 페어 스프레드 차트가 없습니다"
 
         body = " ".join(str(m.value) for m in at.markdown)
@@ -3220,18 +3222,18 @@ def test_quad_view_renders() -> None:
         assert re.search(r"(주봉|일봉|15분봉) · (강한 롱|강한 숏|롱|숏|중립) \(\d/4\)", body), body[:400]
 
         # 선택을 바꾸면 그 칸만 다른 페어로 바뀐다
-        at.get("segmented_control")[0].set_value("S&P/다우(ES/YM)").run()
+        at.selectbox(key="quad_pair_top").set_value("S&P/다우(ES/YM)").run()
         _no_exception(at)
         body = " ".join(str(m.value) for m in at.markdown)
         assert "ES/YM" in body, "바꾼 페어가 화면에 없습니다"
 
         # 두 칸이 같은 페어여도 키 충돌 없이 두 장이 그려진다
-        at.get("segmented_control")[1].set_value("S&P/다우(ES/YM)").run()
+        at.selectbox(key="quad_pair_bottom").set_value("S&P/다우(ES/YM)").run()
         _no_exception(at)
         assert len(at.get("image")) == 2, "같은 페어를 고른 두 칸이 그려지지 않았습니다"
 
         # 두 칸 모두 단독이어도 차트 키가 부딪히지 않는다
-        at.get("segmented_control")[0].set_value("S&P500 단독").run()
+        at.selectbox(key="quad_pair_top").set_value("S&P500 단독").run()
         _no_exception(at)
         assert len(at.get("image")) == 1, "아래 칸 페어 차트가 사라졌습니다"
         assert len(at.get("plotly_chart")) == 3, len(at.get("plotly_chart"))

@@ -198,9 +198,9 @@ QUAD_TREND_TIMEFRAME = "일봉"
 QUAD_MARKET = "us"
 QUAD_METRIC = "today"
 # 차트 높이(px) — 가로로 눕힌 태블릿에서 스크롤이 최소가 되게 낮게 잡는다
-QUAD_TREND_HEIGHT = 300
+QUAD_TREND_HEIGHT = 280
 QUAD_SINGLE_HEIGHT = 200
-QUAD_MAP_HEIGHT = 300
+QUAD_MAP_HEIGHT = 270
 QUAD_MAP_ASSUME_WIDTH = 620             # 히트맵이 글자 폭을 가늠할 때 쓰는 칸 폭(px)
 QUAD_MAP_SHOW_RS = False                 # 오른쪽 아래에 RS 지도까지 겹쳐 볼지(세로가 길어진다)
 QUAD_CACHE_SECONDS = 300                 # 4분할 단독 칸 시세 재사용 시간
@@ -1459,8 +1459,12 @@ def _tc_legend_html(detail: bool = False) -> str:
     return f'<div class="tc-lg-row">{items}</div>'
 
 
-def _tc_head_html(name: str, sym, summary: dict, source: str, timeframe: str) -> str:
-    """차트 위 머리 — 이름·현재가·등락률과 기준 시점(배지는 아래 판정 카드로 옮겼다)."""
+def _tc_head_html(name: str, sym, summary: dict, source: str, timeframe: str,
+                  compact: bool = False) -> str:
+    """차트 위 머리 — 이름·현재가·등락률과 기준 시점(배지는 아래 판정 카드로 옮겼다).
+
+    compact=True(4분할 칸)는 맨 아래 '등락률은 직전 봉 종가 대비' 줄을 뺀다.
+    """
     change = summary["change"]
     if change is None:
         tone, chg = "flat", "—"
@@ -1481,7 +1485,7 @@ def _tc_head_html(name: str, sym, summary: dict, source: str, timeframe: str) ->
         f'<div class="tc-meta">{when} {timeframe} 기준{partial} · 최근 {shown}봉 · 전체 {summary["bars"]}봉 · 출처 {source}</div></div>'
         f'<div class="tc-price">{_tc_price_text(summary["close"])}'
         f'<span class="chg {tone}">{chg}</span></div></div>'
-        f'<div class="tc-meta">등락률은 직전 {unit} 봉 종가 대비</div>'
+        + ("" if compact else f'<div class="tc-meta">등락률은 직전 {unit} 봉 종가 대비</div>')
     )
 
 
@@ -1785,7 +1789,7 @@ def render_trend_view(sym, tf, *, compact: bool = False) -> None:
         return
 
     head_name = intraday_name(sym) if tf == INTRADAY_TF else sym.name
-    md(_tc_head_html(head_name, sym, summary, source, tf))
+    md(_tc_head_html(head_name, sym, summary, source, tf, compact=compact))
     md(_tc_verdict_html(verdict, big, small, compact=compact))
 
     if compact:
@@ -2583,10 +2587,15 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
     히트맵(높이 QUAD_MAP_HEIGHT)과 색 안내만 보인다. 지도의 색 규칙·계산은 같은 함수.
     """
     asof = snap.asof.isoformat() if snap.asof else "-"
-    md(
-        f'<div class="fp-asof">기준일 <b>{asof}</b> 종가 · {snap.label} '
-        f'<b>{snap.ok_count}종목</b> / {len(snap.sectors)}섹터 · '
-        f'<b>{asof_at} KST</b> 기준 · {snap.elapsed:.1f}초 · 출처 {snap.source}</div>')
+    if compact:
+        md(
+            f'<div class="fp-asof">기준일 <b>{asof}</b> 종가 · {snap.ok_count}종목 / '
+            f'{len(snap.sectors)}섹터 · <b>{asof_at} KST</b></div>')
+    else:
+        md(
+            f'<div class="fp-asof">기준일 <b>{asof}</b> 종가 · {snap.label} '
+            f'<b>{snap.ok_count}종목</b> / {len(snap.sectors)}섹터 · '
+            f'<b>{asof_at} KST</b> 기준 · {snap.elapsed:.1f}초 · 출처 {snap.source}</div>')
 
     # ---- 섹션 A: 지수 현황
     if not compact:
@@ -2608,7 +2617,8 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
         st.warning(f"히트맵을 그리지 못했습니다: {exc}")
     md(
         '<div class="mm-hint">빨강·주황 = 상승, 파랑·남색 = 하락, 회색 = 보합 근처. '
-        '칸이 작아 이름이 안 보이면 칸을 눌러 확인하세요.</div>')
+        + ("" if compact else '칸이 작아 이름이 안 보이면 칸을 눌러 확인하세요.')
+        + '</div>')
 
     if compact:
         if QUAD_MAP_SHOW_RS:
@@ -2686,9 +2696,10 @@ QUAD_CSS = """
 .q-cell .fp-verdict { padding: .38rem .55rem; margin: .12rem 0 0 0; }
 .q-cell .fp-verdict .t { font-size: .8rem; }
 .q-cell .fp-verdict .a { font-size: .71rem; margin-top: .1rem; }
-/* 칸 제목 옆 선택 상자 — 좁은 칸에서도 글자가 넘치지 않게 */
-.q-cell [data-testid="stSegmentedControl"] { margin-bottom: 0; }
-.q-cell [data-testid="stSegmentedControl"] button { font-size: .66rem; padding: .18rem .4rem; }
+/* 칸 제목 옆 선택 상자 — 좁은 칸에서도 글자가 넘치지 않게(selectbox) */
+.q-cell [data-testid="stSelectbox"] { margin-bottom: 0; }
+.q-cell [data-testid="stSelectbox"] div[data-baseweb="select"] { min-height: 2.05rem; }
+.q-cell [data-testid="stSelectbox"] div[data-baseweb="select"] * { font-size: .72rem !important; }
 </style>
 """
 
@@ -2763,7 +2774,7 @@ def render_quad_single(symbol: str, key_ns: str) -> None:
         st.error(f"이 칸만 불러오지 못했습니다 — {exc}")
         return
 
-    md(_tc_head_html(data["name"], data["sym"], data["summary"], data["source"], "일봉"))
+    md(_tc_head_html(data["name"], data["sym"], data["summary"], data["source"], "일봉", compact=True))
     md(_quad_badges_html(data))
     try:
         fig = build_trend_figure(data["daily"], data["name"], "일봉",
@@ -2797,9 +2808,10 @@ def _quad_cell(state_key: str, default_label: str, title: str) -> None:
     with cap_col:
         md(f'<div class="q-cap"><span class="bar"></span>{title}</div>')
     with pick_col:
-        picked = st.segmented_control(
+        picked = st.selectbox(
             "이 칸에 넣을 페어", list(QUAD_CELL_OPTIONS),
-            default=default_label, key=state_key, label_visibility="collapsed",
+            index=list(QUAD_CELL_OPTIONS).index(default_label),
+            key=state_key, label_visibility="collapsed",
             help="이 칸에 넣을 페어(또는 S&P500 단독)를 고릅니다. 위·아래 칸을 각각 다르게 고를 수 있습니다.",
         )
 
@@ -2853,7 +2865,7 @@ def render_quad_view() -> None:
             _quad_cell(QUAD_BOTTOM_KEY, QUAD_BOTTOM_DEFAULT, "⚖️ 왼쪽 아래")
     with bottom_right:
         with st.container(key="quad_cell_map"):
-            market_label = market_labels().get(QUAD_MARKET, QUAD_MARKET)
+            market_label = {"us": "미국", "kr": "한국"}.get(QUAD_MARKET, QUAD_MARKET)
             metric_label = metric_labels().get(QUAD_METRIC, QUAD_METRIC)
             md(f'<div class="q-cap"><span class="bar"></span>🗺️ 시장 지도'
                f'<span class="s">{market_label} · {metric_label}</span></div>')
