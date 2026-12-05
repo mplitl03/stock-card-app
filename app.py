@@ -2032,7 +2032,8 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_leg
     `cell`은 4분할처럼 한 화면에 같은 위젯이 둘 이상일 때의 구분표 — 문서에 실어
     React가 두 iframe을 다른 요소로 유지하게 한다(화면·동작은 같다).
     `compact`는 4분할 칸용 — 좁은 높이에서 캔들과 RSI가 같이 보이도록 위 툴바·아래
-    기간 막대·왼쪽 그리기 도구를 접는다(차트 자체·지표·색은 그대로).
+    기간 막대를 접는다(차트 자체·지표·색은 그대로). 왼쪽 그리기 도구는 compact와
+    무관하게 항상 접는다(`hide_side_toolbar: True`).
     """
     options: dict[str, object] = {
         "autosize": True,
@@ -2046,7 +2047,7 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_leg
         "gridColor": "rgba(42, 50, 66, 0.35)",
         "allow_symbol_change": True,
         "hide_top_toolbar": compact,     # 4분할 칸은 툴바를 접어 캔들·RSI에 높이를 준다
-        "hide_side_toolbar": compact,    # 그리기 도구(왼쪽)도 접는다 — 터치 실수 방지
+        "hide_side_toolbar": True,       # 왼쪽 그리기 도구는 항상 접는다 — 4번 탭·4분할 모두(터치 실수 방지)
         "hide_legend": not show_legend,  # 🏷️ 기본은 숨김(심볼명·시고저종·지표 값이 모바일 차트를 가림) — 누르면 켜서 지표 이름 확인
         "hide_volume": True,             # 거래량 막대·'227.05K' 박스 숨김 → 모바일에서 캔들 아래쪽 가림 방지
         "withdateranges": not compact,   # 4분할 칸은 아래 기간 막대도 뺀다

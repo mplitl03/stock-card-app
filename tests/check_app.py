@@ -704,6 +704,9 @@ def test_live_chart_widget() -> None:
     for token in required:
         assert token in doc, f"위젯 설정에 {token} 이(가) 없습니다"
 
+    # 왼쪽 그리기 도구(십자선·추세선·T·자 등)는 4번 탭에서도 항상 접는다(2026-12-05)
+    assert '"hide_side_toolbar": true' in doc, "4번 탭 왼쪽 그리기 도구가 다시 펼쳐졌습니다"
+
     # 2026-12-03 사용자 선택: 차트 선은 20·60 이평선 두 개만 — VWAP은 빼 둔다
     assert '"VWAP@tv-basicstudies"' not in doc, "VWAP 지표가 아직 붙어 있습니다"
 
@@ -985,6 +988,34 @@ def test_chart_refresh_button() -> None:
         futures_pair.fetch_contract_bars = original
         futures_pair.fetch_spot_bars = original_spot
         st.cache_data.clear()
+
+
+def test_side_toolbar_always_hidden() -> None:
+    """🛠️ 왼쪽 그리기 도구는 4번 탭·4분할 모두 항상 숨긴다(compact 값에 따라 펼쳐지면 안 된다)."""
+    src = (ROOT / "app.py").read_text()
+    widget = src.split("def tradingview_chart_html(", 1)[1].split("\ndef ", 1)[0]
+    assert '"hide_side_toolbar": True' in widget, \
+        "hide_side_toolbar가 compact에 묶여 있습니다 — 4번 탭에서 왼쪽 그리기 도구가 펼쳐집니다"
+    assert '"hide_side_toolbar": compact' not in widget, \
+        "hide_side_toolbar가 아직 compact 값을 따릅니다"
+
+    # compact=True(4분할)에서도 같은 값이 실리는지: 위젯 함수만 떼어 내 직접 불러 본다
+    import json as _json
+
+    ns: dict[str, object] = {"json": _json, "TV_EMBED_SRC": "embed-widget-advanced-chart.js"}
+    exec("def tradingview_chart_html(" + widget, ns)   # noqa: S102 — 함수 하나만 실행한다
+    make_html = ns["tradingview_chart_html"]
+
+    spec = {"symbol": "CAPITALCOM:US100", "label": "나스닥100", "compare": "CAPITALCOM:US30"}
+    for compact in (False, True):
+        html = make_html(spec, 0, False, "cell", compact)
+        assert '"hide_side_toolbar": true' in html, f"compact={compact}에서 그리기 도구가 숨겨지지 않음"
+        if compact:
+            assert '"hide_top_toolbar": true' in html, "4분할은 위 툴바도 접혀야 합니다"
+            assert '"withdateranges": false' in html, "4분할은 아래 기간 막대도 빼야 합니다"
+        else:
+            assert '"hide_top_toolbar": false' in html, "4번 탭은 위 툴바가 남아야 합니다"
+            assert '"withdateranges": true' in html, "4번 탭은 아래 기간 막대가 남아야 합니다"
 
 
 def test_chart_refresh_source_guard() -> None:
@@ -3442,6 +3473,7 @@ def main() -> int:
     check("마이크로 선물 페어 계산(futures_pair)", test_futures_pair_module)
     check("마이크로 선물 양방향 탭 + 계약 입력기", test_futures_pair_tab)
     check("실시간 차트 위젯(트레이딩뷰 임베드·심볼 전환·범례·거래량 숨김)", test_live_chart_widget)
+    check("🛠️ 왼쪽 그리기 도구 항상 숨김(4번 탭·4분할)", test_side_toolbar_always_hidden)
     check("⚖️ 페어 판정 문구(기준/상대 지수 이름)", test_pair_verdict_labels_unit)
     check("⚖️ 차트 위 괴리율·RSI 배지(단위·스냅샷 일치)", test_pair_badge_module)
     check("⚖️ 배지 표시·심볼 전환 강조·차트 바로 위", test_live_chart_gap_badge)
