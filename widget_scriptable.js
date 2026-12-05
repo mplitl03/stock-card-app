@@ -156,8 +156,8 @@ function closeCell(cell) {
   cell.addSpacer();
 }
 
-function addHeadCell(row, label, L) {
-  const cell = centeredCell(row, L.cellW, L.headH);
+function addHeadCell(row, label, L, w) {
+  const cell = centeredCell(row, w || L.cellW, L.headH);
   const t = cell.addText(label);
   t.font = Font.mediumSystemFont(L.headFont);
   t.textColor = new Color(C.faint);
@@ -563,7 +563,7 @@ function medHeadCells(cols, L) {
   cols.addSpacer(L.cellGap);
   addHeadCell(cols, "일", L);
   cols.addSpacer(L.cellGap);
-  addHeadCell(cols, "15", L);
+  addHeadCell(cols, "15", L, 29);   // 두 자리 숫자가 잘리지 않게 조금 넓게
 }
 
 // 오른쪽 페어 한 줄 — 모든 칸이 고정 폭이라 어느 기기에서도 눌리지 않는다
@@ -693,7 +693,7 @@ async function buildMedium(widget, data) {
   const sLeft = medCell(sub, MED_LEFT_W, L.headH);
   sLeft.addSpacer(MED_NAME_W + 4);
   medHeadCells(sLeft, L);
-  sLeft.addSpacer(12);
+  sLeft.addSpacer(8);
 
   medDivider(sub, L.headH);
 
