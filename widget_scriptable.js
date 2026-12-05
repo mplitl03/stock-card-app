@@ -181,6 +181,7 @@ function addNameCell(row, label, L) {
 function addBadgeCell(row, verdict, score, preset, L) {
   const tk = tone(verdict, score, preset);
   const cell = centeredCell(row, L.cellW, L.rowH);
+  cell.spacing = 0;
   const badge = cell.addStack();
   badge.size = new Size(L.badgeW, L.badgeH);
   badge.cornerRadius = L.badgeRadius;
@@ -188,13 +189,14 @@ function addBadgeCell(row, verdict, score, preset, L) {
   badge.borderWidth = 0.5;
   badge.borderColor = new Color(tk.fg, 0.28);
   badge.centerAlignContent();
-  badge.addSpacer();
+  badge.spacing = 0;
+  // 스페이서 없이 글자가 캡슐 폭을 그대로 쓴다 — 스페이서가 폭을 먹어 글자가 잘리는 일을 막는다
   const t = badge.addText(tk.label);
   t.font = Font.semiboldMonospacedSystemFont(L.badgeFont);
   t.textColor = new Color(tk.fg);
   t.lineLimit = 1;
-  t.minimumScaleFactor = 0.8;
-  badge.addSpacer();
+  t.minimumScaleFactor = 0.75;
+  t.centerAlignText();
   closeCell(cell);
 }
 
@@ -525,15 +527,26 @@ async function buildList(widget, family, data) {
 // 왼쪽(지수 추세)과 오른쪽(페어 괴리율)을 같은 줄 위에 한 줄씩 같이 그린다.
 // 줄 높이를 양쪽이 공유하므로 글꼴이 조금 달라도 위아래가 어긋나지 않는다.
 const MED_ROW_H = 25;
-const MED_LEFT_W = 124;
+const MED_LEFT_W = 128;
+const MED_RIGHT_W = 158;
 const MED_DIV = 13;   // 6 + 1pt 선 + 6
+const MED_NAME_W = 34;
+const MED_CELL_W = 25;
+const MED_CELL_GAP = 1.5;
 
-function medRow(widget, h) {
+// 고정 폭 칸 — 기기에서 늘거나 줄지 않게 폭을 못박는다
+function medCell(row, w, h) {
+  const c = row.addStack();
+  c.size = new Size(w, h);
+  c.centerAlignContent();
+  c.spacing = 0;
+  return c;
+}
+
+function medRow(widget) {
   const row = widget.addStack();
   row.centerAlignContent();
   row.spacing = 0;
-  // 폭은 위젯에 맡긴다(0으로 고정하면 기기에서 내용 폭으로 줄어드는 경우가 있다)
-  row.size = new Size(0, 0);
   return row;
 }
 
@@ -553,9 +566,10 @@ function medHeadCells(cols, L) {
   addHeadCell(cols, "15", L);
 }
 
-function medPairCard(holder, pr, L) {
+// 오른쪽 페어 한 줄 — 모든 칸이 고정 폭이라 어느 기기에서도 눌리지 않는다
+function medPairCard(holder, pr) {
   const card = holder.addStack();
-  card.size = new Size(0, MED_ROW_H);
+  card.size = new Size(MED_RIGHT_W, MED_ROW_H);
   card.cornerRadius = 7;
   card.backgroundColor = new Color(C.card, 0.55);
   card.borderWidth = 0.5;
@@ -564,32 +578,34 @@ function medPairCard(holder, pr, L) {
   card.spacing = 0;
   card.setPadding(0, 5, 0, 5);
 
-  const name = card.addText(pr.label);
+  const nameCell = medCell(card, 43, MED_ROW_H - 4);
+  const name = nameCell.addText(pr.label);
   name.font = Font.semiboldSystemFont(11);
   name.textColor = new Color(C.text);
   name.lineLimit = 1;
-  name.minimumScaleFactor = 0.8;
+  name.minimumScaleFactor = 0.75;
+  name.leftAlignText();
 
-  card.addSpacer(3);
+  card.addSpacer(2);
 
-  const rsi = card.addText(pr.rsi == null ? "—" : pr.rsi.toFixed(1));
+  const rsiCell = medCell(card, 19, MED_ROW_H - 4);
+  const rsi = rsiCell.addText(pr.rsi == null ? "—" : pr.rsi.toFixed(1));
   rsi.font = Font.mediumMonospacedSystemFont(8);
   rsi.textColor = new Color(C.sub);
   rsi.lineLimit = 1;
+  rsi.leftAlignText();
 
-  card.addSpacer();
-
-  const gapText = pr.gap == null ? "—" : fmtPct(pr.gap);
-  const gap = card.addText(gapText);
-  gap.font = Font.boldMonospacedSystemFont(13.5);
+  const gapCell = medCell(card, 46, MED_ROW_H - 4);
+  const gap = gapCell.addText(pr.gap == null ? "—" : fmtPct(pr.gap));
+  gap.font = Font.boldMonospacedSystemFont(12.5);
   gap.textColor = new Color(
     pr.gap == null ? C.none : pr.gap > 0 ? C.up : pr.gap < 0 ? C.down : C.neutral
   );
   gap.lineLimit = 1;
-  gap.minimumScaleFactor = 0.75;
+  gap.minimumScaleFactor = 0.7;
   gap.rightAlignText();
 
-  card.addSpacer(4);
+  card.addSpacer(3);
 
   const tk = PAIR_TONE[pr.state] || PAIR_TONE["중립"];
   const badge = card.addStack();
@@ -599,13 +615,13 @@ function medPairCard(holder, pr, L) {
   badge.borderWidth = 0.5;
   badge.borderColor = new Color(tk.fg, pr.hot ? 0.55 : tk.border);
   badge.centerAlignContent();
-  badge.addSpacer();
+  badge.spacing = 0;
   const label = badge.addText(pr.state || "—");
   label.font = Font.semiboldSystemFont(8);
   label.textColor = new Color(pr.state ? tk.fg : C.none);
   label.lineLimit = 1;
-  label.minimumScaleFactor = 0.8;
-  badge.addSpacer();
+  label.minimumScaleFactor = 0.7;
+  label.centerAlignText();
 }
 
 async function buildMedium(widget, data) {
@@ -632,100 +648,104 @@ async function buildMedium(widget, data) {
   }
   const pairRows = pairs && pairs.rows ? pairs.rows : [];
 
-  // ── 첫 줄: 두 패널 제목 ──
-  const head = medRow(widget, 16);
-  const hLeft = head.addStack();
-  hLeft.size = new Size(MED_LEFT_W, 16);
-  hLeft.centerAlignContent();
-  const title = hLeft.addText("지수 추세");
+  // ── 첫 줄: 제목 + 시각 ──
+  const head = medRow(widget);
+  const hLeft = medCell(head, MED_LEFT_W, 16);
+  const titleCell = medCell(hLeft, 90, 16);
+  const title = titleCell.addText("지수 추세");
   title.font = Font.boldSystemFont(L.title);
   title.textColor = new Color(C.text);
   title.lineLimit = 1;
-  hLeft.addSpacer();
-  const stamp = hLeft.addText(data && data.updated_at ? data.updated_at : "--:--");
+  title.leftAlignText();
+  const stampCell = medCell(hLeft, MED_LEFT_W - 90, 16);
+  const stamp = stampCell.addText(data && data.updated_at ? data.updated_at : "--:--");
   stamp.font = Font.mediumMonospacedSystemFont(L.time);
   stamp.textColor = new Color(C.faint);
   stamp.lineLimit = 1;
+  stamp.minimumScaleFactor = 0.8;
+  stamp.rightAlignText();
 
   medDivider(head, 16);
 
-  const hRight = head.addStack();
-  hRight.centerAlignContent();
-  const ptitle = hRight.addText("페어 괴리율");
+  const hRight = medCell(head, MED_RIGHT_W, 16);
+  const ptitleCell = medCell(hRight, 84, 16);
+  const ptitle = ptitleCell.addText("페어 괴리율");
   ptitle.font = Font.boldSystemFont(L.title);
   ptitle.textColor = new Color(C.text);
   ptitle.lineLimit = 1;
-  hRight.addSpacer();
+  ptitle.minimumScaleFactor = 0.8;
+  ptitle.leftAlignText();
+  const statusCell = medCell(hRight, MED_RIGHT_W - 84, 16);
   if (pairs) {
     const live = pairs.mode === "spot";
-    const status = hRight.addText((live ? "● 실시간 " : "● 선물 ") + pairs.time);
+    const status = statusCell.addText((live ? "● 실시간 " : "● 선물 ") + pairs.time);
     status.font = Font.mediumMonospacedSystemFont(L.time);
     status.textColor = new Color(live ? C.live : C.delayed);
     status.lineLimit = 1;
     status.minimumScaleFactor = 0.8;
+    status.rightAlignText();
   }
 
   widget.addSpacer(L.headGapBefore);
 
   // ── 둘째 줄: 칸 머리글 ──
-  const sub = medRow(widget, L.headH);
-  const sLeft = sub.addStack();
-  sLeft.size = new Size(MED_LEFT_W, L.headH);
-  sLeft.centerAlignContent();
-  sLeft.spacing = 0;
-  sLeft.addSpacer();
+  const sub = medRow(widget);
+  const sLeft = medCell(sub, MED_LEFT_W, L.headH);
+  sLeft.addSpacer(MED_NAME_W + 4);
   medHeadCells(sLeft, L);
+  sLeft.addSpacer(12);
 
   medDivider(sub, L.headH);
 
-  const sRight = sub.addStack();
-  sRight.centerAlignContent();
-  sRight.addSpacer();
+  const sRight = medCell(sub, MED_RIGHT_W, L.headH);
   const subLabel = sRight.addText(pairs ? "괴리율 · RSI" : "시세 대기");
   subLabel.font = Font.mediumSystemFont(L.headFont);
   subLabel.textColor = new Color(C.faint);
   subLabel.lineLimit = 1;
+  subLabel.rightAlignText();
 
   widget.addSpacer(L.headGapAfter);
 
-  // ── 자료 줄 4개: 왼쪽 지수와 오른쪽 페어를 같은 높이에 나란히 ──
+  // ── 자료 줄 4개 ──
   for (let i = 0; i < 4; i++) {
-    const row = medRow(widget, MED_ROW_H);
-
-    const left = row.addStack();
-    left.size = new Size(MED_LEFT_W, MED_ROW_H);
-    left.centerAlignContent();
-    left.spacing = 0;
+    const row = medRow(widget);
+    const left = medCell(row, MED_LEFT_W, MED_ROW_H);
 
     const item = items[i];
     if (!items.length && i === 0) {
       const err = left.addText("데이터 없음 · 잠시 뒤 자동 갱신");
-      err.font = Font.mediumSystemFont(10);
+      err.font = Font.mediumSystemFont(9.5);
       err.textColor = new Color(C.faint);
       err.lineLimit = 1;
       err.minimumScaleFactor = 0.7;
     }
     if (item) {
-      addNameCell(left, SHORT_NAMES[item.name] || item.name, L);
-      left.addSpacer();
+      const nameCell = medCell(left, MED_NAME_W, MED_ROW_H);
+      const nm = nameCell.addText(SHORT_NAMES[item.name] || item.name);
+      nm.font = Font.semiboldSystemFont(L.name);
+      nm.textColor = new Color(C.text);
+      nm.lineLimit = 1;
+      nm.minimumScaleFactor = 0.7;
+      nm.leftAlignText();
+
+      left.addSpacer(4);
       addBadgeCell(left, item.weekly, item.weekly_score, item.weekly_strength, L);
       left.addSpacer(L.cellGap);
       addBadgeCell(left, item.daily, item.daily_score, item.daily_strength, L);
       left.addSpacer(L.cellGap);
       addBadgeCell(left, item.m15 || "-", item.m15_score, item.m15_strength, L);
+      left.addSpacer(12);
     }
 
     medDivider(row, MED_ROW_H);
 
-    const holder = row.addStack();
-    holder.centerAlignContent();
+    const holder = medCell(row, MED_RIGHT_W, MED_ROW_H);
     const pr = pairRows[i];
     if (pr) {
-      medPairCard(holder, pr, L);
+      medPairCard(holder, pr);
     }
   }
 }
-
 
 async function createWidget(family) {
   const widget = new ListWidget();

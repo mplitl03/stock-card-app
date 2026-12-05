@@ -3092,7 +3092,7 @@ def test_widget_script_runs() -> None:
 
     # 글씨 크기 — 괴리율 16pt 굵은 mono, 페어명 12pt, 상태 9.5pt
     gap_nodes = [n for n in med if n["kind"] == "text" and n["text"].endswith("%")]
-    assert {n["f"] for n in gap_nodes} == {13.5}, {n["f"] for n in gap_nodes}
+    assert {n["f"] for n in gap_nodes} == {12.5}, {n["f"] for n in gap_nodes}
     name_nodes = [n for n in med if n["kind"] == "text" and n["text"] in labels]
     assert {n["f"] for n in name_nodes} == {11}, name_nodes
     assert {n["f"] for n in med if n["kind"] == "text" and n["text"] == "눌림"} == {8}
