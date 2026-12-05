@@ -3158,27 +3158,32 @@ def test_quad_mode_source_guard() -> None:
         "def render_quad_view()",
         "def _quad_live_cell(",
         "def _embed_live_chart(",
-        'st.columns(2, gap="small")',
+        # 좌우 열 폭 비율 — 상단 막대의 selectbox(quad_split), 열은 그 비율을 그대로 받는다
+        'QUAD_SPLIT_KEY = "quad_split"',
+        'QUAD_SPLIT_OPTIONS = {"5:5": (5, 5), "6:4": (6, 4), "7:3": (7, 3)}',
+        'QUAD_SPLIT_DEFAULT = "6:4"',
+        "key=QUAD_SPLIT_KEY",
+        'format_func=lambda k: f"좌우 {k}"',
         # 탭 ⇄ 4분할 전환 버튼(주소의 view 파라미터로 오간다)
         'st.button("🧩 4분할", key="to_quad"',
         'st.button("📑 탭으로", key="quad_to_tabs"',
         'st.query_params["view"] = QUAD_VIEW_VALUE',
         '"view" in st.query_params',
-        # 오른쪽 위: 주기 하나 + 4대 지수 2×2 카드(같은 judge_trend·강도 규칙)
+        # 오른쪽 위: 주기 하나 + 4대 지수를 얇은 카드 네 장으로 한 줄(같은 judge_trend·강도 규칙)
         'QUAD_TREND_NAMES = ("코스피", "S&P500", "나스닥100", "다우")',
         'key=QUAD_TREND_TF_KEY', 'def load_quad_trend_cards(', 'def _quad_trend_cards_html(',
         "judge_trend(bars, tf)", "_tc_pips(st_)",
         "md(_quad_trend_cards_html(trend_rows, trend_tf))",
         # 오른쪽 아래: 시장·기준 선택
         'key=QUAD_MARKET_KEY', 'key=QUAD_METRIC_KEY',
-        "render_market_body(map_snap, metric, kst_hm(), compact=True)",
+        "render_market_body(map_snap, metric, kst_hm(), compact=True,",
         # 왼쪽 두 칸은 4번 탭의 실시간 차트를 그대로 쓴다(같은 TV_CHARTS 9가지·같은 배지)
         "_quad_live_cell(\"top\", QUAD_LIVE_TOP_DEFAULT)",
         '_quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)',
         "list(TV_CHARTS), index=list(TV_CHARTS).index(default_label)",
         "cell=f\"quad_{side}\"",
         # 화면 높이를 꽉 채우는 구조 — 두 열(왼쪽 차트 2, 오른쪽 판정+지도), 뷰포트 높이 미디어 쿼리
-        "left_col, right_col = st.columns(2, gap=\"small\")",
+        "left_col, right_col = st.columns(QUAD_SPLIT_OPTIONS[split], gap=\"small\")",
         "@media (min-width: 700px) and (min-height: 480px)",
         "height: 100dvh !important",
         ".st-key-quad_cell_map .js-plotly-plot",
@@ -3188,22 +3193,31 @@ def test_quad_mode_source_guard() -> None:
     ):
         assert token in src, f"4분할 코드에 '{token}' 없음"
 
-    # 4분할 오른쪽도 위/아래 반반 — 판정 카드 칸이 지도 칸과 같은 몫(1 1 0)을 받고,
-    # 카드 2×2가 그 절반 높이를 두 줄(1fr 1fr)로 정확히 나눠 채운다(2026-12-05 사용자 결정)
-    half = src[src.index("/* 칸 상자 — 네 칸이 남는 높이를 절반씩"):]
+    # 오른쪽 위는 얇은 카드 네 장이 가로 한 줄, 오른쪽 아래 지도가 남는 높이 전부를 갖는다
+    # (2026-12-05 사용자 요청: "4개를 일렬로", 반반 지시를 대체)
+    half = src[src.index("/* 칸 상자 — 왼쪽 두 칸(실시간 차트)은 남는 높이를 반씩"):]
     half = half[:half.index("/* 왼쪽 칸:")]
     for token in (
         ':has(> .st-key-quad_cell_top),', ':has(> .st-key-quad_cell_bottom),',
-        ':has(> .st-key-quad_cell_trend),', ':has(> .st-key-quad_cell_map)',
+        ':has(> .st-key-quad_cell_map)',
         "flex: 1 1 0 !important",
-        ".st-key-quad_cell_map, .st-key-quad_cell_trend {\n    height: 100% !important",
-        ".st-key-quad_cell_trend .q-tc-grid { flex: 1 1 auto; min-height: 0; height: 100%; grid-template-rows: 1fr 1fr; }",
-        "justify-content: space-between;",
+        ':has(> .st-key-quad_cell_trend) {\n    flex: 0 0 auto !important',
+        ".st-key-quad_cell_map {\n    height: 100% !important",
     ):
-        assert token in half or token in src, f"오른쪽 반반 CSS에 '{token}' 없음"
-    # 판정 칸이 자연 높이(flex 0 0 auto)로 남거나, 지도 칸 위에 여백을 남기면 구분선이 어긋난다
-    assert "padding-bottom: 1.25rem" not in src, "판정 칸에 다시 여백이 생겨 구분선이 어긋납니다"
-    assert ':has(> .st-key-quad_cell_trend) {\n    flex: 0 0 auto' not in src, "판정 칸이 자연 높이로 남아 있습니다"
+        assert token in half or token in src, f"오른쪽 카드 한 줄·지도 높이 CSS에 '{token}' 없음"
+    # 카드 네 장은 4열 그리드 한 줄 — 2×2로 되돌아가면 안 된다
+    cards_css = src[src.index("/* 오른쪽 위 — 4대 지수 판정을 얇은 카드 네 장으로"):]
+    cards_css = cards_css[:cards_css.index("/* 좁은 카드 줄")]
+    for token in (
+        ".q-tc-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));",
+        "container-type: inline-size;",
+        "min-height: 4.3rem;",
+    ):
+        assert token in cards_css, f"카드 한 줄 CSS에 '{token}' 없음"
+    assert "q-tc-grid" not in src, "2×2 카드 그리드(q-tc-grid)가 남아 있습니다"
+    # 판정 칸이 다시 절반 몫(1 1 0)을 받거나, 지도 위에 여백을 남기면 "카드 한 줄 + 지도 전부"가 깨진다
+    assert "padding-bottom: 1.25rem" not in src, "판정 칸에 다시 여백이 생겨 지도가 밀립니다"
+    assert "grid-template-rows: 1fr 1fr" not in src, "카드가 다시 두 줄(2×2)로 갈라집니다"
 
     # ?view=quad 일 때만, 탭을 그리기 전에 4분할 화면을 그리고 멈춘다
     gate = src.index("if quad_requested():")
@@ -3213,7 +3227,7 @@ def test_quad_mode_source_guard() -> None:
 
     # 4분할은 새 구현이 아니라 기존 렌더에 compact 인자만 더해 쓴다
     assert "def render_trend_view(sym, tf, *, compact: bool = False)" in src
-    assert "def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False)" in src
+    assert "def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False,\n                       assume_width: int | None = None)" in src
     # 기존 탭도 같은 함수를 그대로 부른다(왼쪽 칸도 4번 탭과 같은 실시간 차트)
     assert "    render_trend_view(sym, tf)\n" in src
     assert "    _render_pair(pair)\n" in src
@@ -3257,6 +3271,9 @@ def test_quad_view_renders() -> None:
             "S&P500 ↔ 나스닥100 (ES/NQ)", "S&P500 단독")
         assert list(at.selectbox(key="quad_live_top").options)[0] == "나스닥100 ↔ 다우 (MNQ)"
         assert len(at.selectbox(key="quad_live_top").options) == 9
+        # 상단 막대: 좌우 비율 기본 6:4(5:5·6:4·7:3)
+        assert at.selectbox(key="quad_split").value == "6:4"
+        assert list(at.selectbox(key="quad_split").options) == ["좌우 5:5", "좌우 6:4", "좌우 7:3"]
         # 오른쪽 위: 주기 기본 일봉(종목 선택 없음 — 4대 지수를 함께 본다)
         assert at.selectbox(key="quad_trend_tf").value == "일봉"
         assert list(at.selectbox(key="quad_trend_tf").options) == ["주봉", "일봉", "15분봉"]
@@ -3271,7 +3288,7 @@ def test_quad_view_renders() -> None:
 
         body = " ".join(str(m.value) for m in at.markdown)
         for token in ("4분할", 'data-side="top"', 'data-side="bottom"', "추세 판정", "시장 지도",
-                      "코스피", "S&P500", "나스닥100", "다우", "q-tc-grid", "fp-gap"):
+                      "코스피", "S&P500", "나스닥100", "다우", "q-tc-row", "fp-gap"):
             assert token in body, f"4분할 화면에 '{token}' 없음"
         assert len(re.findall(r'<div class="q-tc ', body)) == 4, "4대 지수 카드가 4개가 아닙니다"
 
@@ -3297,9 +3314,18 @@ def test_quad_view_renders() -> None:
         at.selectbox(key="quad_trend_tf").set_value("주봉").run()
         _no_exception(at)
         body = " ".join(str(m.value) for m in at.markdown)
-        assert "주봉" in body, "바꾼 주기가 판정 카드에 없습니다"
+        assert at.selectbox(key="quad_trend_tf").value == "주봉", "바꾼 주기가 남지 않았습니다"
         assert len(re.findall(r'<div class="q-tc ', body)) == 4, "주기를 바꾼 뒤 카드가 4개가 아닙니다"
         assert len(at.get("plotly_chart")) == 1, len(at.get("plotly_chart"))
+
+        # 좌우 비율을 바꾸면 그 값이 남고, 네 칸과 카드 네 장은 그대로다
+        at.selectbox(key="quad_split").set_value("7:3").run()
+        _no_exception(at)
+        assert at.selectbox(key="quad_split").value == "7:3"
+        body = " ".join(str(m.value) for m in at.markdown)
+        assert len(re.findall(r'<div class="q-tc ', body)) == 4, "비율을 바꾼 뒤 카드가 4개가 아닙니다"
+        assert len(_chart_iframes(at)) == 2, "비율을 바꾼 뒤 실시간 차트 두 칸이 사라졌습니다"
+        assert "q-tc-row" in body, "비율을 바꾼 뒤 카드 한 줄이 아닙니다"
     finally:
         streamlit.query_params = saved
 

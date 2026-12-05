@@ -187,6 +187,10 @@ QUAD_LIVE_BOTTOM_DEFAULT = "S&P500 단독"               # 왼쪽 아래 기본
 QUAD_SIDE_BADGES = {"top": "위", "bottom": "아래"}   # 칸 앞 배지(좁아도 안 잘림)
 # 트레이딩뷰 15분봉은 아래 RSI 패널까지 들어가므로 210px 아래로는 줄이지 않는다
 QUAD_LIVE_HEIGHT = 225
+# 좌우 열 폭 비율 — 왼쪽(실시간 차트 두 칸) : 오른쪽(판정 카드·시장 지도). 2026-12-05 요청
+QUAD_SPLIT_KEY = "quad_split"           # 상단 막대의 좌우 비율 선택 키
+QUAD_SPLIT_OPTIONS = {"5:5": (5, 5), "6:4": (6, 4), "7:3": (7, 3)}
+QUAD_SPLIT_DEFAULT = "6:4"              # 기본은 차트를 조금 더 크게
 # 오른쪽 위 추세 판정 · 오른쪽 아래 시장 지도 기본값(화면에서 칸마다 고른다)
 QUAD_TREND_TF_KEY = "quad_trend_tf"     # 오른쪽 위 주기 선택(4대 지수 공통)
 QUAD_TREND_TIMEFRAME = "일봉"
@@ -2587,11 +2591,13 @@ def render_market_map_tab() -> None:
     render_market_body(snap, metric, state["at"])
 
 
-def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False) -> None:
+def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False,
+                       assume_width: int | None = None) -> None:
     """시장 지도 본문 — 지수·섹터 히트맵·RS 지도·주도 섹터. 5번 탭과 4분할 칸이 함께 쓴다.
 
     compact=True는 4분할 오른쪽 아래 칸용 — 지수 스트립·RS 지도·주도 섹터·도움말을 접고
     히트맵(높이 QUAD_MAP_HEIGHT)과 색 안내만 보인다. 지도의 색 규칙·계산은 같은 함수.
+    assume_width는 히트맵이 라벨 폭을 가늠할 때 쓰는 칸 폭이다(4분할은 좌우 비율만큼 좁힌다).
     """
     asof = snap.asof.isoformat() if snap.asof else "-"
     metrics = metric_labels()
@@ -2616,7 +2622,7 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
         heat = build_heatmap_figure(
             snap, metric,
             height=QUAD_MAP_HEIGHT if compact else 560,
-            assume_width=QUAD_MAP_ASSUME_WIDTH if compact else None,
+            assume_width=(assume_width or QUAD_MAP_ASSUME_WIDTH) if compact else None,
         )
         _mm_plot(heat, "quad_mm_heat" if compact else "mm_heat")
     except Exception as exc:  # noqa: BLE001
@@ -2708,36 +2714,59 @@ QUAD_CSS = """
 .q-live .fp-gap .g { font-size: .64rem; padding: .1rem .36rem; gap: .22rem; }
 .q-live-note { font-size: .58rem; font-weight: 650; color: #66738A; overflow: hidden;
   text-overflow: ellipsis; }
-/* 오른쪽 위 — 4대 지수 판정 네모 칸 2×2 (추세 차트와 같은 배지·강도 규칙) */
-.q-tc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; }
-.q-tc { border: 1px solid #2A3547; border-radius: 10px; padding: .55rem .6rem .58rem .6rem;
-  background: rgba(255, 255, 255, .025); min-width: 0; }
+/* 오른쪽 위 — 4대 지수 판정을 얇은 카드 네 장으로 가로 한 줄 (2026-12-05 사용자 요청).
+   카드 폭이 열 폭의 1/4이라 글자를 카드 폭에 비례해 줄인다(cqw + clamp).
+   브라우저가 컨테이너 쿼리를 몰라도 위의 px 폴백(.n .76rem …)으로 그려진다. */
+.q-tc-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem;
+  container-type: inline-size; }
+.q-tc { border: 1px solid #2A3547; border-radius: 9px; padding: .3rem .38rem .28rem .38rem;
+  background: rgba(255, 255, 255, .025); min-width: 0; min-height: 4.3rem; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: center; gap: .05rem; }
 .q-tc.long { border-color: #4A2B2B; background: linear-gradient(180deg, rgba(239, 68, 68, .13), rgba(239, 68, 68, .02)); }
 .q-tc.short { border-color: #24384F; background: linear-gradient(180deg, rgba(59, 130, 246, .13), rgba(59, 130, 246, .02)); }
 .q-tc.neutral { border-color: #4A4023; background: linear-gradient(180deg, rgba(231, 188, 85, .11), rgba(231, 188, 85, .02)); }
-.q-tc .n { display: flex; align-items: baseline; justify-content: space-between; gap: .3rem;
-  font-size: .8rem; font-weight: 800; color: #E9EEF6; white-space: nowrap; overflow: hidden; }
-.q-tc .n .p { font-size: .78rem; font-weight: 800; color: #C9D3E2; font-variant-numeric: tabular-nums; }
-.q-tc .n .p i { font-style: normal; margin-left: .22rem; font-size: .62rem; font-weight: 700; }
-.q-tc .n .p i.up { color: var(--up); }
-.q-tc .n .p i.down { color: var(--down); }
-.q-tc .n .p i.flat { color: var(--flat); }
-.q-tc .v { margin-top: .14rem; font-size: .94rem; font-weight: 850; white-space: nowrap; }
-.q-tc .c { display: flex; gap: .4rem; margin-top: .14rem; font-size: .64rem; font-weight: 700;
-  color: #8C98AC; white-space: nowrap; }
-.q-tc .c .long { color: #FF8A80; }
-.q-tc .c .short { color: #8FB8F0; }
-.q-tc .c .neutral { color: #B9C6D8; }
-.q-tc .v b { font-weight: 850; }
+/* 지수명(왼쪽) + 등락률(오른쪽) — 한 줄, 이름이 길면 말줄임 */
+.q-tc .n { display: flex; align-items: baseline; justify-content: space-between; gap: .2rem;
+  font-size: .76rem; font-size: clamp(.5rem, 3.1cqw, .76rem);
+  font-weight: 800; color: #E9EEF6; white-space: nowrap; overflow: hidden; line-height: 1.25; }
+.q-tc .n .full { overflow: hidden; text-overflow: ellipsis; }
+.q-tc .n .abbr { display: none; }
+.q-tc .n i { font-style: normal; flex: 0 0 auto; font-size: .58rem;
+  font-size: clamp(.44rem, 2.3cqw, .58rem); font-weight: 700; }
+.q-tc .n i.up { color: var(--up); }
+.q-tc .n i.down { color: var(--down); }
+.q-tc .n i.flat { color: var(--flat); }
+/* 현재가 — 줄바꿈·말줄임 없이 통째로 보이게 카드 폭에 맞춰 줄인다 */
+.q-tc .p { font-size: .84rem; font-size: clamp(.52rem, 2.8cqw, .84rem);
+  font-weight: 800; color: #C9D3E2; font-variant-numeric: tabular-nums;
+  white-space: nowrap; line-height: 1.2; }
+/* 판정 — 아이콘 + 롱/숏 + n/4 (+ 강도 미터, 좁으면 컨테이너 쿼리가 감춤) */
+.q-tc .v { font-size: .72rem; font-size: clamp(.46rem, 2.6cqw, .72rem); font-weight: 850;
+  white-space: nowrap; display: flex; align-items: center; gap: .16rem; line-height: 1.3; }
+.q-tc .v .ic { flex: 0 0 auto; }
 .q-tc.long .v { color: #FF8A80; }
 .q-tc.short .v { color: #8FB8F0; }
 .q-tc.neutral .v { color: #E7BC55; }
 .q-tc.long.s4 .v { color: #FF4D3D; }
 .q-tc.short.s4 .v { color: #4D8EF7; }
-.q-tc .v .tc-pips { margin-left: .26rem; }
-.q-tc .v .tc-pips i { width: .3rem; height: .3rem; }
-.q-tc .e { font-size: .58rem; color: #F0928C; margin-top: .08rem; white-space: nowrap;
+.q-tc .v .tc-pips { margin-left: .18rem; flex: 0 0 auto; }
+.q-tc .v .tc-pips i { width: .28rem; height: .28rem; }
+.q-tc .e { font-size: .55rem; color: #F0928C; margin-top: .06rem; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
+/* 좁은 카드 줄 — 지수명을 짧게(S&P·나스닥), 강도 미터는 감춘다(숫자 n/4가 같은 강도를 말한다) */
+@container (max-width: 430px) {
+  .q-tc { padding: .24rem .3rem .22rem .3rem; gap: .02rem; min-height: 3.9rem; }
+  .q-tc .n .full { display: none; }
+  .q-tc .n .abbr { display: inline; overflow: hidden; text-overflow: ellipsis; }
+  .q-tc .v .tc-pips { display: none; }
+  /* 좁은 카드에서는 아이콘을 빼고 글자만 — 8~10px 이모지는 작다 */
+  .q-tc .v .ic { display: none; }
+}
+/* 카드가 60px 아래로 내려가는 극단적 좁은 폭(세로 태블릿 7:3) — 이름과 등락률을 두 줄로 내린다 */
+@container (max-width: 300px) {
+  .q-tc .n { flex-wrap: wrap; justify-content: flex-start; }
+  .q-tc .n .abbr { flex: 0 0 auto; }
+}
 .q-asof { font-size: .58rem; color: #66738A; margin: 0; line-height: 1.3;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 칸 안에서는 기존 탭의 카드·글자를 한 단계 작게 줄인다(같은 마크업, 크기만 조절) */
@@ -2752,8 +2781,12 @@ QUAD_CSS = """
 .q-verdict .tc-tf-pair { margin-top: .1rem; gap: .22rem; }
 .q-verdict .tc-tf-chip { font-size: .58rem; padding: .08rem .32rem; }
 [class*="st-key-quad_cell_"] .mm-hint { font-size: .6rem; margin: .04rem 0 0 0; }
-/* 판정 카드 칸의 아래 여백은 미디어 쿼리에서 0으로 지운다 — 카드 상자가 칸 높이를 정확히 채우므로
-   잘림 걱정이 없고, 여백을 두면 오른쪽 구분선이 왼쪽 중간선보다 위로 올라온다(2026-12-05 반반 정렬). */
+/* 폰 폭에서는 열이 세로로 쌓이므로 비율 상자를 감촌다(상단 막대가 한 줄 더 늘지 않게) */
+@media (max-width: 699px) {
+  .st-key-quad_split_pick { display: none !important; }
+}
+/* 얇은 판정 카드 칸의 아래 여백은 미디어 쿼리에서 0으로 지운다 — 카드 한 줄 아래로
+   시장 지도가 바로 이어지게(2026-12-05 네 장 일렬 배치). */
 .st-key-quad_cell_trend { padding-bottom: 0; }
 /* 칸 제목 옆 선택 상자 — 좁은 칸에서도 글자가 넘치지 않게 낮게(높이 28px) */
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] { margin-bottom: 0; }
@@ -2761,6 +2794,17 @@ QUAD_CSS = """
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] * { font-size: .68rem !important; }
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div[data-baseweb="select"] > div { min-height: 1.75rem; padding-top: 0; padding-bottom: 0; }
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] svg { width: .85rem; height: .85rem; }
+/* 상단 막대의 좌우 비율 상자 — 28px 막대를 늘리지 않게 낮게(react-aria 콤보박스 기준) */
+.st-key-quad_split_pick [data-testid="stSelectbox"] label { display: none; }
+.st-key-quad_split_pick [data-testid="stSelectbox"],
+.st-key-quad_split_pick [data-testid="stSelectbox"] .react-aria-ComboBox,
+.st-key-quad_split_pick [data-testid="stSelectbox"] .react-aria-ComboBox > div {
+  height: 1.75rem !important; min-height: 1.75rem !important; }
+.st-key-quad_split_pick [data-testid="stSelectbox"] input { height: 1.75rem !important;
+  min-height: 1.75rem !important; padding-top: 0 !important; padding-bottom: 0 !important;
+  font-size: .7rem !important; }
+.st-key-quad_split_pick [data-testid="stSelectbox"] button[aria-label="Open"] { height: 1.75rem !important; }
+.st-key-quad_split_pick [data-testid="stSelectbox"] button[aria-label="Open"] svg { width: .85rem !important; height: .85rem !important; }
 
 /* ────────────────────────────────────────────────────────────────────────
    화면 꽉 채우기 (태블릿·데스크톱) — 2026-12-05
@@ -2801,42 +2845,26 @@ QUAD_CSS = """
   [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
     display: flex !important; flex-direction: column !important;
   }
-  /* 칸 상자 — 네 칸이 남는 높이를 절반씩 나눠 갖는다.
-     오른쪽도 위(판정 카드)/아래(시장 지도) 반반이라 가로 구분선이 왼쪽 차트 중간선과 같은 높이에 온다
-     (2026-12-05 사용자 결정: "아무래도 반반이 좋을 듯"). */
+  /* 칸 상자 — 왼쪽 두 칸(실시간 차트)은 남는 높이를 반씩, 오른쪽은 위(얇은 판정 카드 한 줄)가
+     자연 높이, 아래(시장 지도)가 남는 높이 전부를 갖는다(2026-12-05 사용자 요청: "4개를 일렬로").
+     왼쪽 열의 중간선과 오른쪽 열의 구분선은 이제 같은 높이가 아니어도 된다(카드 줄이 얇아졌다). */
   [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_top),
   [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_bottom),
-  [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_trend),
   [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_map) {
     flex: 1 1 0 !important; min-height: 0 !important;
   }
-  .st-key-quad_cell_top, .st-key-quad_cell_bottom,
-  .st-key-quad_cell_map, .st-key-quad_cell_trend {
-    height: 100% !important; min-height: 0 !important;
-  }
-  /* 판정 카드 칸 — 제목 줄은 제 높이, 2×2 카드 상자가 남는 높이(절반)를 그대로 채운다 */
-  .st-key-quad_cell_trend { padding-bottom: 0 !important; display: flex !important; flex-direction: column !important; }
-  .st-key-quad_cell_trend > [data-testid="stLayoutWrapper"] {
+  [data-testid="stMainBlockContainer"] [data-testid="stLayoutWrapper"]:has(> .st-key-quad_cell_trend) {
     flex: 0 0 auto !important; min-height: 0 !important;
   }
-  /* 카드 HTML까지의 사슬(stElementContainer > stMarkdown > div > stMarkdownContainer)에 높이를 물려준다 */
-  .st-key-quad_cell_trend [data-testid="stElementContainer"]:has(.q-tc-grid),
-  .st-key-quad_cell_trend [data-testid="stMarkdown"]:has(.q-tc-grid),
-  .st-key-quad_cell_trend [data-testid="stMarkdown"] > div:has(.q-tc-grid),
-  .st-key-quad_cell_trend [data-testid="stMarkdownContainer"]:has(.q-tc-grid) {
-    flex: 1 1 auto !important; height: 100% !important; min-height: 0 !important;
-    display: flex !important; flex-direction: column !important;
+  .st-key-quad_cell_top, .st-key-quad_cell_bottom,
+  .st-key-quad_cell_map {
+    height: 100% !important; min-height: 0 !important;
   }
-  .st-key-quad_cell_trend [data-testid="stMarkdownContainer"]:has(.q-tc-grid) {
+  /* 얇은 판정 카드 칸 — 제목 줄과 카드 한 줄 모두 제 높이만(카드 줄이 남는 높이를 먹지 않게) */
+  .st-key-quad_cell_trend { height: auto !important; min-height: 0 !important;
+    padding-bottom: 0 !important; }
+  .st-key-quad_cell_trend [data-testid="stMarkdownContainer"]:has(.q-tc-row) {
     margin-bottom: 0 !important;
-  }
-  /* 카드 2×2가 절반 높이를 정확히 반씩 — 카드는 세로로 커지고 글자 크기는 그대로 */
-  .st-key-quad_cell_trend .q-tc-grid { flex: 1 1 auto; min-height: 0; height: 100%; grid-template-rows: 1fr 1fr; }
-  /* 카드 안 — 지수명·가격은 위, 판정은 가운데, 20·60선 기준은 아래쪽에 고르게 펼쳐
-     세로로 커진 카드 안에 빈 공간이 한쪽에 몰리지 않게 한다. */
-  .st-key-quad_cell_trend .q-tc {
-    display: flex; flex-direction: column; justify-content: space-between;
-    padding: .75rem .7rem .7rem .7rem;
   }
   /* 왼쪽 칸: 제목·배지는 제 높이, 트레이딩뷰 iframe이 남는 높이 전부 (화면이 크면 캔들·RSI도 커진다) */
   .st-key-quad_cell_top [data-testid="stLayoutWrapper"]:has(> [data-testid="stElementContainer"] iframe),
@@ -2929,17 +2957,26 @@ def load_quad_trend_cards(tf: str) -> list[dict]:
         return list(pool.map(one, QUAD_TREND_NAMES))
 
 
-def _quad_trend_cards_html(rows: list, tf: str) -> str:
-    """4대 지수 판정 네모 칸 2×2 — 지수명·현재가·등락과 롱/숏 배지·강도 미터.
+# 얇은 카드에서 좁은 폭일 때 쓰는 짧은 지수명 — 컨테이너 쿼리가 .full/.abbr를 바꿔 단다
+QUAD_CARD_SHORT_NAMES = {"코스피": "코스피", "S&P500": "S&P", "나스닥100": "나스닥", "다우": "다우"}
 
-    배지 문구·색·강도 미터는 추세 차트와 같은 규칙(strength.label · strength.css · _tc_pips)이다.
+
+def _quad_trend_cards_html(rows: list, tf: str) -> str:
+    """4대 지수 판정 — 얇은 카드 네 장을 가로 한 줄로 (2026-12-05 사용자 요청: "4개를 일렬로").
+
+    카드 하나 = 지수명 + 등락률 / 현재가 / 판정(롱·숏 n/4 + 강도 미터). 판정 문구·색·강도는
+    추세 차트와 같은 규칙(strength.label · strength.css · _tc_pips)이다. 오른쪽 열이 좁아지면
+    QUAD_CSS의 컨테이너 쿼리가 지수명을 짧게(S&P·나스닥) 바꾸고 글자를 줄이며 강도 미터를 감춘다
+    (`(n/4)`가 같은 강도를 숫자로 보여 주므로 좁은 폭에서도 판정이 읽힌다).
     """
     cards = []
     for row in rows:
         verdict = row.get("verdict")
         if verdict is None:
+            short = QUAD_CARD_SHORT_NAMES.get(row["name"], row["name"])
             cards.append(
-                f'<div class="q-tc none"><div class="n">{row["name"]}</div>'
+                f'<div class="q-tc none"><div class="n"><span class="full">{row["name"]}</span>'
+                f'<span class="abbr">{short}</span></div>'
                 f'<div class="e">불러오지 못했습니다</div></div>')
             continue
         summary = row["summary"] or {}
@@ -2952,19 +2989,15 @@ def _quad_trend_cards_html(rows: list, tf: str) -> str:
             chg = f"{change:+.2f}%"
         st_ = verdict.strength
         icon = {"long": "📈", "short": "📉", "neutral": "⚖"}[verdict.verdict]
-        # 4개 기준을 짧게 — 20선↑/60선↓처럼 색으로 롱·숏을 보여 준다
-        crit = "".join(
-            f'<span class="{r.tone}">{short}{"↑" if r.tone == "long" else "↓" if r.tone == "short" else "·"}</span>'
-            for short, r in zip(("20선", "60선", "일목", "MACD"), verdict.rows)
-        )
+        short = QUAD_CARD_SHORT_NAMES.get(row["name"], row["name"])
         cards.append(
             f'<div class="q-tc {verdict.verdict} {st_.css}">'
-            f'<div class="n">{row["name"]}'
-            f'<span class="p">{price}<i class="{tone}">{chg}</i></span></div>'
-            f'<div class="v">{icon} {st_.label} <b>({verdict.long}/{verdict.total})</b>'
-            f'{_tc_pips(st_)}</div>'
-            f'<div class="c">{crit}</div></div>')
-    return f'<div class="q-tc-grid">{"".join(cards)}</div>'
+            f'<div class="n"><span class="full">{row["name"]}</span>'
+            f'<span class="abbr">{short}</span><i class="{tone}">{chg}</i></div>'
+            f'<div class="p">{price}</div>'
+            f'<div class="v"><span class="ic">{icon}</span> {st_.label} {verdict.long}/{verdict.total}'
+            f'{_tc_pips(st_)}</div></div>')
+    return f'<div class="q-tc-row">{"".join(cards)}</div>'
 
 
 def _embed_live_chart(choice: str, *, cell: str = "", compact: bool = False,
@@ -3077,10 +3110,23 @@ def render_quad_view() -> None:
     """
     md(QUAD_CSS)
 
-    head_col, tabs_col, rf_col = st.columns([4.9, 1.0, 0.55], vertical_alignment="center", gap="small")
+    # 상단 막대 — 제목 · 좌우 비율 · 탭으로 · 새로고침. 비율은 위젯 키(quad_split)에 남는다.
+    split = st.session_state.get(QUAD_SPLIT_KEY)
+    if split not in QUAD_SPLIT_OPTIONS:
+        split = QUAD_SPLIT_DEFAULT
+    head_col, split_col, tabs_col, rf_col = st.columns(
+        [6.0, 1.15, 1.0, 0.55], vertical_alignment="center", gap="small")
     with head_col:
         md('<div class="q-head"><span class="t">📈 종목 분석</span>'
            '<span class="tag">4분할</span></div>')
+    with split_col:
+        with st.container(key="quad_split_pick"):
+            split = st.selectbox(
+                "좌우 비율", list(QUAD_SPLIT_OPTIONS),
+                index=list(QUAD_SPLIT_OPTIONS).index(QUAD_SPLIT_DEFAULT), key=QUAD_SPLIT_KEY,
+                label_visibility="collapsed", format_func=lambda k: f"좌우 {k}",
+                help="왼쪽(실시간 차트)과 오른쪽(판정 카드·시장 지도) 열의 폭 비율입니다. "
+                     "7:3이면 차트가 가장 넓고 오른쪽이 가장 좁습니다. 폰 폭에서는 그대로 세로로 쌓입니다.")
     with tabs_col:
         if st.button("📑 탭으로", key="quad_to_tabs", width="stretch",
                      help="일반 탭 화면(전체 화면)으로 돌아갑니다."):
@@ -3092,9 +3138,12 @@ def render_quad_view() -> None:
             refresh_quad()
 
     # 두 열로 한 줄 — 왼쪽 열에 실시간 차트 두 칸, 오른쪽 열에 판정 카드·시장 지도.
-    #   열 하나로 두어야 오른쪽에서 판정 카드는 자연 높이를 갖고 히트맵이 남는 높이를
-    #   전부 차지한다(화면 꽉 채우기는 QUAD_CSS의 미디어 쿼리가 맡는다).
-    left_col, right_col = st.columns(2, gap="small")
+    #   열 폭은 고른 비율(5:5·6:4·7:3)을 따른다. 오른쪽은 위(얇은 카드 한 줄)가 자연 높이,
+    #   아래(지도)가 남는 높이를 전부 차지한다(화면 꽉 채우기는 QUAD_CSS의 미디어 쿼리가 맡는다).
+    left_col, right_col = st.columns(QUAD_SPLIT_OPTIONS[split], gap="small")
+    # 오른쪽 열의 실제 폭은 화면 폭에 따라 다르지만, 히트맵 라벨은 비율만큼 줄여 가늠하게 한다
+    right_share = QUAD_SPLIT_OPTIONS[split][1] / sum(QUAD_SPLIT_OPTIONS[split])
+    map_assume_width = max(300, round(QUAD_MAP_ASSUME_WIDTH * right_share / 0.5))
     with left_col:
         with st.container(key="quad_cell_top"):
             _quad_live_cell("top", QUAD_LIVE_TOP_DEFAULT)
@@ -3102,16 +3151,15 @@ def render_quad_view() -> None:
             _quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)
     with right_col:
         with st.container(key="quad_cell_trend"):
-            # 제목과 주기 선택을 한 줄에 — 아래는 4대 지수 2×2 판정 카드
-            cap_col, tf_col = st.columns([1.55, 0.95], vertical_alignment="center", gap="small")
+            # 제목과 주기 선택을 한 줄에 — 아래는 4대 지수 얇은 판정 카드 네 장(가로 한 줄)
+            cap_col, tf_col = st.columns([1.2, 1.0], vertical_alignment="center", gap="small")
             with tf_col:
                 trend_tf = pick_timeframe(st.selectbox(
                     "주기", list(TIMEFRAMES), index=list(TIMEFRAMES).index(QUAD_TREND_TIMEFRAME),
                     key=QUAD_TREND_TF_KEY, label_visibility="collapsed",
                     help="네 지수를 같은 주기(주봉·일봉·15분봉)로 한꺼번에 판정합니다."))
             with cap_col:
-                md('<div class="q-cap"><span class="bar"></span>📈 추세 판정'
-                   f'<span class="s">{trend_tf} · 코스피·S&P500·나스닥100·다우</span></div>')
+                md('<div class="q-cap"><span class="bar"></span>📈 추세 판정</div>')
             try:
                 with st.spinner("네 지수를 판정하는 중…"):
                     trend_rows = load_quad_trend_cards(trend_tf)
@@ -3156,7 +3204,8 @@ def render_quad_view() -> None:
             if map_error:
                 st.error(map_error)
             else:
-                render_market_body(map_snap, metric, kst_hm(), compact=True)
+                render_market_body(map_snap, metric, kst_hm(), compact=True,
+                                   assume_width=map_assume_width)
 
     # 히트맵(플롯리)은 Streamlit이 높이를 그림에 박아 두므로, 칸 높이가 바뀐 뒤 한 번
     # resize를 보내 다시 맞춘다 — 이 iframe은 높이 0으로 자리를 차지하지 않는다.
