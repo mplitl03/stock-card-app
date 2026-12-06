@@ -347,7 +347,9 @@ def test_screener_detail_buttons_every_row() -> None:
     for btn in btns:
         assert "상세 분석" in str(btn.label), f"{btn.key} 라벨 '{btn.label}'"
     assert _body(at).count('class="scr-name"') == 3
-    assert "상세 분석</b>을 누르면" in _body(at), "탭 2 안내 문구에 상세 분석 설명이 없습니다"
+    # 2026-12-06 첫 화면 대시보드 개편 — 긴 안내는 탭 첫머리 한 줄 요약 + ℹ️ 사용법(expander)으로
+    # 옮겼다. 기능(카드마다 상세 분석 버튼)은 그대로이고 설명 문구도 본문에 남아 있는지 본다.
+    assert "상세 분석" in _body(at), "탭 2 안내 문구에 상세 분석 설명이 없습니다"
 
 
 def test_detail_panel_key_isolation() -> None:

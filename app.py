@@ -46,7 +46,13 @@ from company_dashboard import (
     DashboardError as CompanyError,
     build_snapshot as build_company_snapshot,
 )
-from data_fetcher import DataError, clear_cache as clear_fetch_cache, get_stock, search_suggestions
+from data_fetcher import (
+    DataError,
+    clear_cache as clear_fetch_cache,
+    fetch_index_daily,
+    get_stock,
+    search_suggestions,
+)
 from html_util import clean_html
 from refresh_util import clear_caches, kst_hm, kst_stamp
 from futures_pair import (
@@ -266,7 +272,9 @@ CSS = """
 [data-testid="stHeader"] { background: transparent; height: 0; }
 [data-testid="stToolbar"], [data-testid="stDecoration"], #MainMenu, footer { display: none !important; }
 [data-testid="stMainBlockContainer"], .block-container {
-  padding: 1.0rem 1.0rem 2.6rem 1.0rem;
+  /* 위 여백 — 아이폰 사파리 툴바·상태바 아래로 제목 카드가 잘리지 않게 넉넉히 둔다
+     (2026-12-06 사용자 캡처에서 '📈 종목 분석' 카드 윗면이 가려졌다) */
+  padding: calc(2.6rem + env(safe-area-inset-top, 0px)) 1.0rem 2.6rem 1.0rem;
   max-width: 820px;
   overflow-x: hidden;
 }
@@ -311,6 +319,72 @@ h5 { font-size: .95rem; margin: .5rem 0 .3rem 0; color: #EDE0EF; }
   margin: .3rem 0 1.0rem 0;
 }
 .app-sub b { color: var(--gold); font-weight: 650; }
+/* 탭 첫머리 한 줄 요약 — 긴 설명은 ℹ️ 사용법 안으로 접었다 */
+.app-sub.tight {
+  font-size: .84rem; line-height: 1.5; margin: .05rem 0 .6rem 0; color: #C9BACD;
+}
+
+/* ---- 1번 탭 첫 화면 대시보드 — 오늘의 지수 KPI (2×2 유리 카드) ---- */
+.dash-head { display: flex; align-items: baseline; gap: .45rem; margin: .05rem 0 .5rem 0; }
+.dash-head .bar { width: 3px; height: .9rem; border-radius: 2px; background: var(--gold); transform: translateY(1px); }
+.dash-head .t { font-size: .9rem; font-weight: 800; color: #FAF4FB; letter-spacing: -0.01em; }
+.dash-head .s { margin-left: auto; font-size: .66rem; color: #857687; white-space: nowrap; }
+.dash-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin: 0 0 .8rem 0; }
+.dash-kpi {
+  min-width: 0; padding: .58rem .62rem .5rem .62rem; border-radius: 14px;
+  background: linear-gradient(158deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 10px 24px rgba(0,0,0,.3);
+}
+.dash-kpi.up { border-color: rgba(242, 97, 122, .32); }
+.dash-kpi.down { border-color: rgba(94, 155, 242, .32); }
+.dash-kpi .k-top { display: flex; align-items: center; justify-content: space-between; gap: .3rem; }
+.dash-kpi .k-name {
+  display: inline-flex; align-items: center; gap: .26rem; min-width: 0;
+  font-size: .72rem; font-weight: 700; color: #DACBE0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dash-kpi .k-name i {
+  width: 5px; height: 5px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--gold); box-shadow: 0 0 8px rgba(233,196,106,.55);
+}
+.dash-kpi .k-pct { font-size: .74rem; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dash-kpi .k-pct.up { color: #FF8D9C; }
+.dash-kpi .k-pct.down { color: #8FB8F0; }
+.dash-kpi .k-pct.flat { color: #AFA0B3; }
+.dash-kpi .k-v { display: flex; align-items: flex-end; justify-content: space-between; gap: .35rem; margin: .2rem 0 .1rem 0; }
+.dash-kpi .k-price {
+  font-size: 1.02rem; font-weight: 800; color: #FDF7FE; white-space: nowrap;
+  font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 1.15;
+}
+.dash-kpi .k-spark { flex: 0 0 auto; width: 62px; height: 22px; display: block; }
+.dash-kpi .k-sub {
+  font-size: .62rem; color: #8A7B8F; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dash-kpi.na .k-price { color: #7E6F82; }
+.dash-kpi.na .k-sub { color: #736478; }
+
+/* ---- 1번 탭 예시 칩 — 폰에서도 3열 한 줄 ---- */
+div.st-key-card_chips [data-testid="stHorizontalBlock"] {
+  flex-direction: row !important; flex-wrap: nowrap !important;
+  gap: .38rem !important; width: 100% !important; align-items: stretch !important;
+}
+div.st-key-card_chips [data-testid="stColumn"] {
+  width: auto !important; min-width: 0 !important; max-width: none !important;
+  flex: 1 1 0 !important;
+}
+div.st-key-card_chips [data-testid="stVerticalBlock"] { gap: 0 !important; }
+div.st-key-card_chips [data-testid="stButton"] { margin: 0 !important; }
+div.st-key-card_chips [data-testid="stButton"] button {
+  padding: .46rem .1rem !important; font-size: .78rem !important; font-weight: 700 !important;
+  border-radius: 10px !important; white-space: nowrap !important; letter-spacing: -0.01em !important;
+  background: rgba(255,255,255,.035) !important; color: #DACBE0 !important;
+}
+div.st-key-card_chips [data-testid="stButton"] button:hover {
+  background: rgba(233,196,106,.12) !important; color: #FDF7FE !important;
+  border-color: rgba(233,196,106,.45) !important;
+}
 
 /* ---- 새로고침: 시각 배지를 작은 유리 알약으로 ---- */
 .rf-stamp {
@@ -340,13 +414,28 @@ h5 { font-size: .95rem; margin: .5rem 0 .3rem 0; color: #EDE0EF; }
 }
 [data-testid="stTabs"] [data-baseweb="tab"]:hover { color: #EADBEC; background: rgba(255,255,255,.05); }
 [data-testid="stTabs"] [aria-selected="true"] {
-  color: #1A1206 !important;
+  color: #140c10 !important;
   background: linear-gradient(180deg, #F4D286, #DFB04A) !important;
   box-shadow: 0 4px 14px rgba(220,174,72,.26), inset 0 1px 0 rgba(255,255,255,.4);
 }
+/* 금색 위 글자는 안쪽 p·span·div까지 어둡게 — 상속만으로는 아래 기본 규칙
+   (`p, span, div { color: var(--text) }`)이 흰 글자를 덮어써 흐려 보였다 */
+[data-testid="stTabs"] [role="tab"][aria-selected="true"],
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] *,
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] p,
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] span,
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] div,
+[data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"],
+[data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] * {
+  color: #140c10 !important;
+}
+/* 이 Streamlit은 탭을 react-aria(role="tab")로 그려 data-baseweb 규칙이 닿지 않는 부분이 있다.
+   고르지 않은 탭은 한 단계 죽인 회색으로 — 금색 알약과 위계가 서게 */
+[data-testid="stTabs"] [role="tab"][aria-selected="false"] { color: #B7A8BB !important; }
+[data-testid="stTabs"] [role="tab"][aria-selected="false"]:hover { color: #EADBEC !important; }
 [data-testid="stTabs"] [data-baseweb="tab-highlight"] { background-color: transparent; }
 [data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
-[data-testid="stTabs"] > div > div[role="tabpanel"] { padding-top: .95rem; }
+[data-testid="stTabs"] > div > div[role="tabpanel"] { padding-top: .7rem; }
 
 /* ---- 입력: 유리 필드 ---- */
 [data-testid="stTextInput"] input, [data-testid="stNumberInput"] input {
@@ -571,14 +660,14 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
   color: #CBBCD0;
 }
 /* 차트 위 20일선 괴리율·RSI 배지 */
-.fp-gap { display: flex; flex-wrap: wrap; gap: .32rem; margin: .34rem 0 .34rem 0; }
+.fp-gap { display: flex; flex-wrap: wrap; gap: .36rem; margin: .4rem 0 .38rem 0; }
 .fp-gap .g {
-  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .3rem;
-  padding: .26rem .52rem; border-radius: 10px; font-size: .74rem; line-height: 1.3;
-  border: 1px solid var(--line); background: var(--panel-2);
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: .34rem;
+  padding: .3rem .58rem; border-radius: 11px; font-size: .76rem; line-height: 1.3;
+  border: 1px solid var(--line); background: var(--panel-2); color: #CBBED0;
 }
-.fp-gap .g .t { font-size: .72rem; font-weight: 800; color: #CBBCD0; letter-spacing: .01em; }
-.fp-gap .g b { font-weight: 800; color: #EADBEC; }
+.fp-gap .g .t { font-size: .72rem; font-weight: 800; color: #C0B0C5; letter-spacing: .01em; }
+.fp-gap .g b { font-weight: 800; color: #F3E9F4; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .fp-gap .g .st {
   font-size: .66rem; font-weight: 800; padding: .02rem .32rem; border-radius: 999px;
   border: 1px solid var(--line); color: #A899AC;
@@ -589,8 +678,10 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
 .fp-gap .g.high { border-color: #6E2C2C; background: rgba(242, 97, 122, .12); }
 .fp-gap .g.high b { color: #F79FB2; }
 .fp-gap .g.high .st { border-color: #6E2C2C; background: rgba(242, 97, 122, .16); color: #F79FB2; }
-.fp-gap .g.on { border-color: rgba(233, 196, 106, .55); box-shadow: inset 3px 0 0 var(--gold); }
-.fp-gap .g.off { opacity: .55; }
+.fp-gap .g.on { border-color: rgba(233, 196, 106, .55); box-shadow: inset 3px 0 0 var(--gold); background: rgba(255,255,255,.07); }
+.fp-gap .g.off { background: rgba(255,255,255,.025); }
+.fp-gap .g.off .t { color: #A294A7; }
+.fp-gap .g.off b { color: #D6C8DA; }
 .fp-gap-note { color: #857687; font-size: .7rem; line-height: 1.5; margin: 0 0 .55rem 0; }
 .fp-gap-note b { color: #BCA67A; }
 
@@ -808,11 +899,19 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-scan-sec { color: #857687; font-size: .66rem; line-height: 1.5; margin-top: .2rem; }
 
 @media (max-width: 430px) {
-  [data-testid="stMainBlockContainer"], .block-container { padding: .85rem .7rem 2.4rem .7rem; }
+  [data-testid="stMainBlockContainer"], .block-container {
+    padding: calc(2.5rem + env(safe-area-inset-top, 0px)) .78rem 2.4rem .78rem;
+  }
   .app-head { padding: .5rem .62rem; }
   .app-title { font-size: 1.18rem; }
   .app-tag { font-size: .52rem; padding: .13rem .36rem; }
   .rf-stamp { font-size: .6rem; padding: .24rem .4rem; line-height: 1.25; }
+  .app-sub.tight { font-size: .8rem; margin: .02rem 0 .55rem 0; }
+  .dash-head .s { font-size: .62rem; }
+  .dash-kpi { padding: .52rem .56rem .46rem .56rem; }
+  .dash-kpi .k-price { font-size: .96rem; }
+  .dash-kpi .k-spark { width: 54px; height: 20px; }
+  .dash-kpi .k-sub { font-size: .59rem; }
   [data-testid="stTabs"] [data-baseweb="tab-list"] { padding: .2rem; border-radius: 12px; }
   /* 머리 줄만은 폰에서도 한 줄 — 새로고침·4분할·갱신 시각 */
   .st-key-app_head_row [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; }
@@ -821,9 +920,15 @@ a.sd-disc-link:hover { text-decoration: underline; }
     font-size: .78rem !important; }
   [data-testid="stTabs"] [data-baseweb="tab"] { font-size: .78rem; padding: .4rem .5rem; }
   .mm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .fp-gap { gap: .26rem; }
-  .fp-gap .g { font-size: .7rem; padding: .24rem .46rem; gap: .26rem; }
-  .fp-gap .g .t { font-size: .68rem; }
+  /* 괴리율 배지 — 폰에서는 한 줄에 하나씩, 이름은 왼쪽 · 값과 판정은 오른쪽 끝으로
+     맞춰 줄 끝이 들쭉날쭉하지 않게 한다 */
+  .fp-gap { flex-direction: column; gap: .3rem; }
+  .fp-gap .g {
+    display: flex; width: 100%; box-sizing: border-box; align-items: center; justify-content: space-between;
+    gap: .5rem; font-size: .78rem; padding: .34rem .62rem; border-radius: 11px;
+  }
+  .fp-gap .g .t { flex: 1 1 auto; min-width: 0; font-size: .74rem; }
+  .fp-gap .g .st { flex: 0 0 auto; }
   .mm-idx-price { font-size: 1rem; }
   .tc-name { font-size: .96rem; }
   .tc-price { font-size: 1rem; }
@@ -1420,15 +1525,140 @@ def render_stock_detail(meta: dict, png: bytes, company, key_ns: str = "cd") -> 
 # --------------------------------------------------------------------------
 # 탭 1 입력·카드
 # --------------------------------------------------------------------------
+def _tab_intro(summary: str, detail: str = "", title: str = "ℹ️ 사용법") -> None:
+    """탭 첫머리 — 한 줄 핵심 요약 + 접어 둔 자세한 안내.
+
+    2026-12-06 사용자 캡처에서 탭마다 5~7줄짜리 안내 문단이 첫 화면을 차지해
+    정작 카드·지표·차트가 아래로 밀렸다. 이제 요약 한 줄만 펴 두고 전문은
+    expander 안에 둔다(열어야 보임).
+    """
+    md(f'<div class="app-sub tight">{summary}</div>')
+    if detail:
+        with st.expander(title):
+            st.markdown(detail)
+
+
+# ---- 1번 탭 첫 화면 대시보드 — 오늘의 지수 KPI ----
+DASH_INDICES = (
+    ("코스피", "^KS11"),
+    ("코스닥", "^KQ11"),
+    ("S&P 500", "^GSPC"),
+    ("나스닥 100", "^NDX"),
+)
+DASH_KPI_CACHE_SECONDS = 300     # 첫 화면 지수 카드도 시장 지도처럼 5분 재사용
+
+
+def _spark_svg(closes: list[float], tone: str, width: float = 62.0, height: float = 22.0) -> str:
+    """최근 20봉 종가를 작은 선 그래프(SVG)로 — KPI 카드 오른쪽 미니 라인."""
+    values = [float(value) for value in closes][-20:]
+    if len(values) < 2:
+        return ""
+    low, high = min(values), max(values)
+    span = (high - low) or 1.0
+    pad = 2.0
+    step = (width - pad * 2) / float(len(values) - 1)
+    points = [(pad + index * step, height - pad - (value - low) / span * (height - pad * 2))
+              for index, value in enumerate(values)]
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
+    area = f"{pad:.1f},{height - pad:.1f} {line} {width - pad:.1f},{height - pad:.1f}"
+    stroke, fill = {
+        "up": ("#FF8D9C", "rgba(242,97,122,.16)"),
+        "down": ("#8FB8F0", "rgba(94,155,242,.16)"),
+    }.get(tone, ("#AFA0B3", "rgba(175,160,179,.14)"))
+    return (
+        f'<svg class="k-spark" viewBox="0 0 {width:.0f} {height:.0f}" preserveAspectRatio="none" aria-hidden="true">'
+        f'<polygon points="{area}" fill="{fill}"/>'
+        f'<polyline points="{line}" fill="none" stroke="{stroke}" stroke-width="1.4" '
+        f'stroke-linejoin="round" stroke-linecap="round"/></svg>'
+    )
+
+
+@st.cache_data(ttl=DASH_KPI_CACHE_SECONDS, show_spinner="오늘의 지수 불러오는 중…")
+def load_dashboard_indices() -> list[dict]:
+    """첫 화면 '오늘의 지수' 4개 요약 — 네 지수를 병렬로 한 번만 받아 5분 재사용.
+
+    data_fetcher가 일봉을 120초 캐시하므로 시장 지도·다른 탭에서 이미 받아 둔
+    시세는 네트워크로 다시 나가지 않는다. 한 지수가 실패해도 그 카드만 비우고
+    나머지는 그대로 보여 준다(첫 화면이 통째로 막히지 않게).
+    """
+    def one(item: tuple[str, str]) -> dict:
+        label, symbol = item
+        try:
+            bars, _source = fetch_index_daily(symbol, "1y", 200)
+        except Exception as exc:  # noqa: BLE001 — 카드 하나만 비운다
+            return {"label": label, "ok": False, "note": exc.__class__.__name__}
+        closes = [float(bar.close) for bar in bars]
+        if len(closes) < 2:
+            return {"label": label, "ok": False, "note": "일봉 부족"}
+        last, prev = closes[-1], closes[-2]
+        pct = (last / prev - 1.0) * 100.0 if prev else 0.0
+        tone = "up" if pct > 0.0005 else ("down" if pct < -0.0005 else "flat")
+        ma20 = sum(closes[-20:]) / float(min(20, len(closes)))
+        return {
+            "label": label,
+            "ok": True,
+            "price": last,
+            "pct": pct,
+            "tone": tone,
+            "ma20_gap": (last / ma20 - 1.0) * 100.0 if ma20 else 0.0,
+            "asof": bars[-1].date,
+            "spark": _spark_svg(closes, tone),
+        }
+
+    with ThreadPoolExecutor(max_workers=len(DASH_INDICES)) as pool:
+        return list(pool.map(one, DASH_INDICES))
+
+
+def _render_index_dashboard() -> None:
+    """검색 전 첫 화면 — 오늘의 지수 2×2 KPI 카드(현재가·등락률·20봉 미니 라인)."""
+    try:
+        rows = load_dashboard_indices()
+    except Exception:  # noqa: BLE001 — 카드가 없어도 탭은 그대로 그린다
+        rows = []
+    if not rows:
+        return
+    asofs = [row["asof"] for row in rows if row.get("ok")]
+    asof = max(asofs).strftime("%m-%d") if asofs else ""
+    cards = []
+    for row in rows:
+        name = row["label"]
+        if not row.get("ok"):
+            cards.append(
+                f'<div class="dash-kpi na"><div class="k-top">'
+                f'<span class="k-name"><i></i>{name}</span></div>'
+                f'<div class="k-v"><span class="k-price">—</span></div>'
+                f'<div class="k-sub">지금 시세를 못 받았습니다</div></div>')
+            continue
+        tone = row["tone"]
+        cards.append(
+            f'<div class="dash-kpi {tone}">'
+            f'<div class="k-top"><span class="k-name"><i></i>{name}</span>'
+            f'<span class="k-pct {tone}">{row["pct"]:+.2f}%</span></div>'
+            f'<div class="k-v"><span class="k-price">{row["price"]:,.2f}</span>{row["spark"]}</div>'
+            f'<div class="k-sub">20일선 {row["ma20_gap"]:+.1f}% · {row["asof"]:%m-%d} 종가</div></div>')
+    md(
+        '<div class="dash-head"><span class="bar"></span><span class="t">오늘의 지수</span>'
+        f'<span class="s">{asof} 종가 · 5분 캐시</span></div>'
+        f'<div class="dash-grid">{"".join(cards)}</div>')
+
+
 def render_card_tab() -> None:
     # 예시 칩을 누르면 다음 실행에서 입력창 값을 바꾼다
     if "pending_query" in st.session_state:
         st.session_state["query"] = st.session_state.pop("pending_query")
 
-    md(
-        '<div class="app-sub">종목명이나 티커를 한 번만 넣으면 <b>결론 카드</b>와 함께 '
-        '<b>재무 점수 · 밸류에이션 · 목표주가 · 수급·공시 · 실적</b>을 한 화면에서 봅니다. '
-        '예: 삼성전자 · NVDA · AAPL · 현대차</div>')
+    _tab_intro(
+        "종목명·티커를 넣으면 <b>결론 카드</b>와 종합 분석을 한 화면에.",
+        "**결론 카드** — 기준일 종가와 등락률, 두 문단 결론, 3줄 요약 지표, 종가 vs 20일선 차트, "
+        "최근 5거래일 종가표, RSI(14) 게이지, 최근 뉴스(최대 5건, 그중 2건을 결론에 인용).\n\n"
+        "**카드 아래 다섯 알약** — 🧭 개요·점수 / 💎 밸류에이션 / 🎯 목표주가 / 📊 수급·공시 / 📑 실적.\n\n"
+        "국내는 네이버 금융, 해외는 Yahoo Finance 공개 지표를 조합한 참고값입니다. "
+        "위의 예시 칩(삼성전자·NVDA·AAPL·현대차·S&P 500·나스닥)을 누르면 바로 분석합니다.",
+    )
+
+    # 아직 아무 종목도 분석하지 않은 첫 화면에만 오늘의 지수 카드를 띄운다
+    if not (st.session_state.get("shown_query") or "").strip():
+        _render_index_dashboard()
 
     query = st.text_input(
         "종목명 또는 티커",
@@ -1436,26 +1666,28 @@ def render_card_tab() -> None:
         placeholder="종목명 또는 티커 입력 (예: 삼성전자, AAPL)",
     )
 
-    chip_rows = [EXAMPLES[:3], EXAMPLES[3:]]
-    for row in chip_rows:
-        cols = st.columns(len(row))
-        for col, label in zip(cols, row):
-            with col:
-                if st.button(label, key=f"chip_{label}", width="stretch"):
-                    st.session_state["pending_query"] = label
-                    st.rerun()
+    # 예시 칩 3×2 — 폰에서도 한 줄에 세 칸을 지키도록 CSS(st-key-card_chips)가 받쳐 준다
+    with st.container(key="card_chips"):
+        chip_rows = [EXAMPLES[:3], EXAMPLES[3:]]
+        for row in chip_rows:
+            cols = st.columns(len(row))
+            for col, label in zip(cols, row):
+                with col:
+                    if st.button(label, key=f"chip_{label}", width="stretch"):
+                        st.session_state["pending_query"] = label
+                        st.rerun()
 
     submitted = st.button("분석하기", type="primary", width="stretch", key="card_submit")
     # 알약 메뉴·DART 키 입력 같은 위젯을 만져도 결과가 사라지지 않게,
     # 한 번 분석한 검색어는 세션에 남겨 두고 같은 종목이면 그대로 다시 그린다.
     shown = st.session_state.get("shown_query")
     if not query.strip():
-        st.info("종목명이나 티커를 입력하고 **분석하기**를 누르세요. 위 예시를 눌러도 바로 실행됩니다.")
+        st.caption("예시 칩을 누르면 바로 분석합니다.")
         return
     if submitted or shown != query:
         st.session_state["shown_query"] = query
     elif not shown:
-        st.info("종목명이나 티커를 입력하고 **분석하기**를 누르세요. 위 예시를 눌러도 바로 실행됩니다.")
+        st.caption("예시 칩을 누르면 바로 분석합니다.")
         return
 
     with st.spinner("일봉 데이터를 받아 카드를 만드는 중…"):
@@ -1747,11 +1979,17 @@ def _tc_help() -> None:
 
 
 def render_trend_chart_tab() -> None:
-    md(
-        '<div class="app-sub">지수를 누르거나 <b>종목을 검색</b>하면 그 자리에서 '
-        '<b>📈 롱 / 📉 숏 판정</b>과 <b>심플 차트</b>(캔들 + 20선 + 볼린저 + MACD + RSI)를 보여 줍니다. '
-        '판정은 20선·60선·일목 전환/기준·MACD 네 가지를 세고, <b>주봉·일봉·15분봉</b>을 골라 볼 수 있습니다. '
-        '<b>RSI(14)</b> 칸의 초록 ▲·파랑 ▼는 시그널선과의 골든/데드크로스입니다.</div>')
+    _tab_intro(
+        "지수·종목의 <b>롱/숏 판정</b>과 심플 차트를 한눈에 봅니다.",
+        "**판정은 네 가지를 세는 방식입니다** — ① 종가가 20선 위인지 ② 60선 위인지 "
+        "③ 일목 전환선이 기준선 위인지 ④ MACD가 양전인지. 4/4면 📈🔥 강한 롱, "
+        "3/4면 📈 롱, 2/4면 ⚖ 중립, 1/4면 📉 숏, 0/4면 📉❄️ 강한 숏입니다.\n\n"
+        "**기본 차트는 캔들 + 20선(굵은 금색) + 볼린저 상·하단만** 그립니다. "
+        "이평 5·60·120과 일목 전환·기준선은 '상세 선 켜기'를 눌렀을 때만 나오고, "
+        "아래 칸 MACD는 막대 위주(빨강 양전 · 파랑 음전)입니다.\n\n"
+        "**주봉·일봉·15분봉**을 골라 같은 기준으로 볼 수 있고, RSI(14) 칸의 초록 ▲·파랑 ▼는 "
+        "시그널선과의 골든/데드크로스입니다. 해석은 맨 아래 '차트 읽는 법 · 롱/숏 판정'에 모았습니다.",
+    )
 
     picked = st.pills(
         "지수", SYMBOL_NAMES, default=None,
@@ -1895,14 +2133,15 @@ def render_trend_view(sym, tf, *, compact: bool = False) -> None:
 # 탭 3: 눌림목 반등 검색기
 # --------------------------------------------------------------------------
 def render_screener_tab() -> None:
-    md(
-        '<div class="app-sub">세 가지 원칙을 <b>지금 일봉 지표</b>로 검사해 후보를 골라 냅니다. '
-        '① 강한 종목인지 ② 눌린 자리인지 ③ 반등을 확인했는지 — 셋을 모두 채운 종목을 위에, '
-        '둘을 채운 종목을 그 아래에 보여 줍니다. 맨 위 <b>⭐ 핵심 조건 모두 충족</b>에는 '
-        '여기에 <b>④ 거래량 · ⑤ 200일선 · ⑥ 손익비 · ⑦ 추격 방지 · ⑧ 수급 · ⑨ 흑자</b>까지 '
-        '모두 걸리지 않고 통과한 종목만 따로 모읍니다. 각 후보의 <b>📊 상세 분석</b>을 누르면 '
-        '1번 탭과 <b>똑같은 전체 분석</b>(헤더·52주 게이지·결론 카드·뉴스·5가지 보기)이 '
-        '그 카드 바로 아래에 펼쳐집니다.</div>')
+    _tab_intro(
+        "세 원칙을 <b>지금 일봉</b>으로 검사해 후보를 골라 냅니다.",
+        "세 원칙을 모두 채운 종목을 위에, 둘을 채운 종목을 그 아래에 보여 줍니다. "
+        "맨 위 **⭐ 핵심 조건 모두 충족**에는 ④ 거래량 · ⑤ 200일선 · ⑥ 손익비 · "
+        "⑦ 추격 방지 · ⑧ 수급 · ⑨ 흑자까지 모두 걸리지 않고 통과한 종목만 따로 모읍니다.\n\n"
+        "각 후보의 **📊 상세 분석**을 누르면 1번 탭과 똑같은 전체 분석(헤더·52주 게이지·"
+        "결론 카드·뉴스·5가지 보기)이 그 카드 바로 아래에 펼쳐집니다. 조건별 계산 기준은 "
+        "맨 아래 '세 조건 자세히'에 정리해 두었습니다.",
+    )
 
     labels = pool_labels()
     keys = list(labels)
@@ -2416,13 +2655,16 @@ def _render_pair_help() -> None:
 
 
 def render_futures_pair_tab() -> None:
-    md(
-        '<div class="app-sub">같은 미국 지수를 <b>마이크로 선물</b>로 나눠 담는 양방향 참고판입니다. '
-        '명목가치·변동성·일중폭 기준 <b>계약 비율</b>과 스프레드(<b>NQ/YM · ES/YM · ES/NQ</b>)의 '
-        '20일선 괴리율·RSI로 지금이 어느 쪽으로 눌린 자리인지 봅니다. '
-        '맨 위 <b>실시간 차트</b>는 트레이딩뷰 CFD(무료 24시간)로 바로 띄우고, '
-        '차트 바로 위 배지에 지금 20일선 괴리율·RSI가 뜨고, <b>1분마다 저절로</b> 다시 계산합니다. '
-        '미국 본장에는 지연 0~1초 <b>현물 지수</b>, 장외에는 <b>선물</b>로 자동 바뀝니다. </div>')
+    _tab_intro(
+        "마이크로 선물 계약 비율과 스프레드 자리를 보는 판입니다.",
+        "같은 미국 지수를 **마이크로 선물**로 나눠 담는 양방향 참고판입니다. 명목가치·변동성·일중폭 "
+        "기준 **계약 비율**과 스프레드(NQ/YM · ES/YM · ES/NQ)의 20일선 괴리율·RSI로 "
+        "지금이 어느 쪽으로 눌린 자리인지 봅니다.\n\n"
+        "맨 위 **실시간 차트**는 트레이딩뷰 CFD(무료 24시간)로 바로 띄우고, 차트 바로 위 배지에 "
+        "지금 20일선 괴리율·RSI가 뜨며 **1분마다 저절로** 다시 계산합니다. 미국 본장에는 "
+        "지연 0~1초 **현물 지수**, 장외에는 **선물**로 자동 바뀝니다. 계산·판정 기준은 "
+        "맨 아래 '계산 기준 자세히 보기'에 정리해 두었습니다.",
+    )
 
     _render_live_chart()
 
@@ -2607,10 +2849,12 @@ def _mm_help() -> None:
 
 
 def render_market_map_tab() -> None:
-    md(
-        '<div class="app-sub">지수·섹터·주도주만 모아 <b>오늘 어느 섹터가 지수를 이끄는지</b> '
-        '한눈에 봅니다. 지수는 스트립 카드로, 섹터와 대표주는 <b>히트맵</b>과 <b>RS 지도</b>로, '
-        '마지막에 <b>주도 섹터와 대표주</b>를 요약합니다.</div>')
+    _tab_intro(
+        "지수·섹터·주도주로 <b>오늘의 주도 섹터</b>를 한눈에 봅니다.",
+        "지수는 스트립 카드로, 섹터와 대표주는 **히트맵**과 **RS 지도**(상대강도 사분면)로, "
+        "마지막에 **주도 섹터와 대표주**를 요약합니다. 무료 시세 5분 캐시라 5~15분 시차가 "
+        "있습니다. 지도 읽는 법과 계산 기준은 맨 아래 '지도 읽는 법 · 계산 기준'에 있습니다.",
+    )
 
     col_market, col_metric = st.columns([1.5, 1.0], vertical_alignment="bottom")
     labels = market_labels()
