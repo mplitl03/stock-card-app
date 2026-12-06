@@ -86,12 +86,12 @@ SESSION_NOTE = (
 )
 
 # 색 (앱·카드와 같은 다크 테마)
-BG = "#0E0B10"
-PANEL = "#1A1420"
-GRID = "#2E2431"
-TEXT = "#EFE3F0"
-MUTED = "#A899AC"
-GOLD = "#E7BC55"
+BG = "#0A0C0B"
+PANEL = "#121816"
+GRID = "#1C2420"
+TEXT = "#EDF4EF"
+MUTED = "#93A49C"
+GOLD = "#C6F24E"
 
 
 # --------------------------------------------------------------------------
@@ -562,7 +562,7 @@ def _spread_chart(dates: Sequence[date], values: np.ndarray, ma: np.ndarray,
     ax.plot(x, values, color=TEXT, linewidth=1.8, label="스프레드", zorder=3)
     ax.plot(x, ma, color=GOLD, linewidth=1.5, linestyle="--", label="20일선", zorder=2)
     ax.fill_between(x, values, ma, where=np.isfinite(ma),
-                    color=GOLD if dev_pct >= 0 else "#5E93F0", alpha=0.12, zorder=1)
+                    color=GOLD if dev_pct >= 0 else "#FF6AAE", alpha=0.12, zorder=1)
     ax.scatter([x[-1]], [values[-1]], color=GOLD, s=34, zorder=4,
                edgecolors=BG, linewidths=1.2)
 
@@ -593,7 +593,7 @@ def _spread_chart(dates: Sequence[date], values: np.ndarray, ma: np.ndarray,
                  fontproperties=fp_bold, loc="left", pad=8)
     ax.text(1.0, 1.03, f"현재 {values[-1]:.4f} · 괴리 {dev_pct:+.2f}%",
             transform=ax.transAxes, ha="right", va="bottom",
-            color=GOLD if dev_pct >= 0 else "#7FB0EF", fontproperties=fp_small)
+            color=GOLD if dev_pct >= 0 else "#FF83BE", fontproperties=fp_small)
 
     leg = ax.legend(loc="upper left", fontsize=8, frameon=False, ncols=2,
                     prop=fp_small, handlelength=1.6)

@@ -31,15 +31,15 @@ from data_fetcher import AUX_TIMEOUT, DataError, _get, _parse_number
 # --------------------------------------------------------------------------
 # 디자인 토큰 (app.py CSS 와 같은 값)
 # --------------------------------------------------------------------------
-BG = "#0A0E15"
-PANEL = "#141B27"
-LINE = "#222B3A"
-GOLD = "#E7BC55"
-TEXT = "#E9EEF6"
-MUTED = "#8C98AC"
-DIM = "#5F6B7F"
-UP = "#F05A50"          # 국내 관례: 상승·순매수 = 빨강
-DOWN = "#4E96EC"        # 하락·순매도 = 파랑
+BG = "#0A0C0B"
+PANEL = "#101413"
+LINE = "#1E2624"
+GOLD = "#C6F24E"
+TEXT = "#EDF4EF"
+MUTED = "#8E9E96"
+DIM = "#5E6F67"
+UP = "#3BE8A0"          # 상승·순매수 = 밝은 민트그린
+DOWN = "#FF4FA3"        # 하락·순매도 = 마젠타
 FONT = "system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif"
 
 SUPPLY_DAYS = 30        # 수급 그래프 기본 거래일 수
@@ -187,13 +187,13 @@ def _base_layout(fig: go.Figure, height: int) -> go.Figure:
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         margin=dict(l=6, r=6, t=34, b=4),
-        font=dict(family=FONT, size=10, color="#B9C4D4"),
+        font=dict(family=FONT, size=10, color="#AEC0B8"),
         hoverlabel=dict(bgcolor=PANEL, bordercolor=LINE, font=dict(color=TEXT, size=11)),
         hovermode="x unified",
         showlegend=True,
         legend=dict(
             orientation="h", yanchor="bottom", y=1.02, x=0.0,
-            bgcolor="rgba(0,0,0,0)", font=dict(size=9.5, color="#B9C4D4"),
+            bgcolor="rgba(0,0,0,0)", font=dict(size=9.5, color="#AEC0B8"),
             itemsizing="constant",
         ),
     )
@@ -202,8 +202,8 @@ def _base_layout(fig: go.Figure, height: int) -> go.Figure:
         tickfont=dict(size=9, color=MUTED), ticks="",
     )
     fig.update_yaxes(
-        showgrid=True, gridcolor="rgba(140,152,172,.13)", zeroline=True,
-        zerolinecolor="rgba(140,152,172,.30)", zerolinewidth=1,
+        showgrid=True, gridcolor="rgba(140,158,148,.13)", zeroline=True,
+        zerolinecolor="rgba(140,158,148,.30)", zerolinewidth=1,
         linecolor=LINE, tickfont=dict(size=9, color=MUTED),
     )
     return fig
@@ -798,7 +798,7 @@ def build_finance_figure(finance: FinanceSnapshot, period: str = "quarter",
     _base_layout(fig, height)
     fig.update_layout(margin=dict(l=10, r=8, t=30, b=2), bargap=0.42)
     short_unit = "억원" if finance.currency == "KRW" else "억$"
-    fig.update_yaxes(title_text=f"매출({short_unit})", title_font=dict(size=9, color="#7FA6D8"),
+    fig.update_yaxes(title_text=f"매출({short_unit})", title_font=dict(size=9, color="#8FA39C"),
                      range=_padded(revenue), nticks=4, tickformat=",.0f", row=1, col=1)
     fig.update_yaxes(title_text=f"{profit_name}({short_unit})", title_font=dict(size=9, color=GOLD),
                      range=_padded(profit), nticks=4, tickformat=",.0f", row=2, col=1)

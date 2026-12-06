@@ -7,7 +7,7 @@
 요약만 정리해서 좀 단순하게"** 라고 했고, 이어 **"추세가 롱인지 숏인지
 알려주는 기능"** 을 더 달라고 했다. 그래서 두 층으로 나눴다.
 
-  · 심플 뷰(기본): 캔들 + 20선(굵은 금색) + 볼린저 상·하단(은은한 점선)만.
+  · 심플 뷰(기본): 캔들 + 20선(굵은 라임) + 볼린저 상·하단(은은한 점선)만.
     아래 칸 MACD는 히스토그램 막대 위주. 봉 수도 주봉 52개·일봉 90개로 줄여
     캔들이 굵고 시원하게 보인다. 이평 5·60·120과 전환·기준선은
     "상세 선 켜기"(기본 꺼짐)로만 나온다.
@@ -32,8 +32,8 @@
     종목은 그 심볼의 15분봉을 그대로 쓴다. 봉 시각은 KST.
   · RSI(14) 패널 — Wilder 방식(트레이딩뷰 기본값)과 시그널선(RSI의 SMA 14).
     30·70 점선 가이드.
-  · 교차 화살표 — RSI가 시그널선을 상향 돌파한 봉에 초록 ▲(골든),
-    하향 이탈한 봉에 파랑 ▼(데드).
+  · 교차 화살표 — RSI가 시그널선을 상향 돌파한 봉에 민트그린 ▲(골든),
+    하향 이탈한 봉에 마젠타 ▼(데드).
 """
 
 from __future__ import annotations
@@ -87,20 +87,20 @@ MIN_TREND_BARS = 60
 MIN_JUDGE_BARS = 60         # 롱/숏 판정에 필요한 최소 봉 수(60선·MACD 계산)
 
 # ---- 색 (앱 다크 테마) ----
-UP = "#EF4444"              # 상승 빨강
-DOWN = "#3B82F6"            # 하락 파랑
+UP = "#3BE8A0"              # 상승 = 밝은 민트그린
+DOWN = "#FF4FA3"            # 하락 = 마젠타
 GRID = "rgba(255,255,255,.07)"
-# 기본 화면의 주인공은 20선(굵은 금색). 나머지 이평은 상세 선에서만 쓴다.
-MA_COLORS: Dict[int, str] = {5: "#A78BFA", 20: "#FFD24A", 60: "#38BDF8", 120: "#34D399"}
-BB_COLOR = "#6B7C93"
-TENKAN_COLOR = "#FB923C"
-KIJUN_COLOR = "#F472B6"
-MACD_COLOR = "#60A5FA"
-SIGNAL_COLOR = "#FBBF24"
-RSI_COLOR = "#A78BFA"
-RSI_GUIDE_COLOR = "#33405A"
-GOLDEN_COLOR = "#22C55E"      # 골든크로스 ▲ (매수 신호)
-DEAD_COLOR = "#3B82F6"        # 데드크로스 ▼ (매도 신호)
+# 기본 화면의 주인공은 20선(굵은 라임). 나머지 이평은 상세 선에서만 쓴다.
+MA_COLORS: Dict[int, str] = {5: "#9FB2A8", 20: "#C6F24E", 60: "#7E9C8D", 120: "#3BE8A0"}
+BB_COLOR = "#6F8378"
+TENKAN_COLOR = "#8FB8A5"
+KIJUN_COLOR = "#CFE0D6"
+MACD_COLOR = "#9FBFB2"
+SIGNAL_COLOR = "#C6F24E"
+RSI_COLOR = "#9FB2A8"
+RSI_GUIDE_COLOR = "#2A3530"
+GOLDEN_COLOR = "#3BE8A0"      # 골든크로스 ▲ (상승 신호)
+DEAD_COLOR = "#FF4FA3"        # 데드크로스 ▼ (매도 신호)
 
 
 class TrendChartError(Exception):
@@ -597,11 +597,11 @@ ACTION_TEXT: Dict[str, str] = {
 
 # ---- 추세 강도 (2026-12-05 사용자 요청) ----
 # 4개 기준 중 롱 개수를 그대로 강도로 쓴다.
-#   4/4 → 🔥 강한 롱 (강도 4, 진한 빨강)
-#   3/4 → 롱 (강도 3, 밝은 빨강)
+#   4/4 → 🔥 강한 롱 (강도 4, 진한 민트그린)
+#   3/4 → 롱 (강도 3, 밝은 민트그린)
 #   2/4 → ⚖ 중립 (회색)
-#   1/4 → 숏 (강도 3, 밝은 파랑)
-#   0/4 → ❄️ 강한 숏 (강도 4, 진한 파랑)
+#   1/4 → 숏 (강도 3, 밝은 마젠타)
+#   0/4 → ❄️ 강한 숏 (강도 4, 진한 마젠타)
 # 앱은 글자색·굵기·미터로, 아이폰 위젯은 배지 색으로 같은 강도를 보여 준다.
 # `badge`("롱4"·"숏3"·"중립")는 위젯 JSON에 그대로 실려 Scriptable이 읽는다.
 @dataclass(frozen=True)
@@ -621,12 +621,12 @@ class TrendStrength:
         return f"s{self.level}"
 
 
-STRENGTH_NONE = TrendStrength("none", "-", "-", 2, "neutral", "#463850")
-STRENGTH_STRONG_LONG = TrendStrength("strong_long", "강한 롱", "롱4", 4, "long", "#B91C1C")
-STRENGTH_LONG = TrendStrength("long", "롱", "롱3", 3, "long", "#EF4444")
-STRENGTH_NEUTRAL = TrendStrength("neutral", "중립", "중립", 2, "neutral", "#5B4B60")
-STRENGTH_SHORT = TrendStrength("short", "숏", "숏3", 3, "short", "#3B82F6")
-STRENGTH_STRONG_SHORT = TrendStrength("strong_short", "강한 숏", "숏4", 4, "short", "#1D4ED8")
+STRENGTH_NONE = TrendStrength("none", "-", "-", 2, "neutral", "#28322D")
+STRENGTH_STRONG_LONG = TrendStrength("strong_long", "강한 롱", "롱4", 4, "long", "#137A52")
+STRENGTH_LONG = TrendStrength("long", "롱", "롱3", 3, "long", "#3BE8A0")
+STRENGTH_NEUTRAL = TrendStrength("neutral", "중립", "중립", 2, "neutral", "#333E39")
+STRENGTH_SHORT = TrendStrength("short", "숏", "숏3", 3, "short", "#FF4FA3")
+STRENGTH_STRONG_SHORT = TrendStrength("strong_short", "강한 숏", "숏4", 4, "short", "#7A2A5C")
 
 STRENGTH_EMOJI: Dict[str, str] = {"strong_long": "🔥", "strong_short": "❄️"}
 
@@ -807,7 +807,7 @@ def judge_trend(bars: Sequence[Bar], timeframe: str = "주봉") -> TrendVerdict:
         up = hist >= 0
         rows.append(Criterion(
             "MACD",
-            "빨강 양전 (상승 힘 붙음)" if up else "파랑 음전 (아직 힘 약함)",
+            "민트그린 양전 (상승 힘 붙음)" if up else "마젠타 음전 (아직 힘 약함)",
             "long" if up else "short", f"{hist:+.2f}"))
 
     long_n = sum(1 for r in rows if r.tone == "long")
@@ -1094,7 +1094,7 @@ def _add_price_panel(fig: go.Figure, row: int, x, ind, start: int,
             x=x, y=[_num(v) for v in ind["bb_upper"][start:]],
             name=f"볼린저({BOLL_N},{BOLL_K:g})", legendgroup="bb", showlegend=False,
             line=dict(color=BB_COLOR, width=1, dash="dot"),
-            fill="tonexty", fillcolor="rgba(107,124,147,0.09)",
+            fill="tonexty", fillcolor="rgba(111,131,120,0.09)",
             hovertemplate="볼린저 상단 %{y:,.2f}<extra></extra>",
         ),
         row=row, col=1,
@@ -1176,7 +1176,7 @@ def _add_momentum_panels(fig: go.Figure, x, ind, start: int, detail: bool) -> No
             ),
             row=2, col=1,
         )
-    fig.add_hline(y=0, line_width=1, line_color="#3A2E3C", row=2, col=1)
+    fig.add_hline(y=0, line_width=1, line_color="#242D28", row=2, col=1)
 
     # ---- 맨 아래 칸: RSI(14) + 시그널선(SMA14) + 교차 화살표 ----
     # "앱도 트레이딩뷰처럼 RSI·노란 시그널선의 골든/데드크로스 지점을 화살표로"
@@ -1319,10 +1319,10 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
                          rangeslider_visible=False)
     fig.update_layout(
         height=height or CHART_HEIGHT,
-        margin=dict(l=2, r=2, t=6, b=2),
+        margin=dict(l=2, r=34 if not compact else 26, t=6, b=2),   # 오른쪽 축 눈금 숫자가 잘리지 않게
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#DCCDE0", size=10),
+        font=dict(color="#D2E0D9", size=10),
         hovermode="x unified",
         dragmode="pan",
         showlegend=False,      # 범례는 app.py의 작은 색점 줄(_tc_legend_html)로 대신한다

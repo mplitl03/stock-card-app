@@ -39,22 +39,22 @@ DPI = 100
 M = 60                  # 좌우 여백
 PT = DPI / 72.0         # 1pt -> px
 
-BG = "#0E0B10"
-TEXT = "#EFE3F0"
-WHITE = "#FDF7FE"
-GOLD = "#E9C46A"
-GOLD_DIM = "#CBB079"
-UP = "#E8504B"          # 한국식 상승(빨강)
-DOWN = "#4A8FE7"        # 한국식 하락(파랑)
-GRAY = "#A899AC"
-MUTED = "#857687"
-LINE = "#2E2431"
-LINE_SOFT = "#241C29"
-WEDGE = "#9575CD"
-GAUGE_BLUE = "#2B5B8C"
-GAUGE_MID = "#3A2E3C"
-GAUGE_MID2 = "#2E2431"
-GAUGE_RED = "#8C2D2D"
+BG = "#0A0C0B"
+TEXT = "#EDF4EF"
+WHITE = "#F4FAF6"
+GOLD = "#C6F24E"
+GOLD_DIM = "#B3C39A"
+UP = "#3BE8A0"          # 상승 = 밝은 민트그린
+DOWN = "#FF6AAE"        # 하락 = 마젠타
+GRAY = "#93A49C"
+MUTED = "#74857D"
+LINE = "#1C2420"
+LINE_SOFT = "#161D1A"
+WEDGE = "#C6F24E"
+GAUGE_BLUE = "#6E2354"
+GAUGE_MID = "#242D28"
+GAUGE_MID2 = "#1C2420"
+GAUGE_RED = "#137A52"
 
 CHART_BARS = 24         # 차트에 그리는 최근 거래일 수
 

@@ -688,7 +688,7 @@ def test_live_chart_widget() -> None:
         '"symbol": "CAPITALCOM:US100"',
         '"compareSymbols": [{"symbol": "CAPITALCOM:US30", "position": "SameScale"}]',
         '"theme": "dark"',
-        '"backgroundColor": "#0E0B10"',
+        '"backgroundColor": "#0A0C0B"',
         '"locale": "kr"',
         '"timezone": "Asia/Seoul"',
         '"interval": "15"',
@@ -1488,9 +1488,9 @@ def test_market_map_tab() -> None:
     assert kinds == {"treemap", "scatter"}, kinds
     # 히트맵 바탕은 투명이 아니라 앱 테마색으로 못박는다(브라우저 강제 다크가 밝게 칠하던 자리)
     heat_spec = next(spec for spec in specs if spec["data"][0]["type"] == "treemap")
-    assert heat_spec["layout"]["paper_bgcolor"] == "#0E0B10", heat_spec["layout"]["paper_bgcolor"]
-    assert heat_spec["layout"]["plot_bgcolor"] == "#0E0B10"
-    assert heat_spec["data"][0]["root"]["color"] == "#0E0B10"
+    assert heat_spec["layout"]["paper_bgcolor"] == "#0A0C0B", heat_spec["layout"]["paper_bgcolor"]
+    assert heat_spec["layout"]["plot_bgcolor"] == "#0A0C0B"
+    assert heat_spec["data"][0]["root"]["color"] == "#0A0C0B"
 
     # 기준을 3개월로 바꾸면 다시 조회하지 않고 차트가 갈아입는다
     snap_before = at.session_state["mm_state"]["snap"]
@@ -2396,8 +2396,8 @@ def test_trend_figure_unit() -> None:
     assert set(names) <= base | {"▲ 골든크로스", "▼ 데드크로스"}, names
 
     candle = fig.data[0]
-    assert candle.increasing.fillcolor == "#EF4444", candle.increasing.fillcolor
-    assert candle.decreasing.fillcolor == "#3B82F6", candle.decreasing.fillcolor
+    assert candle.increasing.fillcolor == "#3BE8A0", candle.increasing.fillcolor
+    assert candle.decreasing.fillcolor == "#FF4FA3", candle.decreasing.fillcolor
     assert len(candle.x) == DISPLAY_BARS["주봉"] == 52, f"화면 봉 수 {len(candle.x)}"
 
     assert names.count("MA20") == 1, names
@@ -2433,7 +2433,7 @@ def test_trend_figure_unit() -> None:
     simple = legend_items()
     assert len(simple) == 7, simple
     assert dict(simple)["20선(중심)"].startswith("#")
-    assert dict(simple)["▲ 골든"] == "#22C55E" and dict(simple)["▼ 데드"] == "#3B82F6", simple
+    assert dict(simple)["▲ 골든"] == "#3BE8A0" and dict(simple)["▼ 데드"] == "#FF4FA3", simple
     detail_names = [label for label, _ in legend_items(True)]
     for n in MA_PERIODS:
         assert f"MA{n}" in detail_names, detail_names
@@ -2487,8 +2487,8 @@ def test_trend_intraday_unit() -> None:
 
     names = [t.name for t in fig.data]
     assert "▲ 골든크로스" in names and "▼ 데드크로스" in names, names
-    for name, symbol, color in (("▲ 골든크로스", "triangle-up", "#22C55E"),
-                                ("▼ 데드크로스", "triangle-down", "#3B82F6")):
+    for name, symbol, color in (("▲ 골든크로스", "triangle-up", "#3BE8A0"),
+                                ("▼ 데드크로스", "triangle-down", "#FF4FA3")):
         trace = [t for t in fig.data if t.name == name][0]
         assert trace.marker.symbol == symbol and trace.marker.color == color, name
         assert trace.mode == "markers" and trace.yaxis == "y3", name
@@ -3233,7 +3233,7 @@ def test_quad_mode_source_guard() -> None:
         ".st-key-quad_cell_map .js-plotly-plot",
         "def _quad_frame_fitter()",
         # 지도 배경은 투명이 아니라 앱 테마색 — 삼성 인터넷 자동 다크가 밝게 칠하는 자리
-        'HEATMAP_BG = "#0E0B10"',
+        'HEATMAP_BG = "#0A0C0B"',
         "background=HEATMAP_BG",
         ":root { color-scheme: dark; }",
         "QUAD_FITTER_HTML",
