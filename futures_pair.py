@@ -86,12 +86,12 @@ SESSION_NOTE = (
 )
 
 # 색 (앱·카드와 같은 다크 테마)
-BG = "#0E1117"
-PANEL = "#151A23"
-GRID = "#232A36"
-TEXT = "#DCE2EC"
-MUTED = "#8A94A6"
-GOLD = "#E5B84B"
+BG = "#0E0B10"
+PANEL = "#1A1420"
+GRID = "#2E2431"
+TEXT = "#EFE3F0"
+MUTED = "#A899AC"
+GOLD = "#E7BC55"
 
 
 # --------------------------------------------------------------------------
@@ -562,7 +562,7 @@ def _spread_chart(dates: Sequence[date], values: np.ndarray, ma: np.ndarray,
     ax.plot(x, values, color=TEXT, linewidth=1.8, label="스프레드", zorder=3)
     ax.plot(x, ma, color=GOLD, linewidth=1.5, linestyle="--", label="20일선", zorder=2)
     ax.fill_between(x, values, ma, where=np.isfinite(ma),
-                    color=GOLD if dev_pct >= 0 else "#4A8FE7", alpha=0.12, zorder=1)
+                    color=GOLD if dev_pct >= 0 else "#5E93F0", alpha=0.12, zorder=1)
     ax.scatter([x[-1]], [values[-1]], color=GOLD, s=34, zorder=4,
                edgecolors=BG, linewidths=1.2)
 

@@ -89,7 +89,7 @@ MIN_JUDGE_BARS = 60         # 롱/숏 판정에 필요한 최소 봉 수(60선·
 # ---- 색 (앱 다크 테마) ----
 UP = "#EF4444"              # 상승 빨강
 DOWN = "#3B82F6"            # 하락 파랑
-GRID = "#1B2432"
+GRID = "rgba(255,255,255,.07)"
 # 기본 화면의 주인공은 20선(굵은 금색). 나머지 이평은 상세 선에서만 쓴다.
 MA_COLORS: Dict[int, str] = {5: "#A78BFA", 20: "#FFD24A", 60: "#38BDF8", 120: "#34D399"}
 BB_COLOR = "#6B7C93"
@@ -621,10 +621,10 @@ class TrendStrength:
         return f"s{self.level}"
 
 
-STRENGTH_NONE = TrendStrength("none", "-", "-", 2, "neutral", "#334155")
+STRENGTH_NONE = TrendStrength("none", "-", "-", 2, "neutral", "#463850")
 STRENGTH_STRONG_LONG = TrendStrength("strong_long", "강한 롱", "롱4", 4, "long", "#B91C1C")
 STRENGTH_LONG = TrendStrength("long", "롱", "롱3", 3, "long", "#EF4444")
-STRENGTH_NEUTRAL = TrendStrength("neutral", "중립", "중립", 2, "neutral", "#475569")
+STRENGTH_NEUTRAL = TrendStrength("neutral", "중립", "중립", 2, "neutral", "#5B4B60")
 STRENGTH_SHORT = TrendStrength("short", "숏", "숏3", 3, "short", "#3B82F6")
 STRENGTH_STRONG_SHORT = TrendStrength("strong_short", "강한 숏", "숏4", 4, "short", "#1D4ED8")
 
@@ -1176,7 +1176,7 @@ def _add_momentum_panels(fig: go.Figure, x, ind, start: int, detail: bool) -> No
             ),
             row=2, col=1,
         )
-    fig.add_hline(y=0, line_width=1, line_color="#2A3547", row=2, col=1)
+    fig.add_hline(y=0, line_width=1, line_color="#3A2E3C", row=2, col=1)
 
     # ---- 맨 아래 칸: RSI(14) + 시그널선(SMA14) + 교차 화살표 ----
     # "앱도 트레이딩뷰처럼 RSI·노란 시그널선의 골든/데드크로스 지점을 화살표로"
@@ -1322,7 +1322,7 @@ def build_trend_figure(bars: Sequence[Bar], name: str = "",
         margin=dict(l=2, r=2, t=6, b=2),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#C9D3E2", size=10),
+        font=dict(color="#DCCDE0", size=10),
         hovermode="x unified",
         dragmode="pan",
         showlegend=False,      # 범례는 app.py의 작은 색점 줄(_tc_legend_html)로 대신한다

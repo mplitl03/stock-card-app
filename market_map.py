@@ -69,7 +69,7 @@ HEAT_SCALE: List[list] = [
     [0.00, "#14306B"],   # 깊은 남색 (크게 하락)
     [0.18, "#2456A8"],
     [0.36, "#3C5C8C"],
-    [0.50, "#2C323E"],   # 0% 근처 중립 다크그레이
+    [0.50, "#382C3C"],   # 0% 근처 중립 다크그레이
     [0.64, "#8A5B3C"],
     [0.82, "#D2543F"],
     [1.00, "#E8402F"],   # 빨강 (크게 상승)
@@ -794,11 +794,11 @@ def _colorbar_trace(bound: float, metric: str) -> go.Scatter:
             colorbar=dict(
                 orientation="h", thickness=7, len=0.62,
                 x=0.5, xanchor="center", y=-0.015, yanchor="top",
-                outlinewidth=0, tickfont=dict(size=9, color="#8A94A6"),
+                outlinewidth=0, tickfont=dict(size=9, color="#A899AC"),
                 tickvals=[-bound, 0, bound],
                 ticktext=[f"-{bound:.1f}%", "0%", f"+{bound:.1f}%"],
                 title=dict(text=METRIC_LABELS.get(metric, ""), side="top",
-                           font=dict(size=9, color="#6E7787")),
+                           font=dict(size=9, color="#857687")),
             ),
         ),
         hoverinfo="skip", showlegend=False,
@@ -830,7 +830,7 @@ def build_heatmap_figure(snap: MarketSnapshot, metric: str = METRIC_TODAY,
     metric = metric if metric in METRIC_LABELS else METRIC_TODAY
     values = [q.value(metric) for q in snap.quotes if q.ok] or [0.0]
     bound = _color_range(values, metric)
-    root_fill = background if background.startswith("#") else "#0A0E15"
+    root_fill = background if background.startswith("#") else "#0E0B10"
 
     labels: List[str] = []
     parents: List[str] = []
@@ -879,7 +879,7 @@ def build_heatmap_figure(snap: MarketSnapshot, metric: str = METRIC_TODAY,
             colors=[scale_color(v, bound) for v in colors],
             line=dict(width=1.6, color=root_fill),
         ),
-        textfont=dict(size=HEAT_FONT, color="#F6F9FE"),
+        textfont=dict(size=HEAT_FONT, color="#FDF7FE"),
         tiling=dict(pad=0),
         pathbar=dict(visible=False),
         root=dict(color=root_fill),
@@ -894,11 +894,11 @@ def build_heatmap_figure(snap: MarketSnapshot, metric: str = METRIC_TODAY,
         paper_bgcolor=background,
         plot_bgcolor=background,
         font=dict(family="-apple-system, 'Noto Sans KR', 'Malgun Gothic', sans-serif",
-                  color="#DCE2EC"),
+                  color="#EFE3F0"),
         width=width,
         height=height,
-        hoverlabel=dict(bgcolor="#1B2230", bordercolor="#2A3242",
-                        font=dict(size=11, color="#E6ECF5")),
+        hoverlabel=dict(bgcolor="#241C29", bordercolor="#3A2E3C",
+                        font=dict(size=11, color="#F5EDF6")),
     )
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
@@ -912,11 +912,11 @@ QUADRANTS: List[Dict[str, str]] = [
     {"key": "leader", "label": "🔥 주도", "desc": "현재 시장 주도", "x": 1, "y": 1,
      "color": "#E8504B", "fill": "rgba(232, 80, 75, 0.07)"},
     {"key": "rising", "label": "🌱 부상", "desc": "모멘텀 전환 후보", "x": 0, "y": 1,
-     "color": "#E5B84B", "fill": "rgba(229, 184, 75, 0.07)"},
+     "color": "#E7BC55", "fill": "rgba(229, 184, 75, 0.07)"},
     {"key": "rebound", "label": "🔄 단기 반등", "desc": "단기 반등", "x": 1, "y": 0,
-     "color": "#4A8FE7", "fill": "rgba(74, 143, 231, 0.07)"},
+     "color": "#5E93F0", "fill": "rgba(74, 143, 231, 0.07)"},
     {"key": "weak", "label": "❄️ 약세", "desc": "약세", "x": 0, "y": 0,
-     "color": "#6E7787", "fill": "rgba(110, 119, 135, 0.06)"},
+     "color": "#857687", "fill": "rgba(110, 119, 135, 0.06)"},
 ]
 QUADRANT_BY_KEY: Dict[str, Dict[str, str]] = {q["key"]: q for q in QUADRANTS}
 
@@ -982,7 +982,7 @@ def _add_bubble_labels(fig: go.Figure, group: Sequence[SectorStat], sizes: Dict[
                 x=sector.rel20, y=sector.rel60, text=sector.short, showarrow=False,
                 xanchor="center", yanchor="bottom" if above else "top",
                 yshift=math.ceil(gap) if above else -math.ceil(gap),
-                font=dict(size=10, color="#E6ECF5"),
+                font=dict(size=10, color="#F5EDF6"),
             )
 
 
@@ -1019,9 +1019,9 @@ def build_rs_map_figure(snap: MarketSnapshot, width: Optional[int] = None,
 
     # 0선
     fig.add_shape(type="line", x0=0, x1=0, y0=y_lo, y1=y_hi,
-                  line=dict(color="#39424F", width=1, dash="dot"), layer="below")
+                  line=dict(color="#4A3C52", width=1, dash="dot"), layer="below")
     fig.add_shape(type="line", x0=x_lo, x1=x_hi, y0=0, y1=0,
-                  line=dict(color="#39424F", width=1, dash="dot"), layer="below")
+                  line=dict(color="#4A3C52", width=1, dash="dot"), layer="below")
 
     for key in ("weak", "rebound", "rising", "leader"):
         quad = QUADRANT_BY_KEY[key]
@@ -1038,7 +1038,7 @@ def build_rs_map_figure(snap: MarketSnapshot, width: Optional[int] = None,
             marker=dict(
                 size=[sizes[s.name] for s in group],
                 color=quad["color"],
-                line=dict(width=1.4, color="#0E1117"),
+                line=dict(width=1.4, color="#0E0B10"),
                 opacity=0.78,
             ),
             hovertext=[
@@ -1062,7 +1062,7 @@ def build_rs_map_figure(snap: MarketSnapshot, width: Optional[int] = None,
             text=f"<b>{quad['label']}</b>",
             showarrow=False,
             font=dict(size=10, color=quad["color"]),
-            bgcolor="rgba(14, 17, 23, 0.72)",
+            bgcolor="rgba(14, 11, 16, 0.72)",
             borderpad=2,
             xshift=-4 if quad["x"] else 4,
             yshift=-4 if quad["y"] else 4,
@@ -1072,27 +1072,27 @@ def build_rs_map_figure(snap: MarketSnapshot, width: Optional[int] = None,
     fig.update_xaxes(
         range=[x_lo, x_hi], zeroline=False, showgrid=False,
         title=dict(text=f"단기 RS · 20거래일 (%p, {snap.benchmark_name} 대비)",
-                   font=dict(size=10, color="#8A94A6"), standoff=6),
-        tickfont=dict(size=9, color="#6E7787"),
+                   font=dict(size=10, color="#A899AC"), standoff=6),
+        tickfont=dict(size=9, color="#857687"),
         side="bottom",
     )
     fig.update_yaxes(
         range=[y_lo, y_hi], zeroline=False, showgrid=False,
         title=dict(text="중기 RS · 60일 (%p)",
-                   font=dict(size=10, color="#8A94A6"), standoff=4),
-        tickfont=dict(size=9, color="#6E7787"),
+                   font=dict(size=10, color="#A899AC"), standoff=4),
+        tickfont=dict(size=9, color="#857687"),
     )
     fig.update_layout(
         margin=dict(l=42, r=10, t=18, b=30),
         paper_bgcolor=background,
         plot_bgcolor=background,
         font=dict(family="-apple-system, 'Noto Sans KR', 'Malgun Gothic', sans-serif",
-                  color="#DCE2EC"),
+                  color="#EFE3F0"),
         width=width,
         height=height,
         showlegend=False,
-        hoverlabel=dict(bgcolor="#1B2230", bordercolor="#2A3242",
-                        font=dict(size=11, color="#E6ECF5")),
+        hoverlabel=dict(bgcolor="#241C29", bordercolor="#3A2E3C",
+                        font=dict(size=11, color="#F5EDF6")),
         dragmode=False,
     )
     fig.update_xaxes(showspikes=False)
