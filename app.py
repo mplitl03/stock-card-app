@@ -3392,6 +3392,74 @@ QUAD_CSS = """
   }
   .st-key-quad_fit iframe { height: 0 !important; border: none !important; }
 }
+
+/* ────────────────────────────────────────────────────────────────────────
+   폰 폭 전용 — 칸 사이 여백·칸 안쪽 여백·칸 높이 (2026-12-06 사용자 요청)
+   "핸드폰에서 볼 때 네 개마다 간격이 너무 좁다, 간격과 한 칸의 간격을 조금 더
+   넓고 좀 길게" — 갤럭시 탭(가로)은 지금이 딱 좋다고 했으므로 700px 이상은
+   이 블록에 닿지 않는다. 폰 폭(699px 이하)에서만 간격·여백·차트 높이를 키운다.
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 699px) {
+  /* 네 칸 사이 — 왼쪽 열의 위·아래 칸, 그리고 왼쪽 열과 오른쪽 열 사이 */
+  [data-testid="stMainBlockContainer"] [data-testid="stColumn"] > [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-quad_cell_"]) {
+    gap: .9rem !important;
+  }
+  [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [class*="st-key-quad_cell_"]) {
+    gap: .9rem !important;
+  }
+  /* 머리 막대와 첫 칸 사이 — 기본 규칙(`div[data-testid=...]` = 0,2,1)보다
+     선택자를 한 단계 세게 써야 이긴다 */
+  [data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] { gap: .6rem !important; }
+  /* 칸 하나가 자기 높이를 갖고, 안쪽 여백만큼 내용이 들어앉는다 */
+  div[data-testid="stMainBlockContainer"] div[class*="st-key-quad_cell_"] {
+    height: auto !important; min-height: 0 !important;
+    padding: .5rem .4rem !important; gap: .4rem !important;
+  }
+  /* 칸 안의 줄(제목·배지·차트·카드)이 눌려 다음 칸을 덮지 않게 — 폰에서 카드 줄이
+     제 높이를 못 받아 아래 칸 제목 위로 넘치던 문제도 여기서 풀린다 */
+  [class*="st-key-quad_cell_"] [data-testid="stLayoutWrapper"],
+  [class*="st-key-quad_cell_"] [data-testid="stVerticalBlock"],
+  [class*="st-key-quad_cell_"] [data-testid="stElementContainer"],
+  [class*="st-key-quad_cell_"] [data-testid="stMarkdown"] { flex-shrink: 0 !important; }
+  /* 칸 제목 줄(제목 + 선택 상자)의 칸이 높이를 0으로 잃어 제목이 잘리지 않게 */
+  [class*="st-key-quad_cell_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+  [class*="st-key-quad_cell_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+    height: auto !important; min-height: 0 !important; flex: 0 0 auto !important;
+  }
+  /* 칸 제목(📈 추세 판정·🗺️ 시장 지도)이 한 줄 높이에 묶여 잘리지 않게 — 폰에서만.
+     폰에서는 제목이 선택 상자 아래로 내려오는데, 그 자리의 칸 높이가 첫 줄 높이로
+     굳어 둘째 줄이 잘리므로 최소 높이를 준다 */
+  [class*="st-key-quad_cell_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:has(.q-cap) {
+    min-height: 1.9rem !important;
+  }
+  [class*="st-key-quad_cell_"] [data-testid="stMarkdown"]:has(.q-cap),
+  [class*="st-key-quad_cell_"] [data-testid="stMarkdown"]:has(.q-cap) > div,
+  [class*="st-key-quad_cell_"] [data-testid="stElementContainer"]:has(.q-cap) {
+    height: auto !important; min-height: 1.9rem !important;
+  }
+  /* 실시간 차트 두 칸 — 폰에서는 세로로 조금 더 길게(225 → 280px) */
+  .st-key-quad_cell_top [data-testid="stElementContainer"]:has(> iframe),
+  .st-key-quad_cell_bottom [data-testid="stElementContainer"]:has(> iframe),
+  .st-key-quad_cell_top iframe, .st-key-quad_cell_bottom iframe {
+    height: 280px !important; min-height: 280px !important;
+  }
+  /* 시장 지도 칸 — 히트맵도 폰에서 조금 더 길게(322 → 400px). 늘어난 상자에 맞춰
+     다시 그리는 일은 아래 quad_fit iframe이 맡는다(태블릿과 같은 방식).
+     Streamlit이 그림 상자에 높이를 박아 두므로(322px) 그 부모 칸들까지 같이 늘린다 */
+  .st-key-quad_cell_map [data-testid="stElementContainer"]:has(.js-plotly-plot),
+  .st-key-quad_cell_map [data-testid="stLayoutWrapper"]:has(.js-plotly-plot),
+  .st-key-quad_cell_map [data-testid="stFullScreenFrame"],
+  .st-key-quad_cell_map [data-testid="stPlotlyChart"],
+  .st-key-quad_cell_map .js-plotly-plot {
+    height: 400px !important; min-height: 400px !important;
+    flex: 0 0 auto !important;
+  }
+  /* 폰에서도 맞춤 iframe은 자리를 차지하지 않게(칸 높이가 바뀌면 resize를 보낸다) */
+  .st-key-quad_fit, .st-key-quad_fit > [data-testid="stVerticalBlock"] {
+    height: 0 !important; min-height: 0 !important; overflow: hidden !important;
+  }
+  .st-key-quad_fit iframe { height: 0 !important; border: none !important; }
+}
 </style>
 """
 
