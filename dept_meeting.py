@@ -9,9 +9,11 @@
                                 지수 당일 -2% 이하 → 신규 전면 중단(후보 0개)
   2 스크리닝                    일 거래대금 100억 원 이상 · 20일선 위 · 최근 5일 +30% 이상 상승 제외
   3 펀더멘털(배제용, 점수 없음)  2년 연속 영업적자 · 관리종목 · 최근 3개월 유상증자/CB/BW 공시 → 탈락.
-                                통과해도 점수를 매기지 않는다. 자료가 없으면 '판정 불가 — 통과'로 표시.
-  4 기술적                    20일선 위에서 종가가 20선 대비 -3%~+1% · 거래량 ≤ 20일 평균 ·
-                                ADX 하락 후 상승 전환 — 셋 다. 여기가 유일한 진입 사유다.
+                                통과해도 점수를 매기지 않는다. 공시(유증·CB·BW) 미확인 또는 연간 영업이익
+                                2개년 자료 없음 → **보류(후보 아님)**. 관리종목 미확인은 경고만 붙인다.
+  4 기술적                    KODEX 200 규칙 그대로 셋 다 — ① 20일선 우상향 ② 종가 > 20일선
+                                ③ ADX 하락 후 상승 전환. 여기가 유일한 진입 사유다.
+                                (20선 대비 -3%~+1%·거래량 ≤ 평균은 규칙에 없는 참고(D안) 표시·순위용)
   5 리스크 + 수량 자동 계산      허용손실 = 계좌 1% / 손절 = 20일선 × 0.97
                                 수량 = 허용손실 ÷ (진입가-손절가). 변동성 상위 20%·마켓 절반이면 수량 절반.
   6 운용 출력                   최대 3종목 표(진입가·손절가·참고 목표·수량·손실액). 국내 슬롯 1 안내.
@@ -69,7 +71,7 @@ SURGE_5D_MAX = 30.0              # 최근 5일 +30% 이상 상승 제외
 # 관문 1 — 마켓 스위치
 MARKET_DROP_HALT = -2.0          # 지수 당일 -2% 이하 → 신규 전면 중단
 
-# 관문 4 — 기술적 (세 조건 모두)
+# 관문 4 — 참고(D안) 표시·기술 순위용. 판정은 KODEX 규칙 3조건만 쓴다.
 GAP_MIN = -3.0                   # 종가 / 20일선 - 1 ≥ -3%
 GAP_MAX = 1.0                    # 종가 / 20일선 - 1 ≤ +1%
 VOLUME_MAX_RATIO = 1.0           # 거래량 ≤ 20일 평균
@@ -529,7 +531,8 @@ def fetch_fund_data(cand: Candidate) -> FundData:
     if hit is not None:
         return hit
     if cand.kind == "index" or is_etf_name(cand.name):
-        return _cache_put(key, FundData(note="ETF·지수는 개별 기업 재무제표 대상이 아닙니다."))
+        return _cache_put(key, FundData(note="ETF·지수는 개별 기업 재무제표 대상이 아닙니다"
+                                            "(지수 ETF는 유상증자·CB·BW 공시 대상도 아닙니다)."))
     data = FundData(source="네이버 금융")
     info = fetch_naver_integration(cand.symbol)
     data.per = _num(info.get("per"))
@@ -548,7 +551,7 @@ def fetch_fund_data(cand: Candidate) -> FundData:
 
 
 def _disclosures(cand: Candidate) -> Tuple[Optional[bool], str]:
-    """최근 공시에 유상증자·CB가 있으면 False. 조회 실패는 None(판정 불가)."""
+    """최근 공시에 유상증자·CB가 있으면 False. 조회 실패는 None(관문 3에서 보류)."""
     key = f"disc:{cand.symbol}"
     hit = _cache_get(key, DISC_TTL)
     if hit is not None:
@@ -575,16 +578,22 @@ DISCLOSURE_DAYS = 90
 
 def fundamental_gate(cand: Candidate, fund: FundData,
                      disclosure: Optional[Tuple[Optional[bool], str]] = None) -> Tuple[Optional[bool], str, List[str]]:
-    """(통과?, 사유, 근거) — None은 '판정 불가지만 통과'."""
+    """관문 3 — (판정, 사유, 근거).
+
+    True = 통과 · False = 탈락 · **None = 보류**(자료가 없어 통과로 볼 수 없다 → 후보에서 빠진다).
+
+    보류로 두는 것: 공시(유상증자·CB·BW) 미확인 · 연간 영업이익 2개년 자료 없음(ETF 포함).
+    보류로 두지 않는 것: 관리종목 미확인 — 네이버 통합정보에 그 필드가 없어 항상 미확인이라
+    보류로 하면 전 종목이 영구 보류가 된다. 그래서 경고 문구만 붙인다.
+    """
     detail: List[str] = []
-    unknown = False
+    warn: List[str] = []
     if fund.market_warning is True:
         return False, "관리종목", detail + ["네이버 금융 통합정보에 관리종목 표시"]
     if fund.market_warning is None:
-        unknown = True
-        detail.append("관리종목 여부 — 네이버 정보에 표시가 없어 확인 불가")
+        warn.append("관리종목 여부 미확인(정보 없음)")
 
-    # 2년 연속 영업적자
+    # 2년 연속 영업적자 — 확정된 탈락은 보류보다 먼저 본다
     if len(fund.op_annuals) >= 2:
         (y0, v0), (y1, v1) = fund.op_annuals[-2], fund.op_annuals[-1]
         detail.append(f"영업이익 {y0} {v0:,.0f}원 → {y1} {v1:,.0f}원")
@@ -592,23 +601,34 @@ def fundamental_gate(cand: Candidate, fund: FundData,
             return False, f"2년 연속 영업적자({y0} {v0:,.0f}원 · {y1} {v1:,.0f}원)", detail
         detail.append("2년 연속 적자 아님")
     else:
-        unknown = True
-        detail.append("연간 영업이익 2개년 자료 없음(ETF·지수이거나 조회 실패)")
+        detail.append(fund.note or "연간 영업이익 2개년 자료 없음")
 
+    # 최근 3개월 유증·CB·BW 공시
     if disclosure is None:
-        unknown = True
-        detail.append("공시(유증·CB) — 확인하지 않음")
+        detail.append("공시(유상증자·CB·BW) — 확인하지 않음")
     else:
         ok, why = disclosure
         detail.append("공시: " + why)
         if ok is False:
             return False, f"유상증자·CB 공시 — {why}", detail
-        if ok is None:
-            unknown = True
 
-    if unknown:
-        return None, "판정 불가 — 통과로 두되 확인 못 한 항목 있음", detail
-    return True, "적자·관리종목·유증/CB 없음", detail
+    pending: List[str] = []
+    if len(fund.op_annuals) < 2:
+        pending.append(fund.note or "연간 영업이익 2개년 자료 없음")
+    if disclosure is None:
+        pending.append("DART 공시(유증·CB·BW) 미확인")
+    elif disclosure[0] is None:
+        pending.append(f"DART 공시 미확인 — {disclosure[1]}")
+    if pending:
+        reason = "보류(후보 아님) — " + " · ".join(pending)
+        if warn:
+            reason += " · ⚠ " + " · ".join(warn)
+        return None, reason, detail + [f"⚠ {w}" for w in warn]
+
+    reason = "통과 — 2년 연속 적자·유증/CB/BW 없음"
+    if warn:
+        reason += " · ⚠ " + " · ".join(warn)
+    return True, reason, detail + [f"⚠ {w}" for w in warn]
 
 
 # --------------------------------------------------------------------------
@@ -629,26 +649,35 @@ class Trigger:
 
 
 def trigger_analysis(row: StockRow) -> Trigger:
-    """관문 4 — ① 20선 위에서 -3%~+1% ② 거래량 ≤ 20일 평균 ③ ADX 하락 후 상승 전환, 셋 다.
+    """관문 4 — 사용자 KODEX 200 규칙(strategy_kr_trend.py)과 같은 세 조건, 셋 다.
 
-    여기가 유일한 진입 사유다. 점수는 '무엇을 먼저 볼지' 정하는 기술 순위에만 쓴다.
+    ① 20일선 우상향 ② 종가 > 20일선 ③ ADX 하락 후 상승 전환.
+    여기가 유일한 진입 사유다. 20선 대비 -3%~+1%와 거래량 ≤ 20일 평균은 규칙에 없으므로
+    판정에서 뺀다 — 화면에는 '참고(D안)'으로만 적고, 기술 순위 계산에만 쓴다.
     """
     closes = [b.close for b in row.bars]
     adx_line = adx(row.bars)
     i = len(closes) - 1
     a, a1 = adx_line[i], adx_line[i - 1]
     a2 = adx_line[i - 2] if i >= 2 else None
-    gap_ok = GAP_MIN <= row.ma20_gap_pct <= GAP_MAX
-    vol_ok = row.vol_today_ratio <= VOLUME_MAX_RATIO
-    turned = bool(a is not None and a1 is not None and a2 is not None and a > a1 and a1 <= a2)
-    ok = gap_ok and vol_ok and turned
+    ma_up = row.ma20_slope_pct > 0          # ① 20일선 우상향
+    above = row.close > row.ma20            # ② 종가 > 20일선
+    turned = bool(a is not None and a1 is not None and a2 is not None
+                  and a2 > a1 and a > a1)   # ③ 하락 뒤 상승 전환(KODEX 규칙과 같은 식)
+    ok = ma_up and above and turned
+    band_ok = GAP_MIN <= row.ma20_gap_pct <= GAP_MAX      # 참고(D안) — 판정에 쓰지 않음
+    vol_ok = row.vol_today_ratio <= VOLUME_MAX_RATIO      # 참고(D안) — 판정에 쓰지 않음
+    if a is not None and a1 is not None and a2 is not None:
+        adx_text = (f"ADX {a2:.1f} → {a1:.1f} → {a:.1f} 하락 후 상승 전환 {'✅' if turned else '✗'}")
+    else:
+        adx_text = "ADX 값 없음 ✗(조건: 하락 뒤 상승)"
     detail = [
-        f"20선 대비 {row.ma20_gap_pct:+.2f}% {'✅' if gap_ok else '✗'} "
-        f"(조건 {GAP_MIN:+.0f}%~{GAP_MAX:+.0f}%)",
-        f"당일 거래량 {row.vol_today_ratio:.2f}배 {'✅' if vol_ok else '✗'} "
-        f"(조건 ≤ {VOLUME_MAX_RATIO:.1f}배 — 20일 평균 대비)",
-        (f"ADX {a1:.1f} → {a:.1f} 상승 전환 {'✅' if turned else '✗'} (조건: 하락 뒤 상승)"
-         if a is not None and a1 is not None else "ADX 값 없음 ✗"),
+        f"20일선 방향 {'우상향' if ma_up else '하락'}({row.ma20_slope_pct:+.2f}%) {'✅' if ma_up else '✗'} — 조건: 우상향",
+        f"종가 {row.close:,.0f} vs 20선 {row.ma20:,.0f} — {row.ma20_gap_pct:+.2f}% {'✅' if above else '✗'} — 조건: 종가 > 20선",
+        adx_text,
+        (f"참고(D안) — 20선 대비 {row.ma20_gap_pct:+.2f}% {'✅' if band_ok else '✗'} "
+         f"(조건 {GAP_MIN:+.0f}%~{GAP_MAX:+.0f}%) · 당일 거래량 {row.vol_today_ratio:.2f}배 "
+         f"{'✅' if vol_ok else '✗'} (조건 ≤ {VOLUME_MAX_RATIO:.1f}배 · 20일 평균 대비) — 판정에 쓰지 않음"),
     ]
     # 기술 순위(0~100) — 20선에 가까울수록·거래량이 말랐을수록·ADX 상승폭이 클수록·변동성이 낮을수록 위
     gap_pts = _lin(abs(row.ma20_gap_pct), 0.0, 3.0, 100, 40)
@@ -658,9 +687,9 @@ def trigger_analysis(row: StockRow) -> Trigger:
     sd_pts = _lin(row.vol_sd_pct, 1.0, 4.0, 100, 0)
     tech_rank = round(0.35 * gap_pts + 0.30 * vol_pts + 0.20 * adx_pts + 0.15 * sd_pts, 1)
     if ok:
-        reason = f"{TRIGGER_LABEL} — 20선 -3~+1% · 거래량 ≤1배 · ADX 상승 전환"
+        reason = f"{TRIGGER_LABEL} — 20선 우상향 · 종가>20선 · ADX 전환"
     else:
-        missing = [name for name, good in (("20선 근접", gap_ok), ("거래량 축소", vol_ok),
+        missing = [name for name, good in (("20선 우상향", ma_up), ("종가>20선", above),
                                            ("ADX 전환", turned)) if not good]
         reason = "미충족 — " + "·".join(missing)
     return Trigger(ok, TRIGGER_LABEL, tech_rank, reason, detail, a, a1)
@@ -734,8 +763,9 @@ def size_position(row: StockRow, capital: float, half: bool = False) -> Position
 class GateResult:
     gate: int
     label: str
-    passed: Optional[bool]      # None = 판정 불가(통과로 둠)
+    passed: Optional[bool]      # True 통과 / False 탈락 / None 판정 불가
     reason: str
+    pending: bool = False       # True = 자료 없음 → 보류(후보 아님, 통과도 탈락도 아님)
 
 
 @dataclass
@@ -751,8 +781,28 @@ class Review:
         return self.row.cand
 
     @property
+    def failed(self) -> bool:
+        return any(g.passed is False for g in self.gates)
+
+    @property
+    def pending_gates(self) -> List[GateResult]:
+        return [g for g in self.gates if g.pending]
+
+    @property
+    def pending(self) -> bool:
+        """자료가 없어 '보류'된 관문이 있는지 — 통과로 치지 않는다."""
+        return bool(self.pending_gates)
+
+    @property
+    def status(self) -> str:
+        """pass | pending | fail — 탈락이 있으면 탈락이 우선."""
+        if self.failed:
+            return "fail"
+        return "pending" if self.pending else "pass"
+
+    @property
     def passed(self) -> bool:
-        return all(g.passed is not False for g in self.gates)
+        return self.status == "pass"
 
     @property
     def failed_gate(self) -> Optional[int]:
@@ -766,15 +816,29 @@ class Review:
         for gate in self.gates:
             if gate.passed is False:
                 return f"관문 {gate.gate} {gate.label} — {gate.reason}"
+        for gate in self.gates:
+            if gate.pending:
+                return f"🔶 보류 — 관문 {gate.gate} {gate.label} — {gate.reason}"
         return "통과"
 
+    @property
+    def pending_reason(self) -> str:
+        """보류 사유 한 줄 — 무엇이 미확인인지."""
+        return " · ".join(g.reason for g in self.pending_gates)
+
     def unknown_gates(self) -> List[str]:
-        return [f"관문 {g.gate} {g.label}" for g in self.gates if g.passed is None]
+        """보류는 아니지만 확인하지 못한 관문(마켓 판정 불가 등) — 통과 유지, 참고 표시."""
+        return [f"관문 {g.gate} {g.label}" for g in self.gates if g.passed is None and not g.pending]
 
 
 def evaluate(row: StockRow, market: MarketSwitch, fund: FundData,
              disclosure: Optional[Tuple[Optional[bool], str]], capital: float) -> Review:
-    """관문 1~5를 순서대로 — 하나라도 걸리면 그 뒤는 계산하지 않는다."""
+    """관문 1~5를 순서대로 — 하나라도 걸리면 그 뒤는 계산하지 않는다.
+
+    관문 3 '보류'는 관문 4까지 보고 나서 정한다. 기술 조건이 안 서면 그 종목은 어차피
+    후보가 아니므로 '관문 4 탈락'으로 적고(진단에 쓸모), 기술까지 서는데 관문 3 자료가
+    없을 때만 '보류(후보 아님)'로 남긴다.
+    """
     gates: List[GateResult] = []
     m_ok: Optional[bool] = None if market.state == "판정 불가" else not market.halted
     gates.append(GateResult(1, "마켓 스위치", m_ok, market.reason))
@@ -784,13 +848,13 @@ def evaluate(row: StockRow, market: MarketSwitch, fund: FundData,
         return Review(row, gates)
 
     g3, g3_reason, _ = fundamental_gate(row.cand, fund, disclosure)
-    gates.append(GateResult(3, "펀더멘털(배제)", g3, g3_reason))
+    gates.append(GateResult(3, "펀더멘털(배제)", g3, g3_reason, pending=(g3 is None)))
     if g3 is False:
         return Review(row, gates)
 
     trigger = trigger_analysis(row)
     gates.append(GateResult(4, "기술적(20선 눌림)", trigger.ok, trigger.reason))
-    if not trigger.ok:
+    if not trigger.ok or g3 is None:
         return Review(row, gates, trigger, tech_rank=trigger.tech_rank)
 
     half = market.half_for(row.board) or (row.vol_pct is not None and row.vol_pct >= VOL_HALF_PCT)
@@ -880,7 +944,7 @@ def discover(capital: float = CAPITAL_DEFAULT, save: bool = True) -> Discovery:
     if switch.halted:
         result.notes.append("관문 1에서 전면 중단 — 후보 0개, 관문 4~5는 돌리지 않았습니다.")
         result.funnel = {"gate2": len(rows) - len(screened), "gate3": 0, "gate4": 0, "gate5": 0,
-                         "pass": 0}
+                         "pending": 0, "pass": 0}
         # 전면 중단일에도 1차 통과 종목의 기록은 남긴다(성적표용)
         result.reviews = [Review(r, [GateResult(1, "마켓 스위치", False, switch.reason),
                                      GateResult(2, "스크리닝", bool(r.passes),
@@ -919,15 +983,18 @@ def discover(capital: float = CAPITAL_DEFAULT, save: bool = True) -> Discovery:
 
     result.reviews = reviews
     result.picks = _sort_picks([r for r in reviews if r.passed])[:SHOW_LIMIT]
+    pending_count = sum(1 for r in reviews if r.status == "pending")
     result.funnel = {
         "gate2": len(rows) - len(screened),
         "gate3": sum(1 for r in reviews if r.failed_gate == 3),
         "gate4": sum(1 for r in reviews if r.failed_gate == 4),
         "gate5": sum(1 for r in reviews if r.failed_gate == 5),
+        "pending": pending_count,
         "pass": sum(1 for r in reviews if r.passed),
     }
     if not result.picks:
-        result.notes.append("오늘은 관문을 모두 통과한 종목이 없습니다.")
+        tail = f" (보류 {pending_count}종목 — 자료 미확인이라 후보에서 뺐습니다)" if pending_count else ""
+        result.notes.append("오늘은 관문을 모두 통과한 종목이 없습니다." + tail)
     if save:
         try:
             result.saved_path = save_day(result, capital)
@@ -947,9 +1014,10 @@ def _review_record(r: Review) -> Dict[str, Any]:
         "close": round(r.row.close, 2),
         "board": r.row.board,
         "value_today": round(r.row.value_today, 0),
-        "result": "pass" if r.passed else "fail",
+        "result": r.status,
         "failed_gate": r.failed_gate,
         "failed_reason": r.first_fail,
+        "pending_reason": r.pending_reason,
         "unknown": r.unknown_gates(),
         "gates": {f"gate{g.gate}": ("pass" if g.passed else ("unknown" if g.passed is None else "fail"))
                   for g in r.gates},
@@ -1074,7 +1142,7 @@ class GroupPerf:
     horizon_counts: Dict[int, int] = field(default_factory=dict)
 
 
-GATE_GROUPS = (("통과", 0), ("관문 2 탈락", 2), ("관문 3 탈락", 3),
+GATE_GROUPS = (("통과", 0), ("보류", -1), ("관문 2 탈락", 2), ("관문 3 탈락", 3),
                ("관문 4 탈락", 4), ("관문 5 탈락", 5))
 
 
@@ -1118,8 +1186,12 @@ def scoreboard(days: Optional[Sequence[str]] = None) -> List[GroupPerf]:
         payload = load_day(day)
         for run in payload.get("runs", []):
             for cand in run.get("candidates", []):
-                label = "통과"
-                if cand.get("result") != "pass":
+                result = cand.get("result")
+                if result == "pass":
+                    label = "통과"
+                elif result == "pending":
+                    label = "보류"
+                else:
                     gate = cand.get("failed_gate")
                     label = next((lab for lab, g in GATE_GROUPS if g == gate), "통과")
                 key = (day, cand.get("code", ""), label)
@@ -1227,7 +1299,8 @@ CSS = """
 .dm-g.fail { border-color: rgba(255,79,163,.4); background: rgba(255,79,163,.07); }
 .dm-g.fail b { color: #FF9AC4; }
 .dm-g.pass b { color: #7FE9C0; }
-.dm-g.unknown b { color: #C6F24E; }
+.dm-g.unknown b, .dm-g.pending b { color: #C6F24E; }
+.dm-g.pending { border-color: rgba(198,242,78,.35); background: rgba(198,242,78,.07); }
 .dm-bot { margin: .35rem 0 0 0; font-size: .74rem; line-height: 1.5; color: #D8E4DC;
   padding: .4rem .5rem; border-radius: 10px; background: rgba(198,242,78,.06);
   border: 1px solid rgba(198,242,78,.2); }
@@ -1255,8 +1328,11 @@ def _switch_html(switch: MarketSwitch) -> str:
 def _gate_rows(review: Review) -> str:
     rows = []
     for gate in review.gates:
-        css = "pass" if gate.passed else ("unknown" if gate.passed is None else "fail")
-        mark = "✅" if gate.passed else ("△" if gate.passed is None else "❌")
+        if gate.pending:
+            css, mark = "pending", "🔶"
+        else:
+            css = "pass" if gate.passed else ("unknown" if gate.passed is None else "fail")
+            mark = "✅" if gate.passed else ("△" if gate.passed is None else "❌")
         rows.append(f'<div class="dm-g {css}"><i>관문 {gate.gate}</i><b>{mark} {_esc(gate.label)}</b>'
                     f'<span>{_esc(gate.reason)}</span></div>')
     return f'<div class="dm-gates">{"".join(rows)}</div>'
@@ -1318,8 +1394,10 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
             "**관문** — ① 마켓: 코스피·코스닥 각각 20일선 위면 정상, 그 시장이 아래면 수량 절반, "
             f"지수 당일 {MARKET_DROP_HALT:.0f}% 이하면 신규 전면 중단 ② 스크리닝: 일 거래대금 "
             f"{VALUE_MIN_WON / 1e8:.0f}억 이상 · 20일선 위 · 5일 +{SURGE_5D_MAX:.0f}% 이상 상승 제외 "
-            "③ 펀더멘털(배제 전용, 점수 없음): 2년 연속 영업적자·관리종목·최근 3개월 유증/CB/BW → 탈락 "
-            f"④ 기술: 20선 대비 {GAP_MIN:+.0f}%~{GAP_MAX:+.0f}% · 거래량 ≤ 20일 평균 · ADX 하락 후 상승 전환, 셋 다 "
+            "③ 펀더멘털(배제 전용, 점수 없음): 2년 연속 영업적자·관리종목·최근 3개월 유증/CB/BW → 탈락, "
+            "공시 미확인·연간 영업이익 2개년 자료 없음 → 🔶 보류(후보 아님), 관리종목 미확인은 경고만 "
+            f"④ 기술: KODEX 200 규칙 그대로 20일선 우상향 · 종가 > 20일선 · ADX 하락 후 상승 전환, 셋 다 "
+            f"(20선 대비 {GAP_MIN:+.0f}%~{GAP_MAX:+.0f}%·거래량 ≤ 20일 평균은 규칙에 없어 참고(D안) 표시만) "
             f"⑤ 수량: 허용손실 계좌 {RISK_PCT * 100:.0f}% ÷ (진입가 - 손절가), 손절 = 20선 × {STOP_LINE_FACTOR:.2f}, "
             "변동성 상위 20%는 절반 ⑥ 표 출력(최대 3종목).\n\n"
             "**청산** — 20선 이탈 하나로 통일합니다. +15%는 참고 목표로만 적습니다(이익 거래 평균 +15.3%·29.6일, "
@@ -1346,7 +1424,7 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
     _md(
         '<div class="dm-kpi">'
         f'<div><b>{result.universe}</b><span>유니버스</span></div>'
-        f'<div><b>{result.screened}</b><span>관문2 통과</span></div>'
+        f'<div><b>{result.screened}</b><span>1차(관문2) 통과</span></div>'
         f'<div><b>{trigger_pass}</b><span>관문4 통과</span></div>'
         f'<div><b>{len(result.picks)}</b><span>표시 후보(최대 3)</span></div>'
         '</div>'
@@ -1358,6 +1436,7 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
         f'<span class="dm-chip">관문3 탈락 <b>{funnel.get("gate3", 0)}</b></span>'
         f'<span class="dm-chip">관문4 탈락 <b>{funnel.get("gate4", 0)}</b></span>'
         f'<span class="dm-chip">관문5 탈락 <b>{funnel.get("gate5", 0)}</b></span>'
+        f'<span class="dm-chip">🔶 보류 <b>{funnel.get("pending", 0)}</b></span>'
         f'<span class="dm-chip pass">통과 <b>{funnel.get("pass", 0)}</b></span>'
         '</div>'
     )
@@ -1368,6 +1447,21 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
         st.caption(" · ".join(result.switch.detail))
     if result.notes:
         st.caption(" · ".join(result.notes))
+
+    # 🔶 보류 — 자료가 없어 통과로 보지 않고 후보에서 뺀 종목
+    pending_reviews = [r for r in result.reviews if r.status == "pending"]
+    if pending_reviews:
+        pending_rows = "".join(
+            f'<div class="dm-g pending"><i>보류</i><b>🔶 {_esc(r.cand.name)}</b>'
+            f'<span>{_esc(r.pending_reason or "자료 미확인")}</span></div>'
+            for r in pending_reviews)
+        _md(f'<div class="dm-note">🔶 보류 {len(pending_reviews)}종목 — 자료가 없어 통과로 보지 않고 '
+            '후보에서 뺐습니다(탈락 아님 · 후보 아님).</div>'
+            + '<div class="dm-gates">' + pending_rows + '</div>')
+    gate3_pending = sum(1 for r in result.reviews if any(g.gate == 3 and g.pending for g in r.gates))
+    if gate3_pending > len(pending_reviews):
+        st.caption(f"관문 3 자료 미확인 {gate3_pending}종목 — 그중 {len(pending_reviews)}종목은 "
+                   "기술 조건까지 서서 보류로 빠졌고, 나머지는 관문 4에서 먼저 걸려 후보 대상이 아니었습니다.")
 
     _md(f'<div class="dm-slot">🎯 국내 슬롯 {SLOTS_KR} — 오늘 후보 중 실제로 새로 살 수 있는 건 '
         f'<b>{max(0, SLOTS_KR - holdings) if result.picks else 0}종목</b>'
@@ -1388,7 +1482,7 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
                             st.markdown(f"- {line}")
                 _md(f'<div class="dm-bot">{_esc(bot_check(review.cand, review.row, result.market))}</div>')
                 if review.unknown_gates():
-                    st.caption("판정 불가(통과로 둠): " + " · ".join(review.unknown_gates()))
+                    st.caption("확인 못 한 항목(참고): " + " · ".join(review.unknown_gates()))
     elif not result.switch.halted:
         st.info("오늘은 관문을 모두 통과한 종목이 없습니다. 관문별 탈락 사유는 아래 '전체 관문 결과'에서 볼 수 있습니다.")
 
@@ -1414,7 +1508,8 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
                     "현재가": _fmt_price(review.row.close),
                     "등락": f"{review.row.change_pct:+.1f}%",
                     "기술순위": f"{review.tech_rank:.0f}" if review.trigger else "-",
-                    "결과": "✅ 통과" if review.passed else f"❌ {review.first_fail}",
+                    "결과": ("✅ 통과" if review.status == "pass"
+                          else ("🔶 보류" if review.status == "pending" else f"❌ {review.first_fail}")),
                 })
             st.dataframe(table, hide_index=True, width="stretch")
             st.caption("20종목 상한은 내부 계산량이고, 표시는 최대 3종목입니다.")
@@ -1496,8 +1591,10 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
                 if review.passed and pos is not None:
                     _md(_picks_table([review], capital))
                 _md(f'<div class="dm-bot">{_esc(bot_check(review.cand, review.row, result.market))}</div>')
+                if review.status == "pending":
+                    st.caption("🔶 보류 — 후보 아님: " + review.pending_reason)
                 if review.unknown_gates():
-                    st.caption("판정 불가(통과로 둠): " + " · ".join(review.unknown_gates()))
+                    st.caption("확인 못 한 항목(참고): " + " · ".join(review.unknown_gates()))
 
     _md('<div class="dm-note">🇺🇸 미국은 2단계입니다 — 미국은 SOXL 무한매수 봇 별도 운용 중입니다.</div>')
     _md('<div class="dm-note">🧷 운영 원칙 — 기준 4주간 동결 / 탈락도 기록 / 신호 가정 매매. '

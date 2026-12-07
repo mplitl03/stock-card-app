@@ -32,6 +32,10 @@ def main() -> int:
     near = d.failed(4)[:5]
     if near:
         print("대기(관문4): " + ", ".join(r.row.cand.name for r in near))
+    pend = [r for r in d.reviews if r.status == "pending"]
+    if pend:
+        print(f"보류 {len(pend)}종목(후보 아님): " + ", ".join(
+            f"{r.row.cand.name} — {r.pending_reason[:60]}" for r in pend))
     print(f"saved={d.saved_path}")
     return 0
 
