@@ -944,6 +944,950 @@
      "risk_amount": null
     }
    ]
+  },
+  {
+   "time": "2026-12-08 03:04",
+   "capital": 1000000,
+   "universe": 38,
+   "screened": 18,
+   "deepened": 18,
+   "market": {
+    "state": "정상",
+    "reason": "코스피·코스닥 모두 20일선 위 — 정상",
+    "kospi": 5223.94,
+    "kosdaq": 707.27
+   },
+   "funnel": {
+    "gate2": 20,
+    "gate3": 0,
+    "gate4": 18,
+    "gate5": 0,
+    "pass": 0
+   },
+   "candidates": [
+    {
+     "name": "한미반도체",
+     "code": "042700",
+     "close": 167500.0,
+     "board": "KS",
+     "value_today": 93325305000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 41.6,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "TIGER 반도체TOP10",
+     "code": "396500",
+     "close": 26115.0,
+     "board": "KS",
+     "value_today": 339184858260.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 28.4,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "KODEX 200",
+     "code": "069500",
+     "close": 81760.0,
+     "board": "KS",
+     "value_today": 1789054986880.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 24.6,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "알테오젠",
+     "code": "196170",
+     "close": 180100.0,
+     "board": "KQ",
+     "value_today": 45289747000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 50.8,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "현대차",
+     "code": "005380",
+     "close": 268000.0,
+     "board": "KS",
+     "value_today": 71037956000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 60.3,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "신한지주",
+     "code": "055550",
+     "close": 89000.0,
+     "board": "KS",
+     "value_today": 81917380000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 24.9,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "SK하이닉스",
+     "code": "000660",
+     "close": 1227000.0,
+     "board": "KS",
+     "value_today": 3771553827000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 24.7,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "하나금융지주",
+     "code": "086790",
+     "close": 123600.0,
+     "board": "KS",
+     "value_today": 63978820800.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 52.5,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "셀트리온",
+     "code": "068270",
+     "close": 217500.0,
+     "board": "KS",
+     "value_today": 59753557500.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 56.8,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "LG화학",
+     "code": "051910",
+     "close": 225500.0,
+     "board": "KS",
+     "value_today": 30264580500.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 34.5,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "메리츠금융지주",
+     "code": "138040",
+     "close": 128500.0,
+     "board": "KS",
+     "value_today": 29271272000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 23.3,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "POSCO홀딩스",
+     "code": "005490",
+     "close": 269000.0,
+     "board": "KS",
+     "value_today": 56028127000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 23.8,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "LG전자",
+     "code": "066570",
+     "close": 151000.0,
+     "board": "KS",
+     "value_today": 135849264000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 14.0,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "기아",
+     "code": "000270",
+     "close": 100200.0,
+     "board": "KS",
+     "value_today": 72995599800.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 36.7,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "두산에너빌리티",
+     "code": "034020",
+     "close": 49950.0,
+     "board": "KS",
+     "value_today": 119126454300.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 18.8,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "삼성물산",
+     "code": "028260",
+     "close": 301000.0,
+     "board": "KS",
+     "value_today": 94327982000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 14.7,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "SK",
+     "code": "034730",
+     "close": 593000.0,
+     "board": "KS",
+     "value_today": 151209663000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 25.6,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "리노공업",
+     "code": "058470",
+     "close": 52700.0,
+     "board": "KQ",
+     "value_today": 19805292400.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 32.6,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    }
+   ]
+  },
+  {
+   "time": "2026-12-08 03:04",
+   "capital": 1000000,
+   "universe": 38,
+   "screened": 18,
+   "deepened": 18,
+   "market": {
+    "state": "정상",
+    "reason": "코스피·코스닥 모두 20일선 위 — 정상",
+    "kospi": 5223.94,
+    "kosdaq": 707.27
+   },
+   "funnel": {
+    "gate2": 20,
+    "gate3": 0,
+    "gate4": 18,
+    "gate5": 0,
+    "pass": 0
+   },
+   "candidates": [
+    {
+     "name": "한미반도체",
+     "code": "042700",
+     "close": 167500.0,
+     "board": "KS",
+     "value_today": 93325305000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 41.6,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "TIGER 반도체TOP10",
+     "code": "396500",
+     "close": 26115.0,
+     "board": "KS",
+     "value_today": 339184858260.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 28.4,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "KODEX 200",
+     "code": "069500",
+     "close": 81760.0,
+     "board": "KS",
+     "value_today": 1789054986880.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 24.6,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "알테오젠",
+     "code": "196170",
+     "close": 180100.0,
+     "board": "KQ",
+     "value_today": 45289747000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 50.8,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "현대차",
+     "code": "005380",
+     "close": 268000.0,
+     "board": "KS",
+     "value_today": 71037956000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 60.3,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "신한지주",
+     "code": "055550",
+     "close": 89000.0,
+     "board": "KS",
+     "value_today": 81917380000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 24.9,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "SK하이닉스",
+     "code": "000660",
+     "close": 1227000.0,
+     "board": "KS",
+     "value_today": 3771553827000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 24.7,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "하나금융지주",
+     "code": "086790",
+     "close": 123600.0,
+     "board": "KS",
+     "value_today": 63978820800.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 52.5,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "셀트리온",
+     "code": "068270",
+     "close": 217500.0,
+     "board": "KS",
+     "value_today": 59753557500.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 56.8,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "LG화학",
+     "code": "051910",
+     "close": 225500.0,
+     "board": "KS",
+     "value_today": 30264580500.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 34.5,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "메리츠금융지주",
+     "code": "138040",
+     "close": 128500.0,
+     "board": "KS",
+     "value_today": 29271272000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 23.3,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "POSCO홀딩스",
+     "code": "005490",
+     "close": 269000.0,
+     "board": "KS",
+     "value_today": 56028127000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 23.8,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "LG전자",
+     "code": "066570",
+     "close": 151000.0,
+     "board": "KS",
+     "value_today": 135849264000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 14.0,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "기아",
+     "code": "000270",
+     "close": 100200.0,
+     "board": "KS",
+     "value_today": 72995599800.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 36.7,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "두산에너빌리티",
+     "code": "034020",
+     "close": 49950.0,
+     "board": "KS",
+     "value_today": 119126454300.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 18.8,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "삼성물산",
+     "code": "028260",
+     "close": 301000.0,
+     "board": "KS",
+     "value_today": 94327982000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 14.7,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "SK",
+     "code": "034730",
+     "close": 593000.0,
+     "board": "KS",
+     "value_today": 151209663000.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·거래량 축소·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 25.6,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    },
+    {
+     "name": "리노공업",
+     "code": "058470",
+     "close": 52700.0,
+     "board": "KQ",
+     "value_today": 19805292400.0,
+     "result": "fail",
+     "failed_gate": 4,
+     "failed_reason": "관문 4 기술적(20선 눌림) — 미충족 — 20선 근접·ADX 전환",
+     "unknown": [
+      "관문 3 펀더멘털(배제)"
+     ],
+     "gates": {
+      "gate1": "pass",
+      "gate2": "pass",
+      "gate3": "unknown",
+      "gate4": "fail"
+     },
+     "tech_rank": 32.6,
+     "entry": null,
+     "stop": null,
+     "target": null,
+     "qty": null,
+     "risk_amount": null
+    }
+   ]
   }
  ]
 }
