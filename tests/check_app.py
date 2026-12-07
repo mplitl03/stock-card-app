@@ -1,9 +1,10 @@
-"""Streamlit AppTest 점검 — 다섯 탭이 예외 없이 동작하는지 확인한다.
+"""Streamlit AppTest 점검 — 여섯 탭이 예외 없이 동작하는지 확인한다.
 
 실행:  python tests/check_app.py
 
 확인 항목
-  1) 앱 첫 로드: 예외 없음, 다섯 탭(카드·추세 차트·검색기·마이크로 선물·시장 지도), 자동 조회 없음
+  1) 앱 첫 로드: 예외 없음, 여섯 탭(카드·추세 차트·검색기·마이크로 선물·시장 지도·6부서 회의),
+     다른 탭은 자동 조회 없음(6부서 회의만 오늘의 발굴을 자동 계산)
   2) 종목 결론 카드 탭: 종목 입력 -> 카드 PNG + 다운로드 버튼 생성
   3) 눌림목 반등 검색기 탭: 풀 선택 -> 검색 -> 결과 목록(⭐·3/3·2/3) 렌더링
   4) 결과의 '📊 상세 분석' 버튼 -> 그 카드 아래에 1번 탭과 같은 전체 분석 펼치기
@@ -36,7 +37,7 @@
     뉴스·5개 보기가 그 자리에 펼쳐지고, 보기를 바꿔도 선택 종목이 풀리지 않는다
 29) 2번 탭 상세 분석 버튼: ⭐·3/3·2/3 모든 카드에 붙는지(가짜 데이터)
 30) 탭 1과 2번 탭 상세가 동시에 떠도 위젯 키(cd_*·scr_*)가 부딪히지 않는지
-31) 🔄 새로고침 버튼: 상단 1개 + 다섯 탭 아래 각 1개, 기준 시각 배지(HH:MM:SS KST)
+31) 🔄 새로고침 버튼: 상단 1개 + 여섯 탭 아래 각 1개, 기준 시각 배지(HH:MM:SS KST)
 32) 🕒 KST 시각 표기·🧹 캐시 비우기 단위 테스트(refresh_util)
 33) 🔄 새로고침을 누르면 세션에 남은 검색·지도 결과를 버리고 새로 계산하는지
 34) 🔄 새로고침 소스 가드: st.cache_data.clear() + st.rerun(), 세 탭 모두 토큰 검사
@@ -63,6 +64,8 @@
 47) 📈 롱/숏 스캔: 주요 지수 6개만(개별 종목 제외) 주봉·일봉 판정 + 표 렌더링
 48) 🧩 4분할(?view=quad): 탭 없이 네 칸(왼쪽 위·아래 선택 · 추세 차트 · 시장 지도),
     기존 탭 렌더 함수를 compact로 재사용(복제 없음), 1분 자동 갱신은 칸별 fragment
+49) 🏢 6부서 회의: 기본이 발굴 화면(상위 5개 자동)·더 보기·국내 슬롯 1 안내·봇 조건 한 줄·
+    직접 검색 두 번째 경로·면책 문구, 6부서 카드와 운용부 근거 3줄 렌더링
 """
 
 from __future__ import annotations
@@ -105,6 +108,7 @@ import company_dashboard as cd  # noqa: E402
 APP = str(ROOT / "app.py")
 TAB_LABELS = [
     "📊 종목 분석", "📈 추세 차트", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도",
+    "🏢 6부서 회의",
 ]
 failures: list[str] = []
 
@@ -176,7 +180,8 @@ def test_initial_load() -> None:
     at.run()
     _no_exception(at)
     labels = [t.label for t in at.tabs]
-    assert labels[:5] == TAB_LABELS, f"탭 구성이 다릅니다: {labels[:5]}"
+    assert labels[:6] == TAB_LABELS, f"탭 구성이 다릅니다: {labels[:6]}"
+    assert "dm_state" in at.session_state, "6부서 회의 탭이 오늘의 발굴을 자동 계산하지 않았습니다"
     assert "screen_state" not in at.session_state, "첫 로드에 검색이 자동 실행됐습니다"
     assert "fp_state" not in at.session_state, "첫 로드에 페어 계산이 자동 실행됐습니다"
     assert "mm_state" not in at.session_state, "첫 로드에 시장 지도가 자동 실행됐습니다"
@@ -222,7 +227,9 @@ def _pick_prefix(row) -> str:
     """검색 결과 한 줄의 '📊 상세 분석' 버튼 key 앞부분."""
     if row.core_ok:
         return "core"
-    return "full" if row.passed >= 3 else "two"
+    if row.passed >= 3:
+        return "full"
+    return "two" if row.passed == 2 else "one"
 
 
 def test_card_from_screener() -> None:
@@ -584,8 +591,15 @@ def test_index_pool_card() -> None:
     assert not errors, f"조회 실패: {[(r.name, r.error) for r in errors]}"
     assert {r.code for r in results} >= {"ES=F", "NQ=F", "YM=F", "^KS200"}
 
+    # 목록에 실제로 그려지는 줄(⭐·3/3·2/3)만 버튼이 있다. 그날 2/3이 하나도 없으면
+    # 앱은 1/3·0/3을 생략하므로 그 사실을 확인하고 끝낸다(지수 풀은 흔히 그렇다).
     candidates = [r for r in results if r.ok and r.passed >= 2 and r.code in ("ES=F", "NQ=F")]
-    pick = candidates[0] if candidates else max((r for r in results if r.ok), key=lambda r: r.passed)
+    rendered = [r for r in results if r.ok and (r.core_ok or r.passed >= 2)]
+    if not rendered:
+        body = " ".join(str(m.value) for m in at.markdown)
+        assert "생략했습니다" in body or "2/3" in body, "2/3·3/3이 없는데 안내도 없습니다"
+        return
+    pick = candidates[0] if candidates else rendered[0]
     at.button(key=f"{_pick_prefix(pick)}_idx_{pick.code}").click().run()
     _no_exception(at)
     assert at.session_state["scr_card_query"] == pick.code
@@ -2162,7 +2176,7 @@ def test_refresh_controls() -> None:
     _no_exception(at)
 
     for key in ("refresh_top", "refresh_card", "refresh_trend", "refresh_screener",
-                "refresh_pair", "refresh_map"):
+                "refresh_pair", "refresh_map", "refresh_dept"):
         button = at.button(key=key)
         assert button is not None, f"{key} 버튼이 없습니다"
         assert "새로고침" in button.label, f"{key} 라벨: {button.label}"
@@ -3282,7 +3296,7 @@ def test_quad_mode_source_guard() -> None:
 
     # ?view=quad 일 때만, 탭을 그리기 전에 4분할 화면을 그리고 멈춘다
     gate = src.index("if quad_requested():")
-    tabs = src.index("tab_card, tab_trend, tab_screener, tab_pair, tab_map = st.tabs(")
+    tabs = src.index("tab_card, tab_trend, tab_screener, tab_pair, tab_map, tab_dept = st.tabs(")
     assert gate < tabs, "4분할 분기가 탭 렌더보다 뒤에 있습니다"
     assert "render_quad_view()\n    st.stop()" in src, "4분할에서 탭을 그리지 않고 멈추지 않습니다"
 
@@ -3456,9 +3470,44 @@ def test_quad_view_renders() -> None:
         streamlit.query_params = saved
 
 
+# --------------------------------------------------------------------------
+# 🏢 6부서 회의 탭 — 기본은 '앱이 고른 오늘의 후보'
+# --------------------------------------------------------------------------
+def test_dept_meeting_tab() -> None:
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    _no_exception(at)
+    body = " ".join(str(m.value) for m in at.markdown)
+    assert "dm-kpi" in body and "1차(관문2) 통과" in body, "발굴 요약(KPI)이 없습니다"
+    assert "dm-gate-bar" in body and "관문 1 마켓 스위치" in body, "마켓 스위치 줄이 없습니다"
+    assert "관문2 탈락" in body and "통과" in body, "관문별 탈락 수(funnel)가 없습니다"
+    assert "국내 슬롯 1" in body, "슬롯 1 안내가 없습니다"
+    assert "투자 조언이 아니라" in body, "면책 문구가 없습니다"
+    assert "SOXL 무한매수" in body, "미국 2단계 안내가 없습니다"
+    assert "4주" in body and "동결" in body, "운영 원칙(4주 동결)이 없습니다"
+
+    labels = [e.label for e in at.expander]
+    assert any(lab.startswith("더 보기") for lab in labels), f"더 보기 없음: {labels}"
+    assert any("성적표" in lab for lab in labels), "성적표가 없습니다"
+    assert any(lab.startswith("🔎 직접 검색") for lab in labels), "직접 검색이 없습니다"
+    # 통과 종목이 있으면 표, 없으면 '통과 없음' 안내나 대기 후보가 있어야 한다
+    assert ("dm-table" in body) or ("관문을 모두 통과한 종목이 없습니다" in body) \
+        or ("방아쇠가 서지 않은" in body), "후보 표도 안내도 없습니다"
+    assert len(at.dataframe) >= 1, "관문 결과·성적표 표가 없습니다"
+
+    # 두 번째 경로: 티커 직접 입력 → 그 종목의 관문 결과
+    at.text_input(key="dm_query").set_value("삼성전자")
+    at.button(key="dm_go").click()
+    at.run()
+    _no_exception(at)
+    body2 = " ".join(str(m.value) for m in at.markdown)
+    assert "관문 2" in body2, "직접 검색 결과에 관문 2 판정이 없습니다"
+    assert "삼성전자" in body2
+
+
 def main() -> int:
     print("Streamlit AppTest 점검 시작")
-    check("앱 첫 로드(다섯 탭·자동 실행 없음)", test_initial_load)
+    check("앱 첫 로드(여섯 탭·다른 탭 자동 실행 없음)", test_initial_load)
     check("종목 결론 카드 탭", test_card_tab)
     check("눌림목 반등 검색기 탭", test_screener_tab)
     check("검색기 → 상세 분석(1번 탭과 동일 UI)", test_card_from_screener)
@@ -3530,6 +3579,7 @@ def main() -> int:
     check("🧩 4분할 소스 가드(탭 재사용·칸 선택·query 게이트)", test_quad_mode_source_guard)
     check("⏱️ 4분할 자동 갱신(판정 1분 · 지도 5분 · 위젯 바깥)", test_quad_auto_refresh_source_guard)
     check("🧩 4분할 화면 렌더(?view=quad · 네 칸 · 선택 전환)", test_quad_view_renders)
+    check("🏢 6부서 회의 탭(발굴·더 보기·직접 검색)", test_dept_meeting_tab)
     check("네 풀 실제 조회", test_all_pools_fetch)
     check("캐시 없이 네 풀 속도", test_cold_speed)
     print()

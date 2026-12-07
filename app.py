@@ -55,6 +55,7 @@ from data_fetcher import (
 )
 from html_util import clean_html
 from refresh_util import clear_caches, kst_hm, kst_stamp
+from dept_meeting import clear_cache as clear_dept_cache, render_dept_meeting_tab
 from futures_pair import (
     PAIR_BADGE_CACHE_SECONDS,
     SESSION_NOTE,
@@ -3845,7 +3846,7 @@ def refresh_data() -> None:
     비운 뒤에는 각 탭이 세션에 저장해 둔 옛 결과(검색·페어·지도)를 버리고 새로 받는다.
     """
     st.cache_data.clear()
-    clear_caches(clear_fetch_cache, cd.clear_cache)
+    clear_caches(clear_fetch_cache, cd.clear_cache, clear_dept_cache)
     st.session_state[REFRESH_TOKEN_KEY] = data_refresh_token() + 1
     st.session_state[STAMP_KEY] = kst_stamp()
     st.rerun()
@@ -3907,8 +3908,9 @@ with st.container(key="app_head_row"):
     with stamp_col:
         md(_stamp_html())
 
-tab_card, tab_trend, tab_screener, tab_pair, tab_map = st.tabs(
-    ["📊 종목 분석", "📈 추세 차트", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도"]
+tab_card, tab_trend, tab_screener, tab_pair, tab_map, tab_dept = st.tabs(
+    ["📊 종목 분석", "📈 추세 차트", "🎯 눌림목 반등 검색기", "⚖️ 마이크로 선물 양방향", "🗺️ 시장 지도",
+     "🏢 6부서 회의"]
 )
 # 각 탭 아래에도 같은 새로고침을 둔다 — 스크롤이 긴 화면에서 위로 올라가지 않게
 with tab_card:
@@ -3931,6 +3933,10 @@ with tab_map:
     render_market_map_tab()
     md('<div class="rf-foot"></div>')
     _refresh_button("refresh_map")
+with tab_dept:
+    render_dept_meeting_tab(data_refresh_token())
+    md('<div class="rf-foot"></div>')
+    _refresh_button("refresh_dept")
 
 md(
     '<div class="foot">국내 주식·ETF는 네이버 금융, 해외 주식·지수는 Yahoo Finance 일봉을 사용하고, '

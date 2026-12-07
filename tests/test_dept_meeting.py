@@ -1,0 +1,433 @@
+"""🏢 6부서 회의(관문형) 단위 점검 — 관문 규칙이 숫자대로 서는지 확인한다.
+
+실행:  python tests/test_dept_meeting.py
+
+ 1) ADX(14): 추세에서 올라가고 횡보에서 낮게 머무는지
+ 2) 관문 1 마켓: 정상(둘 다 20선 위)·절반(해당 시장만 아래)·중단(지수 -2% 이하)
+ 3) 관문 2 스크리닝: 일 거래대금 100억 미만·20선 아래·5일 +30% 급등을 각각 걸러내는지
+ 4) 관문 4 기술: 20선 -3%~+1% · 당일 거래량 ≤20일 평균 · ADX 하락 후 상승 전환, 셋 다
+ 5) 관문 3 펀더멘털(배제): 2년 연속 영업적자·관리종목·유증/CB, 자료 없으면 '판정 불가 통과'
+ 6) 관문 5 수량: 손절 = 20선×0.97, 수량 = 허용손실 ÷ (진입가-손절가), 절반·계좌 한도·0주
+ 7) 관문 순서: 처음 걸린 관문이 기록되는지
+ 8) 정렬: 통과 종목은 기술 순위 하나로만 줄 세우는지
+ 9) 성적표: 1·3·5·10·20거래일 수익률 계산과 관문별 묶기
+10) 기록 JSON 저장·재읽기(탈락 사유 포함)
+11) 실데이터: 발굴 1회 + 직접 검색(삼성전자·KODEX 200)
+
+앞의 10개는 네트워크 없이 도는 계산 점검이고, 11번만 실제 시세를 쓴다.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tempfile
+import traceback
+from datetime import date, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import dept_meeting as dm  # noqa: E402
+from data_fetcher import Bar  # noqa: E402
+from screener import Candidate  # noqa: E402
+
+failures: list[str] = []
+
+
+def check(name: str, fn) -> None:
+    try:
+        fn()
+        print(f"  ✅ {name}")
+    except Exception as exc:  # noqa: BLE001
+        failures.append(f"{name}: {exc}")
+        print(f"  ❌ {name} — {exc}")
+        traceback.print_exc()
+
+
+# --------------------------------------------------------------------------
+# 가짜 일봉
+# --------------------------------------------------------------------------
+def make_bars(closes: list[float], volumes: list[float] | None = None,
+              spread: float = 0.01) -> list[Bar]:
+    start = date(2026, 1, 2)
+    return [Bar(start + timedelta(days=i), c, c * (1 + spread), c * (1 - spread), c,
+                (volumes[i] if volumes and i < len(volumes) else 1000.0))
+            for i, c in enumerate(closes)]
+
+
+def flat_price(n: int, price: float = 60000.0) -> list[float]:
+    return [price] * n
+
+
+def cand(name: str = "가짜종목", symbol: str = "000001", market: str = "KR") -> Candidate:
+    return Candidate(name, symbol, market, "테스트")
+
+
+def row_of(closes: list[float], volumes: list[float] | None = None,
+           name: str = "가짜종목") -> dm.StockRow:
+    return dm.screen_metrics(cand(name), make_bars(closes, volumes))
+
+
+def passing_row(name: str = "통과종목", last_volume: float = 1_500_000.0,
+                last_gap: float = 1.005) -> dm.StockRow:
+    """관문 2·4를 통과하는 가짜 종목 — 거래대금 100억 이상, 당일 거래량 축소, 20선 +0.5%."""
+    flat = flat_price(120)
+    closes = flat + [flat[-1] * last_gap]
+    volumes = [2_000_000.0] * 120 + [last_volume]
+    return row_of(closes, volumes, name)
+
+
+def snap(kospi_above: bool, kosdaq_above: bool,
+         kospi_chg: float = 0.0, kosdaq_chg: float = 0.0) -> dm.MarketSnapshot:
+    return dm.MarketSnapshot(asof="2026-12-08 02:00", indices=[
+        dm.IndexRow("코스피", 5000.0, 4900.0 if kospi_above else 5100.0, 4800.0, 1.0, kospi_chg),
+        dm.IndexRow("코스닥", 700.0, 690.0 if kosdaq_above else 720.0, 680.0, 1.0, kosdaq_chg),
+        dm.IndexRow("S&P500", 7200.0, 7100.0, 7000.0, 1.0, 0.0),
+        dm.IndexRow("나스닥100", 26300.0, 26000.0, 25000.0, 1.0, 0.0),
+    ])
+
+
+# --------------------------------------------------------------------------
+# 1) ADX
+# --------------------------------------------------------------------------
+def test_adx_unit() -> None:
+    up = dm.adx(make_bars([10000.0 * (1.006 ** i) for i in range(160)]))
+    flat = dm.adx(make_bars(flat_price(160)))
+    assert up[-1] is not None and flat[-1] is not None
+    assert up[-1] > 40, f"강한 추세인데 ADX {up[-1]:.1f}"
+    assert up[-1] > flat[-1] + 20, (up[-1], flat[-1])
+    assert dm.adx(make_bars(flat_price(20)))[-1] is None
+
+
+# --------------------------------------------------------------------------
+# 2) 관문 1 — 마켓 스위치
+# --------------------------------------------------------------------------
+def test_market_switch_unit() -> None:
+    normal = dm.market_switch(snap(True, True))
+    assert normal.state == dm.MARKET_OK and not normal.halted
+    assert normal.half_for("KS") is False and normal.half_for("KQ") is False
+
+    kospi_below = dm.market_switch(snap(False, True))
+    assert kospi_below.state == dm.MARKET_HALF
+    assert kospi_below.half_for("KS") is True, "코스피가 20선 아래면 코스피 종목은 절반"
+    assert kospi_below.half_for("KQ") is False, "코스닥은 20선 위라 절반이 아니어야 합니다"
+
+    both_below = dm.market_switch(snap(False, False))
+    assert both_below.state == dm.MARKET_HALF
+    assert both_below.half_for("KS") is True and both_below.half_for("KQ") is True
+
+    halted = dm.market_switch(snap(True, True, kospi_chg=-2.4))
+    assert halted.state == dm.MARKET_HALT and halted.halted
+    assert "전면 중단" in halted.reason
+    # -2% 는 중단, -1.9%는 정상
+    assert dm.market_switch(snap(True, True, kospi_chg=-1.9)).state == dm.MARKET_OK
+
+
+# --------------------------------------------------------------------------
+# 3) 관문 2 — 스크리닝
+# --------------------------------------------------------------------------
+def test_screen_filter_unit() -> None:
+    # 거래대금 100억 미만: 종가 6만 × 거래량 1만주 = 6억
+    low_value = row_of([60000.0 * (1.002 ** i) for i in range(120)], [10000.0] * 120)
+    assert low_value.value_today < dm.VALUE_MIN_WON
+    assert any("거래대금" in f for f in dm.filter_reasons(low_value)), low_value.fails
+
+    # 20일선 아래 100억 이상
+    down = make_bars([100000.0 * (0.995 ** i) for i in range(120)], [200000.0] * 120)
+    down_row = dm.screen_metrics(cand("하락"), down)
+    assert any("20일선" in f for f in dm.filter_reasons(down_row)), down_row.fails
+
+    # 5일 +30% 급등
+    base = [70000.0 * (1.001 ** i) for i in range(115)]
+    surge = base + [base[-1] * (1.06 ** k) for k in range(1, 6)]
+    surge_row = row_of(surge, [200000.0] * 120)
+    assert surge_row.ret5_pct > 30
+    assert any("급등" in f for f in dm.filter_reasons(surge_row)), surge_row.fails
+
+    # 통과: 20선 위·거래대금 충분·급등 아님
+    ok = row_of([70000.0 * (1.002 ** i) for i in range(120)], [200000.0] * 120)
+    assert dm.filter_reasons(ok) == [], ok.fails
+    assert ok.value_today >= dm.VALUE_MIN_WON
+
+
+# --------------------------------------------------------------------------
+# 4) 관문 4 — 기술적 방아쇠
+# --------------------------------------------------------------------------
+def test_trigger_unit() -> None:
+    near = passing_row()
+    far = passing_row(last_gap=1.05)
+    assert dm.GAP_MIN <= near.ma20_gap_pct <= dm.GAP_MAX, near.ma20_gap_pct
+    assert not (dm.GAP_MIN <= far.ma20_gap_pct <= dm.GAP_MAX), far.ma20_gap_pct
+
+    # 거래량: 당일 거래량이 20일 평균보다 적어야 통과
+    quiet = passing_row(last_volume=1_500_000.0)
+    busy = passing_row(last_volume=3_000_000.0)
+    assert quiet.vol_today_ratio <= 1.0 and busy.vol_today_ratio > 1.0
+    assert quiet.value_today >= dm.VALUE_MIN_WON
+
+    # ADX 하락 후 상승 전환 — adx()를 대체해 판정식만 검증(ADX 계산은 1번에서 따로)
+    with patch.object(dm, "adx", return_value=[None] * 118 + [40.0, 38.0, 39.0]):
+        turned = dm.trigger_analysis(quiet)
+    assert turned.ok, turned.reason
+    with patch.object(dm, "adx", return_value=[None] * 118 + [38.0, 40.0, 39.0]):
+        not_turned = dm.trigger_analysis(quiet)
+    assert not not_turned.ok and "ADX" in not_turned.reason
+
+    # 순위는 0~100이고 20선에 가까울수록 높다
+    with patch.object(dm, "adx", return_value=[None] * 119 + [30.0, 31.0]):
+        rank_near = dm.trigger_analysis(near).tech_rank
+        rank_far = dm.trigger_analysis(far).tech_rank
+    assert 0 <= rank_near <= 100 and rank_near > rank_far, (rank_near, rank_far)
+
+
+# --------------------------------------------------------------------------
+# 5) 관문 3 — 펀더멘털 배제(점수 없음)
+# --------------------------------------------------------------------------
+def test_fund_gate_unit() -> None:
+    etf = dm.fund_opinion if hasattr(dm, "fund_opinion") else None
+    assert etf is None, "점수형 펀더멘털(fund_opinion)이 남아 있으면 안 됩니다"
+    assert not hasattr(dm, "operate"), "점수 합산(operate)이 남아 있으면 안 됩니다"
+
+    loss2 = dm.FundData(op_annuals=[("2024", -1.0e9), ("2025", -2.0e9)])
+    ok, reason, _ = dm.fundamental_gate(cand(), loss2, None)
+    assert ok is False and "2년 연속" in reason
+
+    loss1 = dm.FundData(op_annuals=[("2024", 5.0e8), ("2025", -2.0e9)], market_warning=False)
+    ok, _, _ = dm.fundamental_gate(cand(), loss1, None)
+    assert ok is None, "공시를 안 봤으면 판정 불가로 통과해야 합니다"
+    ok, _, _ = dm.fundamental_gate(cand(), loss1, (True, "최근 3개월 유증·CB·BW 없음"))
+    assert ok is True
+
+    managed = dm.FundData(op_annuals=[("2024", 1.0e8), ("2025", 2.0e8)], market_warning=True)
+    ok, reason, _ = dm.fundamental_gate(cand(), managed, (True, "공시 없음"))
+    assert ok is False and "관리종목" in reason
+
+    cb = dm.FundData(op_annuals=[("2024", 1.0e8), ("2025", 2.0e8)], market_warning=False)
+    ok, reason, _ = dm.fundamental_gate(cand(), cb, (False, "2026-11-20 [기재정정]주요사항보고서(전환사채권발행결정)"))
+    assert ok is False and ("CB" in reason or "유상증자" in reason), reason
+
+    empty = dm.FundData(note="ETF·지수는 개별 기업 재무제표 대상이 아닙니다.")
+    ok, reason, _ = dm.fundamental_gate(cand("KODEX 200"), empty, (True, "공시 없음"))
+    assert ok is None and "판정 불가" in reason
+
+
+# --------------------------------------------------------------------------
+# 6) 관문 5 — 수량
+# --------------------------------------------------------------------------
+def test_sizing_unit() -> None:
+    closes = [70000.0 * (1.001 ** i) for i in range(120)]
+    row = row_of(closes, [200000.0] * 120)
+    capital = 1_000_000
+    pos = dm.size_position(row, capital, half=False)
+    assert pos.ok, pos.reason
+    assert abs(pos.stop - row.ma20 * dm.STOP_LINE_FACTOR) < 1e-6, (pos.stop, row.ma20)
+    expected_qty = int((capital * dm.RISK_PCT) // (row.close - pos.stop))
+    assert pos.qty == min(expected_qty, int(capital // row.close)), (pos.qty, expected_qty)
+    assert abs(pos.risk_amount - pos.qty * (row.close - pos.stop)) < 1e-6
+    assert pos.risk_amount <= capital * dm.RISK_PCT + 1e-6, pos.risk_amount
+
+    half = dm.size_position(row, capital, half=True)
+    assert half.qty == max(1, pos.qty // 2) or half.qty <= pos.qty
+
+    # 계좌 한도: 손절폭이 아주 좁아도 계좌 금액보다 많이 사지 않는다
+    tight = row_of([70000.0 * (1.002 ** i) for i in range(120)], [200000.0] * 120)
+    tight.ma20 = tight.close * 0.999
+    tight_pos = dm.size_position(tight, capital)
+    assert tight_pos.qty * tight_pos.entry <= capital, tight_pos.qty
+
+    # 손절폭이 허용손실보다 크면 수량 0 → 탈락
+    wide = row_of([100000.0] * 120, [200000.0] * 120)
+    wide.close = wide.ma20 * 1.40      # 20선×0.97 손절까지 30%+
+    wide_pos = dm.size_position(wide, capital)
+    assert not wide_pos.ok and "수량 0" in wide_pos.reason
+
+
+# --------------------------------------------------------------------------
+# 7~8) 관문 순서·정렬
+# --------------------------------------------------------------------------
+def test_gate_order_unit() -> None:
+    capital = 1_000_000
+    market = dm.market_switch(snap(True, True))
+    fund = dm.FundData(op_annuals=[("2024", 1.0e8), ("2025", 2.0e8)])
+
+    below = row_of([100000.0 * (0.995 ** i) for i in range(120)], [3_000_000.0] * 120)
+    review = dm.evaluate(below, market, fund, None, capital)
+    assert review.failed_gate == 2 and not review.passed
+
+    quiet = passing_row()
+    with patch.object(dm, "adx", return_value=[None] * 118 + [40.0, 38.0, 39.0]):
+        passed = dm.evaluate(quiet, market, fund, (True, "공시 없음"), capital)
+    assert passed.passed, [g.reason for g in passed.gates]
+    assert passed.position is not None and passed.position.qty >= 1
+    assert passed.tech_rank == passed.trigger.tech_rank > 0
+
+
+def test_ranking_unit() -> None:
+    capital = 1_000_000
+    market = dm.market_switch(snap(True, True))
+    fund = dm.FundData(op_annuals=[("2024", 1.0e8), ("2025", 2.0e8)])
+    closes = [70000.0 * (1.001 ** i) for i in range(120)]
+
+    def review(last_volume: float, name: str) -> dm.Review:
+        row = passing_row(name, last_volume=last_volume)
+        with patch.object(dm, "adx", return_value=[None] * 118 + [30.0, 29.0, 31.0]):
+            return dm.evaluate(row, market, fund, (True, "공시 없음"), capital)
+
+    a, b = review(1_200_000.0, "A"), review(2_400_000.0, "B")
+    ordered = dm._sort_picks([a, b])
+    assert [r.cand.name for r in ordered] == ["A", "B"], [(r.cand.name, r.tech_rank) for r in ordered]
+    assert ordered[0].tech_rank >= ordered[1].tech_rank
+
+
+# --------------------------------------------------------------------------
+# 9) 성적표
+# --------------------------------------------------------------------------
+def test_forward_return_unit() -> None:
+    bars = [Bar(date(2026, 12, 1) + timedelta(days=i), 100.0 + i, 101.0 + i, 99.0 + i, 100.0 + i, 1000.0)
+            for i in range(25)]
+    day = "2026-12-01"
+    for horizon in dm.FORWARD_HORIZONS:
+        value = dm.forward_return(bars, day, horizon)
+        expected = ((100.0 + horizon) / 100.0 - 1.0) * 100.0
+        assert abs(value - expected) < 1e-9, (horizon, value, expected)
+    assert dm.forward_return(bars, day, 30) is None, "봉이 모자라면 None(기록 중)"
+    assert dm.forward_return(bars, "2027-01-01", 5) is None
+
+
+def test_scoreboard_unit() -> None:
+    dm.clear_cache()
+    original = dm.LOG_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        dm.LOG_DIR = Path(tmp)
+        try:
+            day = (date.today() - timedelta(days=40)).isoformat()
+            payload = {"date": day, "runs": [{"time": day + " 15:10", "candidates": [
+                {"name": "통과주", "code": "000001", "result": "pass", "failed_gate": None},
+                {"name": "관문4주", "code": "000002", "result": "fail", "failed_gate": 4},
+                {"name": "관문2주", "code": "000003", "result": "fail", "failed_gate": 2},
+            ]}]}
+            (Path(tmp) / f"{day}.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+            # 그날 이후 30거래일 봉 — 모든 종목이 +10% 오른 것으로 가정
+            start = date.fromisoformat(day)
+            bars = [Bar(start + timedelta(days=i), 100.0, 101.0, 99.0,
+                        100.0 * (1.004 ** i), 1000.0) for i in range(0, 35)]
+            with patch.object(dm, "_load_bars", return_value=(bars, "")):
+                rows = dm.scoreboard(days=[day])
+            by_group = {r.group: r for r in rows}
+            assert by_group["통과"].total.n == 1, by_group["통과"]
+            assert by_group["관문 4 탈락"].total.n == 1 and by_group["관문 2 탈락"].total.n == 1
+            assert by_group["통과"].total.win_rate == 100.0
+            assert by_group["통과"].total.expectancy is not None
+            for horizon in dm.FORWARD_HORIZONS:
+                assert horizon in by_group["통과"].horizons
+        finally:
+            dm.LOG_DIR = original
+            dm.clear_cache()
+
+
+# --------------------------------------------------------------------------
+# 10) 기록 JSON
+# --------------------------------------------------------------------------
+def test_log_roundtrip_unit() -> None:
+    dm.clear_cache()
+    capital = 1_000_000
+    market = dm.market_switch(snap(True, True))
+    fund = dm.FundData(op_annuals=[("2024", 1.0e8), ("2025", 2.0e8)])
+    quiet = passing_row("통과종목")
+    failing = row_of([100000.0 * (0.995 ** i) for i in range(120)], [3_000_000.0] * 120, "탈락종목")
+    with patch.object(dm, "adx", return_value=[None] * 118 + [40.0, 38.0, 39.0]):
+        ok_review = dm.evaluate(quiet, market, fund, (True, "공시 없음"), capital)
+        fail_review = dm.evaluate(failing, market, fund, None, capital)
+    result = dm.Discovery(asof="2026-12-08 02:00", universe=38, skipped=[], screened=18, deepened=18,
+                          market=snap(True, True), switch=market,
+                          reviews=[ok_review, fail_review], picks=[ok_review],
+                          funnel={"gate2": 20, "gate3": 0, "gate4": 1, "gate5": 0, "pass": 1})
+
+    original = dm.LOG_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        dm.LOG_DIR = Path(tmp)
+        try:
+            path = dm.save_day(result, capital)
+            assert path.endswith(".json"), path
+            day = dm.now_kst().date().isoformat()
+            payload = dm.load_day(day)
+            run = payload["runs"][0]
+            assert run["funnel"]["gate2"] == 20 and run["capital"] == capital
+            cands = {c["name"]: c for c in run["candidates"]}
+            assert cands["통과종목"]["result"] == "pass"
+            assert cands["통과종목"]["qty"] >= 1 and cands["통과종목"]["stop"] < cands["통과종목"]["entry"]
+            assert cands["탈락종목"]["failed_gate"] == 2
+            assert "관문 2" in cands["탈락종목"]["failed_reason"]
+            dm.save_day(result, capital)
+            assert len(dm.load_day(day)["runs"]) == 2
+        finally:
+            dm.LOG_DIR = original
+            dm.clear_cache()
+
+
+# --------------------------------------------------------------------------
+# 11) 실데이터
+# --------------------------------------------------------------------------
+def test_real_discovery() -> None:
+    dm.clear_cache()
+    result = dm.discover(capital=1_000_000, save=False)
+    assert result.universe == 38, result.universe
+    assert result.switch.state in (dm.MARKET_OK, dm.MARKET_HALF, dm.MARKET_HALT, "판정 불가")
+    assert result.reviews or result.switch.halted
+    assert len(result.picks) <= dm.SHOW_LIMIT
+    for review in result.reviews:
+        assert review.first_fail
+        assert 0 <= review.tech_rank <= 100
+    for pick in result.picks:
+        assert pick.passed and pick.position and pick.position.qty >= 1
+        assert pick.position.stop == round(pick.row.ma20 * dm.STOP_LINE_FACTOR, 10)
+    counts = sum(result.funnel.get(k, 0) for k in ("gate3", "gate4", "gate5", "pass"))
+    assert counts == len(result.reviews), (counts, len(result.reviews))
+    print("      switch", result.switch.state, "| 1차 통과", result.screened,
+          "| funnel", result.funnel)
+    for review in result.picks:
+        print("      ", review.cand.name, review.position.qty, "주",
+              f"진입 {review.position.entry:,.0f} 손절 {review.position.stop:,.0f}")
+
+
+def test_real_direct() -> None:
+    dm.clear_cache()
+    result = dm.discover(capital=1_000_000, save=False)
+    for query in ("삼성전자", "KODEX 200"):
+        review = dm.review_one(query, result, 1_000_000)
+        assert review.gates and review.first_fail
+        print(f"      {query}: {review.row.close:,.0f} → {review.first_fail[:70]}")
+
+
+def main() -> int:
+    print("🏢 6부서 회의(관문형) 점검")
+    check("ADX(14) 단위", test_adx_unit)
+    check("관문 1 마켓 스위치(정상·절반·중단)", test_market_switch_unit)
+    check("관문 2 스크리닝(100억·20선·+30% 급등)", test_screen_filter_unit)
+    check("관문 4 기술(20선 -3~+1%·거래량·ADX 전환)", test_trigger_unit)
+    check("관문 3 펀더멘털 배제(점수 없음)", test_fund_gate_unit)
+    check("관문 5 수량(20선×0.97·1%·절반·한도)", test_sizing_unit)
+    check("관문 순서·기록", test_gate_order_unit)
+    check("정렬은 기술 순위 하나로", test_ranking_unit)
+    check("성적표 수익률(1·3·5·10·20거래일)", test_forward_return_unit)
+    check("성적표 관문별 묶기", test_scoreboard_unit)
+    check("기록 JSON 저장·재읽기", test_log_roundtrip_unit)
+    check("실데이터 발굴 1회", test_real_discovery)
+    check("실데이터 직접 검색(삼성전자·KODEX 200)", test_real_direct)
+    print()
+    if failures:
+        print(f"실패 {len(failures)}건")
+        for item in failures:
+            print(" -", item)
+        return 1
+    print("모든 점검 통과")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
