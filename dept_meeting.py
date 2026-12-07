@@ -23,12 +23,13 @@
 3~4주 스윙이다. 그 기간의 성과를 PER·PBR로 설명할 근거가 약해 배제용으로만 쓴다.
 
 **LLM·외부 유료 API는 쓰지 않는다.** 앱이 이미 쓰는 데이터(네이버 금융 일봉·통합정보·요약 재무,
-DART 공개 공시, Yahoo 지수·환율)만으로 계산하는 규칙 엔진이다.
+DART 공개 공시 → 막힌 환경에서는 네이버 증권 공시 목록, Yahoo 지수·환율)만으로 계산하는 규칙 엔진이다.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -52,7 +53,13 @@ from data_fetcher import (
 from html_util import clean_html
 from refresh_util import now_kst
 from screener import POOLS, Candidate
-from supply_dart import fetch_disclosures, fetch_finance, is_etf_name
+from supply_dart import (
+    Disclosure,
+    fetch_disclosures,
+    fetch_finance,
+    fetch_naver_disclosures,
+    is_etf_name,
+)
 from trend_chart import sma
 
 # --------------------------------------------------------------------------
@@ -96,7 +103,12 @@ FORWARD_DAYS = 5              # (구) 기본 호라이즌
 
 CACHE_TTL = 300
 FUND_TTL = 600
-DISC_TTL = 1800
+# 공시 판정 — DART가 막힌 환경을 위한 네이버 우회(결과는 하루 단위 캐시)
+DISC_CACHE_DIR = Path(__file__).resolve().parent / "data" / "disc-cache"
+DART_TIMEOUT = 4.0        # DART가 막혀 있을 때 한 종목이 오래 붙잡히지 않게 짧게 끊는다
+DART_COOLDOWN = 600       # DART 실패를 기억하는 시간(초) — 그동안은 네이버로 바로 간다
+NAVER_MONTHS = 3          # 네이버에서 덮을 개월 수(관문 규칙의 3개월과 같다)
+NAVER_RETRY_GAP = 0.4     # 네이버 실패 시 재시도 1회 전 대기(초)
 LOG_DIR = Path(__file__).resolve().parent / "data" / "dept-log"
 
 DISCLAIMER = (
@@ -551,29 +563,158 @@ def fetch_fund_data(cand: Candidate) -> FundData:
 
 
 def _disclosures(cand: Candidate) -> Tuple[Optional[bool], str]:
-    """최근 공시에 유상증자·CB가 있으면 False. 조회 실패는 None(관문 3에서 보류)."""
-    key = f"disc:{cand.symbol}"
-    hit = _cache_get(key, DISC_TTL)
+    """최근 3개월 유상증자·CB·BW 공시 판정 — DART 먼저, 안 되면 네이버 금융.
+
+    반환: (True 통과 / False 탈락 / None 보류, 사유). 사유에는 **어느 소스로 판정했는지**를 남긴다.
+    DART가 예외·타임아웃·빈 응답이면 네이버 공시 목록으로 넘어가고, 둘 다 실패해야 보류다.
+    판정은 관문 규칙 그대로 — 최근 90일 제목에 유상증자·CB·BW 키워드.
+    결과는 **하루 단위로 캐시**(메모리 + data/disc-cache)해 다시 계산해도 같은 날은 다시 긁지 않는다.
+    """
+    day = now_kst().date().isoformat()
+    key = f"disc:{cand.symbol}:{day}"
+    hit = _cache_get(key, 24 * 3600)
     if hit is not None:
         return hit
-    try:
-        rows = fetch_disclosures(cand.name, cand.symbol, pages=1)
-    except Exception:  # noqa: BLE001
-        return _cache_put(key, (None, "DART 공시 조회 실패"))
+    cached = _disc_cache_get(day, cand.symbol)
+    if cached is not None:
+        return _cache_put(key, cached)
+
+    misses: List[str] = []
+    # 1) DART — 접속되면 지금까지처럼 DART 공시로 판정한다(기존 경로 유지)
+    if dart_available():
+        try:
+            rows = fetch_disclosures(cand.name, cand.symbol, pages=1, timeout=DART_TIMEOUT)
+        except Exception:  # noqa: BLE001
+            _mark_dart_down()
+            misses.append("DART 접속 실패")
+        else:
+            if rows:
+                _mark_dart_up()
+                return _disc_save(key, day, cand.symbol, judge_disclosures(rows, "DART"))
+            _mark_dart_down()          # 빈 응답 — 이 환경에서는 막힌 것과 같다
+            misses.append("DART 응답 없음")
+    else:
+        misses.append("DART 접속 차단(최근 실패 기억)")
+
+    # 2) 네이버 증권 공시 목록 — 실패하면 한 번만 더
+    rows = None
+    for attempt in (1, 2):
+        try:
+            rows = fetch_naver_disclosures(cand.symbol, months=NAVER_MONTHS)
+        except Exception:  # noqa: BLE001
+            rows = None
+            if attempt == 1:
+                time.sleep(NAVER_RETRY_GAP)
+        else:
+            break
+    if rows is None:
+        misses.append("네이버 공시 조회 실패")
+        return _disc_save(key, day, cand.symbol, (None, " · ".join(misses)))
     if not rows:
-        return _cache_put(key, (True, "최근 공시 없음(공개 검색 1쪽)"))
+        # 0건은 '공시가 깨끗하다'가 아니라 '그 코드로는 공시를 못 본다'이다(우선주 등).
+        misses.append("네이버 공시 0건(우선주 코드는 공시가 없습니다)")
+        return _disc_save(key, day, cand.symbol, (None, " · ".join(misses)))
+    return _disc_save(key, day, cand.symbol, judge_disclosures(rows, "네이버"))
+
+
+CB_MARKERS = ("유상증자", "주주배정", "제3자배정", "전환사채", "신주인수권", "신주인수권부사채",
+              "교환사채")
+# CB·BW는 짧은 영문이라 단어 경계로만 본다(KCB·CBSC 같은 다른 영문에 걸리지 않게)
+_CB_BW_RE = re.compile(r"(?<![A-Za-z])(CB|BW)(?![A-Za-z])")
+AMEND_MARKERS = ("정정", "철회")
+DISCLOSURE_DAYS = 90
+
+
+def has_disclosure_marker(title: str) -> bool:
+    """관문 3이 보는 키워드 — 유상증자·주주배정·제3자배정·전환사채·CB·BW·신주인수권."""
+    return any(mark in title for mark in CB_MARKERS) or bool(_CB_BW_RE.search(title or ""))
+
+
+# DART 상태 — 실패를 기억해 종목마다 타임아웃을 기다리지 않는다(10분 뒤 다시 시도)
+_DART_STATE: Dict[str, float] = {"blocked_until": 0.0}
+
+
+def dart_available() -> bool:
+    return time.time() >= _DART_STATE["blocked_until"]
+
+
+def _mark_dart_down(seconds: float = DART_COOLDOWN) -> None:
+    _DART_STATE["blocked_until"] = time.time() + seconds
+
+
+def _mark_dart_up() -> None:
+    _DART_STATE["blocked_until"] = 0.0
+
+
+def _disc_cache_path(day: str) -> Path:
+    return DISC_CACHE_DIR / f"{day}.json"
+
+
+def _disc_cache_get(day: str, symbol: str) -> Optional[Tuple[Optional[bool], str]]:
+    """그날 이미 판정한 종목이면 사유까지 그대로 돌려준다(네트워크 없이)."""
+    try:
+        payload = json.loads(_disc_cache_path(day).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    item = (payload.get("items") or {}).get(symbol)
+    if not isinstance(item, dict) or "ok" not in item:
+        return None
+    return item.get("ok"), str(item.get("why") or "")
+
+
+def _disc_save(key: str, day: str, symbol: str,
+               answer: Tuple[Optional[bool], str]) -> Tuple[Optional[bool], str]:
+    """메모리 + 하루 단위 파일 캐시에 남긴다."""
+    try:
+        DISC_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = _disc_cache_path(day)
+        payload: Dict[str, Any] = {"date": day, "items": {}}
+        if path.exists():
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8")) or payload
+            except Exception:  # noqa: BLE001
+                payload = {"date": day, "items": {}}
+        payload.setdefault("items", {})[symbol] = {"ok": answer[0], "why": answer[1]}
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    return _cache_put(key, answer)
+
+
+def clear_disclosure_cache() -> None:
+    """하루 캐시를 버린다 — 같은 날 다시 긁어야 할 때만 쓴다(평소엔 자동 캐시)."""
+    _DART_STATE["blocked_until"] = 0.0
+    try:
+        for path in DISC_CACHE_DIR.glob("*.json"):
+            path.unlink()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def judge_disclosures(rows: Sequence[Disclosure], source: str) -> Tuple[bool, str]:
+    """공시 목록 -> (탈락 여부, 사유). 최근 90일 제목에 유증·CB·BW가 있으면 탈락.
+
+    '정정'·'철회'가 붙은 제목도 보수적으로 탈락에 포함하고 사유에 표시한다.
+    """
     cutoff = now_kst().date() - timedelta(days=DISCLOSURE_DAYS)
     recent = [d for d in rows if d.day is not None and d.day >= cutoff]
-    bad = [d for d in recent if any(mark in d.title for mark in CB_MARKERS)]
+    bad = [d for d in recent if has_disclosure_marker(d.title)]
     if bad:
-        title = bad[0].title
-        day = bad[0].date_text
-        return _cache_put(key, (False, f"{day} {title}"))
-    return _cache_put(key, (True, f"최근 3개월 공시 {len(recent)}건 — 유증·CB·BW 없음"))
+        first = bad[0]
+        note = ""
+        if any(mark in first.title for mark in AMEND_MARKERS):
+            note += " · 정정·철회(보수적 포함)"
+        if len(bad) > 1:
+            note += f" · 같은 유형 {len(bad)}건"
+        return False, f"{first.date_text} {first.title}{note} — {source}"
+    return True, f"{source} 공시 {len(recent)}건 확인 — 유증·CB·BW 없음"
 
 
-CB_MARKERS = ("유상증자", "전환사채", "신주인수권부사채", "교환사채", "제3자배정")
-DISCLOSURE_DAYS = 90
+def _disc_source_label(why: str) -> str:
+    """공시를 못 봤을 때의 문구 — 어느 소스까지 시도했는지 적는다."""
+    if "네이버" in why:
+        return "공시(DART·네이버) 미확인" if "DART" in why else "공시(네이버) 미확인"
+    return "DART 공시 미확인"
 
 
 def fundamental_gate(cand: Candidate, fund: FundData,
@@ -618,7 +759,7 @@ def fundamental_gate(cand: Candidate, fund: FundData,
     if disclosure is None:
         pending.append("DART 공시(유증·CB·BW) 미확인")
     elif disclosure[0] is None:
-        pending.append(f"DART 공시 미확인 — {disclosure[1]}")
+        pending.append(f"{_disc_source_label(disclosure[1])} — {disclosure[1]}")
     if pending:
         reason = "보류(후보 아님) — " + " · ".join(pending)
         if warn:

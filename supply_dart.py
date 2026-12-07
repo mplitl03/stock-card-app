@@ -6,6 +6,8 @@
   · 공시      : Open DART 키가 있으면 opendart.fss.or.kr/api/list.json,
                 없으면 dart.fss.or.kr 공개 검색(dsab007/detailSearch.ax)을 긁어
                 접수일·공시제목·제출인·DART 원문 링크(rcpNo)를 뽑는다. 키 없이도 동작한다.
+                DART가 막힌 환경에서는 네이버 증권 공시 목록(m.stock.naver.com/api/stock/{code}/disclosure,
+                인증 불필요)을 대신 쓴다 — fetch_naver_disclosures().
   · 실적      : 기본은 네이버 금융 요약 재무(finance/annual·quarter)로 최근 분기 5개·연간 3개.
                 Open DART 키가 있으면 fnlttSinglAcntAll.json 공식 계정으로 다시 시도한다.
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import html
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -55,6 +58,11 @@ NAVER_TREND = "https://m.stock.naver.com/api/stock/{code}/trend"
 NAVER_FINANCE = "https://m.stock.naver.com/api/stock/{code}/finance/{period}"
 DART_SEARCH = "https://dart.fss.or.kr/dsab007/detailSearch.ax"
 DART_VIEW = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcp}"
+# DART 대체 경로 — 네이버 증권 공시 목록(로그인·키 불필요). 한 번에 100건까지 준다.
+NAVER_DISC = "https://m.stock.naver.com/api/stock/{code}/disclosure"
+NAVER_DISC_VIEW = "https://m.stock.naver.com/domestic/stock/{code}/disclosure"
+NAVER_DISC_PAGE_SIZE = 100
+NAVER_DISC_GAP = 0.2    # 요청 사이 최소 간격(초) — 종목을 연달아 훑어도 과도하지 않게
 OPENDART_LIST = "https://opendart.fss.or.kr/api/list.json"
 OPENDART_ACNT = "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json"
 
@@ -610,23 +618,25 @@ def _name_variants(name: str) -> List[str]:
     return out
 
 
-def fetch_disclosures(name: str, code: str = "", pages: int = DART_PAGES) -> List[Disclosure]:
+def fetch_disclosures(name: str, code: str = "", pages: int = DART_PAGES,
+                      timeout: Optional[float] = None) -> List[Disclosure]:
     """DART 공개 검색(키 불필요)으로 최근 공시 목록. 최신순."""
     for query in _name_variants(name):
-        items = _fetch_disclosures_once(query, pages=pages)
+        items = _fetch_disclosures_once(query, pages=pages, timeout=timeout)
         if items:
             return items
     return []
 
 
-def _fetch_disclosures_once(name: str, pages: int = DART_PAGES) -> List[Disclosure]:
+def _fetch_disclosures_once(name: str, pages: int = DART_PAGES,
+                            timeout: Optional[float] = None) -> List[Disclosure]:
     """DART 검색 한 이름으로 여러 쪽을 훑어 공시를 모은다."""
     found: Dict[str, Disclosure] = {}
     total: Optional[int] = None
     for page in range(1, max(1, pages) + 1):
         resp = _get(DART_SEARCH,
                     {"textCrpNm": name, "currentPage": page, "finalReport": "recent"},
-                    timeout=AUX_TIMEOUT)
+                    timeout=timeout or AUX_TIMEOUT)
         page_items, page_total = _parse_dart_page(resp.text, name)
         if page_total is not None:
             total = page_total
@@ -637,6 +647,83 @@ def _fetch_disclosures_once(name: str, pages: int = DART_PAGES) -> List[Disclosu
         if total is not None and page * 15 >= total:
             break
     return sorted(found.values(), key=lambda d: (d.day or date.min, d.receipt_no), reverse=True)
+
+
+# --------------------------------------------------------------------------
+# 네이버 증권 공시 — DART가 막힌 환경의 대체 경로(인증·키 불필요)
+# --------------------------------------------------------------------------
+_NAVER_DISC_LOCK = threading.Lock()
+_NAVER_DISC_LAST = 0.0
+
+
+def _naver_disc_json(code: str, page: int = 1,
+                     timeout: Optional[float] = None) -> List[dict]:
+    """네이버 증권 공시 목록 JSON 한 쪽.
+
+    응답: [{"itemCode", "disclosureId", "title", "datetime", "author"}, …] 최신순.
+    여러 스레드가 동시에 불러도 요청 간 최소 간격(NAVER_DISC_GAP)을 둔다.
+    """
+    global _NAVER_DISC_LAST
+    with _NAVER_DISC_LOCK:
+        wait = NAVER_DISC_GAP - (time.time() - _NAVER_DISC_LAST)
+        if wait > 0:
+            time.sleep(wait)
+        _NAVER_DISC_LAST = time.time()
+    resp = _get(NAVER_DISC.format(code=code),
+                {"pageSize": NAVER_DISC_PAGE_SIZE, "page": page},
+                timeout=timeout or AUX_TIMEOUT)
+    payload = resp.json()
+    if not isinstance(payload, list):
+        raise DataError("네이버 공시 응답 형식이 예상과 다릅니다.")
+    return payload
+
+
+def parse_naver_disclosures(payload: Iterable[dict], code: str = "") -> List[Disclosure]:
+    """네이버 공시 JSON -> Disclosure 목록(받은 순서 유지)."""
+    out: List[Disclosure] = []
+    for row in payload or []:
+        if not isinstance(row, dict):
+            continue
+        title = _clean(str(row.get("title") or ""))
+        if not title:
+            continue
+        day = None
+        stamp = str(row.get("datetime") or "")
+        try:
+            day = datetime.fromisoformat(stamp).date()
+        except ValueError:
+            match = _DATE_RE.search(stamp)
+            if match:
+                try:
+                    day = date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+                except ValueError:
+                    day = None
+        out.append(Disclosure(
+            day=day, title=title, submitter=_clean(str(row.get("author") or "")),
+            url=NAVER_DISC_VIEW.format(code=code), receipt_no=str(row.get("disclosureId") or ""),
+            routine=_is_routine(title),
+        ))
+    return out
+
+
+def fetch_naver_disclosures(code: str, months: int = 3, pages: int = 2,
+                            timeout: Optional[float] = None) -> List[Disclosure]:
+    """네이버 증권 공시 목록(로그인·키 불필요). 최신순.
+
+    최근 months개월을 덮을 때까지만 다음 쪽을 부른다 — 보통 종목당 1회 요청으로 끝난다.
+    """
+    if not code or not code.isdigit() or len(code) != 6:
+        raise DataError("네이버 공시는 국내 6자리 종목 코드만 됩니다.")
+    cutoff = date.today() - timedelta(days=31 * max(1, months))
+    found: Dict[str, Disclosure] = {}
+    for page in range(1, max(1, pages) + 1):
+        items = parse_naver_disclosures(_naver_disc_json(code, page, timeout), code)
+        for item in items:
+            found[item.receipt_no or f"{item.day}:{item.title}"] = item
+        oldest = min((i.day for i in items if i.day), default=None)
+        if len(items) < NAVER_DISC_PAGE_SIZE or (oldest is not None and oldest <= cutoff):
+            break
+    return sorted(found.values(), key=lambda d: (d.day or date.min), reverse=True)
 
 
 def fetch_opendart_disclosures(api_key: str, corp_code: str, months: int = 12) -> List[Disclosure]:

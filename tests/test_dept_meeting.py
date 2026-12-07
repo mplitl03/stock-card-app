@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import dept_meeting as dm  # noqa: E402
+import supply_dart as sd  # noqa: E402
 from data_fetcher import Bar  # noqa: E402
 from screener import Candidate  # noqa: E402
 
@@ -275,6 +276,108 @@ def test_fund_gate_unit() -> None:
 
 
 # --------------------------------------------------------------------------
+# 5-c) 공시 — DART 막힘 시 네이버 폴백
+# --------------------------------------------------------------------------
+def naver_payload(*titles: str, days_ago: int = 10) -> list[dict]:
+    """네이버 증권 공시 API 응답 흉내 — [{itemCode, disclosureId, title, datetime, author}]."""
+    stamp = (dm.now_kst().date() - timedelta(days=days_ago)).isoformat() + "T15:30:00"
+    return [{"itemCode": "000001", "disclosureId": 1000 + i, "title": title,
+             "datetime": stamp, "author": "KOSCOM"} for i, title in enumerate(titles)]
+
+
+def dart_row(title: str, days_ago: int = 10) -> sd.Disclosure:
+    return sd.Disclosure(day=dm.now_kst().date() - timedelta(days=days_ago), title=title,
+                         submitter="테스트", url="", receipt_no="1")
+
+
+def _disc_lab(tmp: str) -> None:
+    """공시 캐시·DART 상태를 테스트마다 깨끗하게."""
+    dm.clear_cache()
+    dm.DISC_CACHE_DIR = Path(tmp)
+    dm._DART_STATE["blocked_until"] = 0.0
+
+
+def test_naver_rights_issue_drop() -> None:
+    """① 네이버 목록에 유상증자(정정 포함)가 있으면 탈락 — DART는 막힘."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _disc_lab(tmp)
+        with patch.object(dm, "fetch_disclosures", side_effect=TimeoutError("dart 차단")), \
+                patch.object(sd, "_naver_disc_json", return_value=naver_payload(
+                    "가짜종목 (정정)유상증자결정(주주배정 후 실권주 일반공모)",
+                    "가짜종목 기업설명회(IR) 개최(안내공시)")), \
+                patch.object(sd, "NAVER_DISC_GAP", 0.0):
+            ok, why = dm._disclosures(cand())
+    assert ok is False, why
+    assert "유상증자" in why and "네이버" in why, why
+    assert "정정" in why, f"정정 표시가 사유에 있어야 합니다: {why}"
+
+
+def test_naver_cb_drop() -> None:
+    """② 네이버 목록에 전환사채(CB)가 있으면 탈락."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _disc_lab(tmp)
+        with patch.object(dm, "fetch_disclosures", side_effect=TimeoutError("dart 차단")), \
+                patch.object(sd, "_naver_disc_json", return_value=naver_payload(
+                    "가짜종목 주요사항보고서(전환사채권발행결정)")), \
+                patch.object(sd, "NAVER_DISC_GAP", 0.0):
+            ok, why = dm._disclosures(cand())
+    assert ok is False, why
+    assert "전환사채" in why and "네이버" in why, why
+
+
+def test_naver_clean_pass_and_day_cache() -> None:
+    """③ 깨끗한 목록이면 통과(사유에 네이버·건수), 같은 날 두 번째는 다시 긁지 않는다."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _disc_lab(tmp)
+        with patch.object(dm, "fetch_disclosures", side_effect=TimeoutError("dart 차단")), \
+                patch.object(sd, "_naver_disc_json", return_value=naver_payload(
+                    "가짜종목 기업설명회(IR) 개최", "가짜종목 분기보고서",
+                    "가짜종목 자기주식 취득 결정")) as fake, \
+                patch.object(sd, "NAVER_DISC_GAP", 0.0):
+            ok, why = dm._disclosures(cand())
+            assert ok is True, why
+            assert "네이버" in why and "3건" in why and "유증·CB·BW 없음" in why, why
+            # 하루 캐시 — 두 번째 호출은 네트워크를 다시 타지 않는다
+            fake.side_effect = RuntimeError("다시 부르면 안 됩니다")
+            again = dm._disclosures(cand())
+            assert again == (True, why), again
+        # 메모리 캐시를 비워도 그날 파일 캐시가 받아 준다
+        dm.clear_cache()
+        assert dm._disclosures(cand()) == (True, why)
+
+
+def test_naver_failure_pending() -> None:
+    """④ DART도 네이버도 실패하면 보류(None) — 네이버는 한 번만 재시도."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _disc_lab(tmp)
+        with patch.object(dm, "fetch_disclosures", side_effect=TimeoutError("dart 차단")), \
+                patch.object(sd, "_naver_disc_json", side_effect=sd.DataError("네이버도 실패")) as fake, \
+                patch.object(sd, "NAVER_DISC_GAP", 0.0), \
+                patch.object(dm, "NAVER_RETRY_GAP", 0.0):
+            ok, why = dm._disclosures(cand())
+            assert fake.call_count == 2, f"재시도 1회여야 합니다: {fake.call_count}"
+    assert ok is None, why
+    assert "네이버" in why and "DART" in why, why
+    # 관문 사유에는 '보류'로 적히고, 어느 소스까지 봤는지 남는다
+    fund = dm.FundData(op_annuals=[("2024", 1.0e8), ("2025", 2.0e8)], market_warning=False)
+    gate_ok, reason, _ = dm.fundamental_gate(cand(), fund, (None, why))
+    assert gate_ok is None and "보류" in reason and "네이버" in reason, reason
+
+
+def test_dart_success_skips_naver() -> None:
+    """⑤ DART가 되면 네이버를 부르지 않는다(기존 경로 우선)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _disc_lab(tmp)
+        with patch.object(dm, "fetch_disclosures", return_value=[
+                    dart_row("가짜종목 분기보고서")]) as dart, \
+                patch.object(sd, "_naver_disc_json") as naver:
+            ok, why = dm._disclosures(cand())
+    assert ok is True, why
+    assert "DART" in why and "네이버" not in why, why
+    assert dart.called and not naver.called, "DART 성공 시 네이버를 부르면 안 됩니다"
+
+
+# --------------------------------------------------------------------------
 # 6) 관문 5 — 수량
 # --------------------------------------------------------------------------
 def test_sizing_unit() -> None:
@@ -510,6 +613,11 @@ def main() -> int:
     check("관문 2 스크리닝(100억·20선·+30% 급등)", test_screen_filter_unit)
     check("관문 4 기술(KODEX 3조건·참고 D안)", test_trigger_unit)
     check("관문 3 펀더멘털 배제(보류 포함)", test_fund_gate_unit)
+    check("공시 ① 네이버 유증 → 탈락", test_naver_rights_issue_drop)
+    check("공시 ② 네이버 CB → 탈락", test_naver_cb_drop)
+    check("공시 ③ 네이버 깨끗 → 통과·하루 캐시", test_naver_clean_pass_and_day_cache)
+    check("공시 ④ 둘 다 실패 → 보류", test_naver_failure_pending)
+    check("공시 ⑤ DART 성공 시 네이버 미호출", test_dart_success_skips_naver)
     check("관문 5 수량(20선×0.97·1%·절반·한도)", test_sizing_unit)
     check("관문 순서·기록", test_gate_order_unit)
     check("정렬은 기술 순위 하나로", test_ranking_unit)
