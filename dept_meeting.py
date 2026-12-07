@@ -1341,12 +1341,14 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
         return
 
     _md(_switch_html(result.switch))
+    trigger_pass = sum(1 for r in result.reviews
+                       if any(g.gate == 4 and g.passed for g in r.gates))
     _md(
         '<div class="dm-kpi">'
         f'<div><b>{result.universe}</b><span>유니버스</span></div>'
-        f'<div><b>{result.screened}</b><span>1차(관문2) 통과</span></div>'
-        f'<div><b>{len(result.picks)}</b><span>관문 통과 표시</span></div>'
-        f'<div><b>{result.funnel.get("pass", 0)}</b><span>관문 5까지 통과</span></div>'
+        f'<div><b>{result.screened}</b><span>관문2 통과</span></div>'
+        f'<div><b>{trigger_pass}</b><span>관문4 통과</span></div>'
+        f'<div><b>{len(result.picks)}</b><span>표시 후보(최대 3)</span></div>'
         '</div>'
     )
     funnel = result.funnel
@@ -1398,7 +1400,7 @@ def render_dept_meeting_tab(refresh_token: int = 0) -> None:
         for review in waiting:
             need = [line for line in (review.trigger.detail if review.trigger else []) if "✗" in line]
             rows_html.append(
-                f'<div class="dm-g"><i>{review.tech_rank:.0f}위</i><b>{_esc(review.cand.name)}</b>'
+                f'<div class="dm-g"><i>기술 {review.tech_rank:.0f}</i><b>{_esc(review.cand.name)}</b>'
                 f'<span>{_esc(" · ".join(need[:2]) or "방아쇠 미충족")}</span></div>')
         _md('<div class="dm-note">🕯 오늘 방아쇠가 서지 않은 종목 — 진입 후보가 아니라 "무엇이 서면 신호인지" 보는 용도입니다.</div>'
             + '<div class="dm-gates">' + "".join(rows_html) + '</div>')
