@@ -1249,11 +1249,8 @@ def bot_check(cand: Candidate, row: StockRow, snap: MarketSnapshot) -> str:
     a, a1 = adx_line[i], adx_line[i - 1]
     a2 = adx_line[i - 2] if i >= 2 else None
     turn_up = bool(a is not None and a1 is not None and a2 is not None
-                   and a > a1 and a1 <= a2 and a1 < BOT_ADX_LEVEL)
-    market_ok = bool(snap.kospi200_ma200 and snap.kospi200_close
-                     and snap.kospi200_close > snap.kospi200_ma200)
-    conds = [("코스피200>200일선", market_ok),
-             ("20선 우상향", ma20_up(row)),
+                   and a2 > a1 and a > a1)   # 봇과 동일: 하락 뒤 상승 전환(ADX 레벨 조건 없음)
+    conds = [("20선 우상향", ma20_up(row)),
              ("종가>20선", row.close > row.ma20),
              ("ADX 상향 꺾임", turn_up)]
     ok = all(v for _, v in conds)
