@@ -73,6 +73,16 @@ def row_of(closes: list[float], volumes: list[float] | None = None,
     return dm.screen_metrics(cand(name), make_bars(closes, volumes))
 
 
+def falling_row(name: str = "하락추세") -> dm.StockRow:
+    """20일선이 하루 전 대비 **하락**하는 가짜 종목(종가는 20선 위).
+
+    20봉 전 값이 높아서 빠져나가면 MA20이 내려간다 — 규칙과 같은 '하루 전 대비' 판정을 검사한다.
+    """
+    closes = flat_price(100) + [12000.0] + [9000.0] * 19 + [9100.0]
+    volumes = [2_000_000.0] * 120 + [1_500_000.0]
+    return row_of(closes, volumes, name)
+
+
 def passing_row(name: str = "통과종목", last_volume: float = 1_500_000.0,
                 last_gap: float = 1.005) -> dm.StockRow:
     """관문 2·4를 통과하는 가짜 종목 — 거래대금 100억 이상, 20선 위·우상향, 당일 거래량 축소, 20선 +0.5%."""
@@ -192,9 +202,9 @@ def test_trigger_unit() -> None:
         rising_only = dm.trigger_analysis(near)
     assert not rising_only.ok, rising_only.reason
 
-    # 20일선이 아래로 향하면 탈락(종가가 20선 위여도)
-    down = passing_row("하락추세")
-    down.ma20_slope_pct = -0.4
+    # 20일선이 하루 전 대비 아래로 향하면 탈락(종가가 20선 위여도)
+    down = falling_row()
+    assert not dm.ma20_up(down), "이 행은 20선이 하락해야 합니다"
     with patch.object(dm, "adx", return_value=[None] * 118 + [40.0, 38.0, 39.0]):
         down_trigger = dm.trigger_analysis(down)
     assert not down_trigger.ok and "20선 우상향" in down_trigger.reason, down_trigger.reason
@@ -327,8 +337,7 @@ def test_gate_order_unit() -> None:
     assert "판정 불가(통과로 둠)" not in dm._gate_rows(pending)
 
     # 기술이 안 섰으면 보류가 아니라 관문 4 탈락으로 적는다(진단용)
-    blocked = passing_row("기술미충족")
-    blocked.ma20_slope_pct = -0.5
+    blocked = falling_row("기술미충족")
     with patch.object(dm, "adx", return_value=TURNED):
         tech_fail = dm.evaluate(blocked, market, fund, None, capital)
     assert tech_fail.status == "fail" and tech_fail.failed_gate == 4, tech_fail.first_fail

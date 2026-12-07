@@ -648,6 +648,19 @@ class Trigger:
     adx_prev: Optional[float] = None
 
 
+def ma20_up(row: StockRow) -> bool:
+    """20일선 우상향 — KODEX 규칙(`strategy_kr_trend`)과 같이 **하루 전 대비**로 본다.
+
+    `row.ma20_slope_pct`는 5일 전 대비라 규칙과 미세하게 다르므로 판정에 쓰지 않는다.
+    """
+    closes = [b.close for b in row.bars]
+    if len(closes) < 21:
+        return False
+    now = sum(closes[-20:]) / 20.0
+    prev = sum(closes[-21:-1]) / 20.0
+    return now > prev
+
+
 def trigger_analysis(row: StockRow) -> Trigger:
     """관문 4 — 사용자 KODEX 200 규칙(strategy_kr_trend.py)과 같은 세 조건, 셋 다.
 
@@ -660,7 +673,7 @@ def trigger_analysis(row: StockRow) -> Trigger:
     i = len(closes) - 1
     a, a1 = adx_line[i], adx_line[i - 1]
     a2 = adx_line[i - 2] if i >= 2 else None
-    ma_up = row.ma20_slope_pct > 0          # ① 20일선 우상향
+    ma_up = ma20_up(row)                    # ① 20일선 우상향(하루 전 대비, 규칙과 동일)
     above = row.close > row.ma20            # ② 종가 > 20일선
     turned = bool(a is not None and a1 is not None and a2 is not None
                   and a2 > a1 and a > a1)   # ③ 하락 뒤 상승 전환(KODEX 규칙과 같은 식)
@@ -672,7 +685,7 @@ def trigger_analysis(row: StockRow) -> Trigger:
     else:
         adx_text = "ADX 값 없음 ✗(조건: 하락 뒤 상승)"
     detail = [
-        f"20일선 방향 {'우상향' if ma_up else '하락'}({row.ma20_slope_pct:+.2f}%) {'✅' if ma_up else '✗'} — 조건: 우상향",
+        f"20일선 방향 {'우상향' if ma_up else '하락'} {'✅' if ma_up else '✗'} — 조건: 우상향(하루 전 20선 대비)",
         f"종가 {row.close:,.0f} vs 20선 {row.ma20:,.0f} — {row.ma20_gap_pct:+.2f}% {'✅' if above else '✗'} — 조건: 종가 > 20선",
         adx_text,
         (f"참고(D안) — 20선 대비 {row.ma20_gap_pct:+.2f}% {'✅' if band_ok else '✗'} "
@@ -1240,7 +1253,7 @@ def bot_check(cand: Candidate, row: StockRow, snap: MarketSnapshot) -> str:
     market_ok = bool(snap.kospi200_ma200 and snap.kospi200_close
                      and snap.kospi200_close > snap.kospi200_ma200)
     conds = [("코스피200>200일선", market_ok),
-             ("20선 우상향", row.ma20_slope_pct > 0),
+             ("20선 우상향", ma20_up(row)),
              ("종가>20선", row.close > row.ma20),
              ("ADX 상향 꺾임", turn_up)]
     ok = all(v for _, v in conds)
