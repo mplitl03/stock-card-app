@@ -622,7 +622,13 @@ CB_MARKERS = ("유상증자", "주주배정", "제3자배정", "전환사채", "
 # CB·BW는 짧은 영문이라 단어 경계로만 본다(KCB·CBSC 같은 다른 영문에 걸리지 않게)
 _CB_BW_RE = re.compile(r"(?<![A-Za-z])(CB|BW)(?![A-Za-z])")
 AMEND_MARKERS = ("정정", "철회")
+# 종속회사·자회사 공시 — 본주 희석이 아니므로 탈락이 아니라 경고
+SUBSIDIARY_MARKERS = ("종속회사", "자회사", "종속법인")
 DISCLOSURE_DAYS = 90
+
+
+def is_subsidiary_title(title: str) -> bool:
+    return any(mark in (title or "") for mark in SUBSIDIARY_MARKERS)
 
 
 def has_disclosure_marker(title: str) -> bool:
@@ -694,19 +700,27 @@ def clear_disclosure_cache() -> None:
 def judge_disclosures(rows: Sequence[Disclosure], source: str) -> Tuple[bool, str]:
     """공시 목록 -> (탈락 여부, 사유). 최근 90일 제목에 유증·CB·BW가 있으면 탈락.
 
-    '정정'·'철회'가 붙은 제목도 보수적으로 탈락에 포함하고 사유에 표시한다.
+    **종속회사·자회사 공시는 탈락이 아니라 경고** — 내가 사는 주식이 희석되는 게 아니다
+    (예: '유상증자결정(종속회사의 주요경영사항)'). 본사 공시가 하나라도 있으면 탈락.
+    '정정'·'철회'가 붙은 제목도 보수적으로 포함하고 사유에 표시한다.
     """
     cutoff = now_kst().date() - timedelta(days=DISCLOSURE_DAYS)
     recent = [d for d in rows if d.day is not None and d.day >= cutoff]
     bad = [d for d in recent if has_disclosure_marker(d.title)]
-    if bad:
-        first = bad[0]
+    direct = [d for d in bad if not is_subsidiary_title(d.title)]
+    sub = [d for d in bad if is_subsidiary_title(d.title)]
+    if direct:
+        first = direct[0]
         note = ""
         if any(mark in first.title for mark in AMEND_MARKERS):
             note += " · 정정·철회(보수적 포함)"
-        if len(bad) > 1:
-            note += f" · 같은 유형 {len(bad)}건"
+        if len(direct) > 1:
+            note += f" · 같은 유형 {len(direct)}건"
         return False, f"{first.date_text} {first.title}{note} — {source}"
+    if sub:
+        first = sub[0]
+        return True, (f"경고 — {first.date_text} {first.title} (종속회사 공시라 본주 희석 아님"
+                      f" · 같은 유형 {len(sub)}건) — {source}")
     return True, f"{source} 공시 {len(recent)}건 확인 — 유증·CB·BW 없음"
 
 

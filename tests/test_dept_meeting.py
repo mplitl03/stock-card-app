@@ -364,6 +364,23 @@ def test_naver_failure_pending() -> None:
     assert gate_ok is None and "보류" in reason and "네이버" in reason, reason
 
 
+def test_junior_company_warning() -> None:
+    """종속회사 유증 공시는 탈락이 아니라 경고 — 본주 공시가 섞이면 탈락(2026-12-08 오탑 수정)."""
+    from datetime import date, timedelta
+    day = date.today() - timedelta(days=5)
+
+    def mk(title: str):
+        return sd.Disclosure(day=day, title=title, submitter="x", url="")
+
+    ok, why = dm.judge_disclosures([mk("유상증자결정(종속회사의 주요경영사항)")], "네이버")
+    assert ok is True and "경고" in why and "종속회사" in why, why
+    ok2, why2 = dm.judge_disclosures([mk("유상증자결정(제3자배정-전환우선주)")], "네이버")
+    assert ok2 is False and "제3자배정" in why2, why2
+    mixed, why3 = dm.judge_disclosures(
+        [mk("유상증자결정(종속회사의 주요경영사항)"), mk("전환사채권발행결정")], "네이버")
+    assert mixed is False and "전환사채" in why3, why3
+
+
 def test_dart_success_skips_naver() -> None:
     """⑤ DART가 되면 네이버를 부르지 않는다(기존 경로 우선)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -618,6 +635,7 @@ def main() -> int:
     check("공시 ③ 네이버 깨끗 → 통과·하루 캐시", test_naver_clean_pass_and_day_cache)
     check("공시 ④ 둘 다 실패 → 보류", test_naver_failure_pending)
     check("공시 ⑤ DART 성공 시 네이버 미호출", test_dart_success_skips_naver)
+    check("공시 ⑥ 종속회사 유증 → 경고(통과)", test_junior_company_warning)
     check("관문 5 수량(20선×0.97·1%·절반·한도)", test_sizing_unit)
     check("관문 순서·기록", test_gate_order_unit)
     check("정렬은 기술 순위 하나로", test_ranking_unit)
