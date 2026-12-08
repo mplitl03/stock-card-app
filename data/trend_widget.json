@@ -1,19 +1,19 @@
 {
-  "updated_at": "12/08 09:01",
+  "updated_at": "12/08 10:00",
   "items": [
     {
       "name": "코스피",
-      "price": "5,114.70",
-      "chg": "-2.09%",
+      "price": "5,190.71",
+      "chg": "-0.64%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
       "daily": "중립",
       "daily_score": "2/4",
       "daily_strength": "중립",
-      "m15": "중립",
-      "m15_score": "2/4",
-      "m15_strength": "중립"
+      "m15": "숏",
+      "m15_score": "1/4",
+      "m15_strength": "숏3"
     },
     {
       "name": "S&P500",
@@ -25,9 +25,9 @@
       "daily": "숏",
       "daily_score": "1/4",
       "daily_strength": "숏3",
-      "m15": "중립",
-      "m15_score": "2/4",
-      "m15_strength": "중립"
+      "m15": "롱",
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "나스닥100",
@@ -39,9 +39,9 @@
       "daily": "숏",
       "daily_score": "1/4",
       "daily_strength": "숏3",
-      "m15": "중립",
-      "m15_score": "2/4",
-      "m15_strength": "중립"
+      "m15": "롱",
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "다우",
@@ -53,14 +53,14 @@
       "daily": "숏",
       "daily_score": "1/4",
       "daily_strength": "숏3",
-      "m15": "숏",
-      "m15_score": "1/4",
-      "m15_strength": "숏3"
+      "m15": "중립",
+      "m15_score": "2/4",
+      "m15_strength": "중립"
     },
     {
       "name": "코스닥",
-      "price": "694.18",
-      "chg": "-1.85%",
+      "price": "698.50",
+      "chg": "-1.24%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
@@ -68,19 +68,19 @@
       "daily_score": "3/4",
       "daily_strength": "롱3",
       "m15": "숏",
-      "m15_score": "1/4",
-      "m15_strength": "숏3"
+      "m15_score": "0/4",
+      "m15_strength": "숏4"
     },
     {
       "name": "코스피200",
-      "price": "788.65",
-      "chg": "-2.30%",
+      "price": "800.47",
+      "chg": "-0.84%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
-      "daily": "숏",
-      "daily_score": "1/4",
-      "daily_strength": "숏3",
+      "daily": "중립",
+      "daily_score": "2/4",
+      "daily_strength": "중립",
       "m15": "숏",
       "m15_score": "1/4",
       "m15_strength": "숏3"
