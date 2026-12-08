@@ -1,5 +1,5 @@
 {
-  "updated_at": "12/08 17:00",
+  "updated_at": "12/08 18:00",
   "items": [
     {
       "name": "코스피",
@@ -26,8 +26,8 @@
       "daily_score": "1/4",
       "daily_strength": "숏3",
       "m15": "롱",
-      "m15_score": "4/4",
-      "m15_strength": "롱4"
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "나스닥100",
@@ -39,9 +39,9 @@
       "daily": "숏",
       "daily_score": "1/4",
       "daily_strength": "숏3",
-      "m15": "롱",
-      "m15_score": "3/4",
-      "m15_strength": "롱3"
+      "m15": "중립",
+      "m15_score": "2/4",
+      "m15_strength": "중립"
     },
     {
       "name": "다우",
