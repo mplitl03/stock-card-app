@@ -422,6 +422,31 @@ def _opendart_status(payload: dict) -> str:
     return str(payload.get("status") or "")
 
 
+# 요청 URL·쿼리스트링에 붙는 인증키 파라미터 — 이름째로 통째 가린다(화면·로그로 나가기 전).
+_SECRET_PARAM_RE = re.compile(
+    r"(?i)\b(?:crtfc_key|api_?key|service_?key|auth_?key)\s*=\s*[^&\s'\"<>]*"
+)
+
+
+def _mask_secrets(text: Any, *secrets: str) -> str:
+    """문자열에 섞인 인증키를 `***` 로 가린다.
+
+    requests 의 HTTPError 는 메시지에 요청 URL 을 그대로 담기 때문에
+    `...?crtfc_key=46f9…` 처럼 키가 예외 원문을 타고 화면 경고문까지 올라온다.
+    """
+    out = str(text or "")
+    for secret in secrets:
+        secret = (secret or "").strip()
+        if len(secret) >= 6:
+            out = out.replace(secret, "***")
+    return _SECRET_PARAM_RE.sub("***", out)
+
+
+def _safe_exc_label(exc: BaseException, *secrets: str) -> str:
+    """예외에서 내보내도 되는 이름만 — 원문 메시지는 URL·키를 물고 올 수 있다."""
+    return _mask_secrets(exc.__class__.__name__, *secrets) or "Exception"
+
+
 def fetch_opendart_finance(api_key: str, corp_code: str,
                            today: Optional[date] = None) -> FinanceSnapshot:
     """Open DART 정기보고서 계정으로 분기 4개·연간 2개를 만든다(키 필요)."""
@@ -740,7 +765,8 @@ def fetch_opendart_disclosures(api_key: str, corp_code: str, months: int = 12) -
     if status == "013":
         return []
     if status != "000":
-        raise DataError(str(payload.get("message") or "Open DART 공시 조회 실패"))
+        raise DataError(_mask_secrets(str(payload.get("message") or "Open DART 공시 조회 실패"),
+                                      api_key))
     items: List[Disclosure] = []
     for row in payload.get("list") or []:
         receipt = str(row.get("rcept_no") or "")
@@ -993,8 +1019,9 @@ def _fill_dart(snap: DomesticSnapshot, code: str, name: str, api_key: str = "") 
             snap.disclosures = fetch_opendart_disclosures(api_key, corp_code)
             snap.official = bool(snap.disclosures)
         except Exception as exc:  # noqa: BLE001
+            # 예외 원문({exc})은 요청 URL·쿼리스트링(crtfc_key=…)을 물고 오므로 쓰지 않는다.
             snap.warnings.append(
-                f"Open DART 공시 조회 실패({exc.__class__.__name__}): {exc} — 공개 검색으로 대체했습니다."
+                f"Open DART 공시 조회 실패({_safe_exc_label(exc, api_key)}) — 공개 검색으로 대체했습니다."
             )
     if not snap.disclosures:
         try:
