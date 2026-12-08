@@ -19,7 +19,8 @@
                        거래량 동반·200일선 위·손익비 배지와 선택형 필터를 함께 본다.
                        각 후보의 📊 상세 분석을 누르면 탭 1과 같은 전체 분석
                        (헤더·52주 게이지·결론 카드·뉴스·알약 5개)이 그 자리에 펼쳐진다.
-탭 4(⚖️ 마이크로 선물 양방향): 트레이딩뷰 실시간 차트(CFD·20/60 이평선+RSI · 제목 오른쪽 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지(1분마다 저절로 다시 계산 · 미국 본장엔 현물 지수, 장외엔 선물로 자동 전환),
+탭 4(⚖️ 마이크로 선물 양방향): 맨 위에 주요 거시 지표 발표 전후 30분 '진입 금지' 배지와
+                       MES 작전판(전일·야간 고저 + ATR OCO 폭), 트레이딩뷰 실시간 차트(CFD·20/60 이평선+RSI · 제목 오른쪽 작은 🔄로 배지·차트만 다시)와 그 위의 20일선 괴리율·RSI 배지(1분마다 저절로 다시 계산 · 미국 본장엔 현물 지수, 장외엔 선물로 자동 전환),
                        MNQ·MES·MYM의 명목가치·변동성·일중폭
                        기준 계약 비율, 스프레드(NQ/YM·ES/YM·ES/NQ) 60거래일 차트·괴리율·RSI와 자리 판정을 본다.
 탭 5(🗺️ 시장 지도): 주요 지수 스트립, 섹터·주도주 히트맵, 섹터 RS(상대강도) 지도,
@@ -58,10 +59,13 @@ from refresh_util import clear_caches, kst_hm, kst_stamp
 from dept_meeting import clear_cache as clear_dept_cache, render_dept_meeting_tab
 from futures_pair import (
     PAIR_BADGE_CACHE_SECONDS,
+    PLAYBOOK_CACHE_SECONDS,
     SESSION_NOTE,
     SPREAD_NOTE,
+    compute_mes_playbook,
     compute_pair_badges,
     compute_pair_snapshot,
+    event_status,
 )
 from market_map import (
     QUADRANTS,
@@ -767,6 +771,33 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
 .fp-gap .g.off b { color: #CADAD2; }
 .fp-gap-note { color: #74857D; font-size: .7rem; line-height: 1.5; margin: 0 0 .55rem 0; }
 .fp-gap-note b { color: #A9B99C; }
+/* ---- 주요 지표 '진입 금지' 배지 + 📋 MES 작전판 (4번 탭·4분할 상단) ---- */
+.mes-ev {
+  display: flex; align-items: center; gap: .4rem; flex-wrap: wrap;
+  padding: .38rem .6rem; margin: .1rem 0 .42rem 0; border-radius: 11px;
+  font-size: .79rem; font-weight: 750; line-height: 1.35;
+  border: 1px solid var(--line); background: var(--panel); color: #C2D1C9;
+}
+.mes-ev.block { color: #FFB3D4; border-color: #7A2450; background: rgba(255, 79, 163, .16); }
+.mes-ev.today { color: #FFE0A0; border-color: #6B5424; background: rgba(255, 208, 79, .12); }
+.mes-ev.clear { color: #8FE9C2; border-color: #1F4A3A; background: rgba(59, 232, 160, .09); }
+.mes-ev .s { color: #93A49C; font-size: .7rem; font-weight: 600; }
+.mes-board {
+  border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+  padding: .42rem .62rem .46rem .62rem; margin: .05rem 0 .55rem 0;
+}
+.mes-board .h { display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; margin-bottom: .16rem; }
+.mes-board .h .t { font-size: .85rem; font-weight: 800; color: #E4FBA6; }
+.mes-board .h .s { font-size: .64rem; color: #74857D; font-weight: 600; }
+.mes-board .row {
+  display: flex; gap: .45rem; padding: .1rem 0; align-items: baseline;
+  font-size: .78rem; color: #D3E2DA; line-height: 1.45;
+}
+.mes-board .row .k { flex: 0 0 4.5rem; color: #93A49C; font-size: .7rem; font-weight: 750; }
+.mes-board .row .v { flex: 1 1 auto; min-width: 0; }
+.mes-board .row b { color: #E4FBA6; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.mes-board .row .s { color: #74857D; font-size: .68rem; font-weight: 600; }
+.mes-board .row .err { color: #FFC7A1; }
 
 /* =====================================================================
    🗺️ 시장 지도
@@ -2675,6 +2706,77 @@ def _render_gap_badge(active: str, compact: bool = False) -> None:
         f'20일선 대비 괴리와 Wilder RSI(14) · {hint}</div>')
 
 
+MES_BOARD_RETRY_SECONDS = 90   # 작전판 조회가 실패한 뒤 다시 시도하기까지
+
+
+@st.cache_data(ttl=PLAYBOOK_CACHE_SECONDS, show_spinner=False)
+def load_mes_playbook():
+    """MES 작전판 — 전일·야간 고저 + ATR OCO 폭(PLAYBOOK_CACHE_SECONDS 동안 재사용)."""
+    return compute_mes_playbook()
+
+
+def _mes_playbook_safe():
+    """작전판 계산 — 실패해도 탭 본문은 그대로 그린다(잠시 재시도도 미룬다)."""
+    failed_at = st.session_state.get("fp_board_failed_at")
+    if failed_at and time.time() - failed_at < MES_BOARD_RETRY_SECONDS:
+        return None
+    try:
+        data = load_mes_playbook()
+    except Exception:  # noqa: BLE001 — 차트·다른 배지는 그대로 보여야 한다
+        st.session_state["fp_board_failed_at"] = time.time()
+        return None
+    st.session_state.pop("fp_board_failed_at", None)
+    return data
+
+
+@st.fragment(run_every=BADGE_REFRESH_SECONDS)
+def _render_event_badge() -> None:
+    """주요 거시 지표 발표 전후 30분 '진입 금지' 배지 — 1분마다 스스로 다시 판정한다.
+
+    시각만 보는 계산이라 시세 조회가 없다. 4번 탭과 4분할 상단에 같은 줄로 뜬다.
+    """
+    status = event_status()
+    md(f'<div class="mes-ev {status.tone}">{status.line}'
+       f'<span class="s">KST · 발표 전후 30분은 진입 금지</span></div>')
+
+
+def _mes_board_html(book) -> str:
+    """📋 MES 작전판 — 15분 20선 없이 전일·야간 고저와 ATR OCO 폭만."""
+    head = ('<div class="h"><span class="t">📋 MES 작전판</span>'
+            '<span class="s">ES=F · 약 10분 지연 · MES 1계약 = 1p당 $5</span></div>')
+    if book is None or not getattr(book, "ok", False):
+        note = getattr(book, "note", "") or "시세를 불러오지 못했습니다"
+        return (f'<div class="mes-board">{head}'
+                f'<div class="row"><div class="k">안내</div>'
+                f'<div class="v err">⚠️ {note} — 실시간 차트는 그대로 보실 수 있습니다.</div></div></div>')
+
+    rows = []
+    if book.prev is not None:
+        prev = book.prev
+        rows.append(("전일 고저",
+                     f'고 <b>{prev.high:,.2f}</b> · 저 <b>{prev.low:,.2f}</b> · '
+                     f'종 <b>{prev.close:,.2f}</b>'
+                     f'<span class="s"> {prev.date:%m-%d} 세션</span>'))
+    if book.night is not None:
+        night = book.night
+        tag = "진행 중" if night.live else "완료"
+        rows.append(("야간 고저",
+                     f'고 <b>{night.high:,.2f}</b> · 저 <b>{night.low:,.2f}</b>'
+                     f'<span class="s"> {night.window_text} KST · {tag}</span>'))
+    for plan in (book.fast, book.daily):
+        if plan is None:
+            continue
+        cells = f'손절 1.0× <b>{plan.pts(1.0):.1f}p/${plan.dollars(1.0):,.0f}</b> · ' \
+                f'1.5× <b>{plan.pts(1.5):.1f}p/${plan.dollars(1.5):,.0f}</b> · ' \
+                f'익절 3.0× <b>{plan.pts(3.0):.1f}p/${plan.dollars(3.0):,.0f}</b>'
+        rows.append((f"{plan.label}", f'<b>{plan.atr:.1f}p</b> · {cells}'))
+    body = "".join(f'<div class="row"><div class="k">{k}</div><div class="v">{v}</div></div>'
+                   for k, v in rows)
+    note = f'<div class="row"><div class="k"></div><div class="v s">{book.note}</div></div>' \
+        if book.note else ""
+    return f'<div class="mes-board">{head}{body}{note}</div>'
+
+
 def _render_live_chart() -> None:
     """⚖️ 탭 맨 위의 트레이딩뷰 실시간 차트 — 셀렉트박스로 심볼을 바꾸고, 제목 오른쪽 🔄로 배지·차트를,
     🏷️로 지표 이름·값 범례를 켜고 끕니다."""
@@ -2815,6 +2917,23 @@ def _render_pair_help() -> None:
             "소수점 아래에서 조금 다를 수 있습니다."
         )
         st.markdown(
+            "**📋 MES 작전판**  \n"
+            "· **전일 고저**: 직전에 끝난 ES=F 일봉의 고가·저가·종가(오늘이 아직 장중이면 그 앞 봉).  \n"
+            "· **야간 고저**: 전일 미국장 마감(16:00 ET)부터 당일 개장(09:30 ET)까지 — 아시아장이 "
+            "포함되고, 개장 전이면 지금까지로 늘어납니다.  \n"
+            "· **ATR OCO 폭**: Wilder ATR(14) × 1.0·1.5(손절) / 3.0(익절)을 포인트와 "
+            "MES 1계약 달러($5 × pt)로 표시합니다. 15분 ATR이 실제 진입 폭이고, "
+            "일봉 ATR은 하루 단위로 넓게 볼 때의 폭입니다. **15분 20선은 넣지 않았습니다**(차트에서 "
+            "보는 값과 겹치지 않게).  \n"
+            "· 시세를 못 받으면 그 칸만 안내를 띄우고 앱은 그대로 돌아갑니다."
+        )
+        st.markdown(
+            "**🚫 지표 발표 전후 30분**  \n"
+            "FOMC·CPI·NFP·PPI처럼 호가가 비는 지표는 발표 30분 전부터 30분 뒤까지 **진입 금지**로 "
+            "표시합니다(이미 든 포지션 청산은 별개). 오늘 예정된 지표가 있으면 몇 시간·몇 분 뒤인지, "
+            "없으면 다음 지표가 언제인지 한 줄로 보여 줍니다. 시각은 전부 KST입니다."
+        )
+        st.markdown(
             "**판정 기준**(앞 지수 = 기준, 뒤 지수 = 상대)  \n"
             "· 20일선 대비 **-1% 이하** 또는 RSI **42 미만** → 기준 지수가 상대 지수보다 눌린 자리 (기준 롱 + 상대 숏 참고)  \n"
             "· 20일선 대비 **+1% 이상** 그리고 RSI **62 초과** → 기준 지수 단기 과열 (기준 숏 + 상대 롱 참고)  \n"
@@ -2827,6 +2946,10 @@ def _render_pair_help() -> None:
 
 
 def render_futures_pair_tab() -> None:
+    # 최상단 — 지표 발표 전후 30분 '진입 금지' 배지와 📋 MES 작전판(전일·야간 고저 + ATR OCO 폭)
+    _render_event_badge()
+    md(_mes_board_html(_mes_playbook_safe()))
+
     _tab_intro(
         "마이크로 선물 계약 비율과 스프레드 자리를 보는 판입니다.",
         "같은 미국 지수를 **마이크로 선물**로 나눠 담는 양방향 참고판입니다. 명목가치·변동성·일중폭 "
@@ -2835,7 +2958,10 @@ def render_futures_pair_tab() -> None:
         "맨 위 **실시간 차트**는 트레이딩뷰 CFD(무료 24시간)로 바로 띄우고, 차트 바로 위 배지에 "
         "지금 20일선 괴리율·RSI가 뜨며 **1분마다 저절로** 다시 계산합니다. 미국 본장에는 "
         "지연 0~1초 **현물 지수**, 장외에는 **선물**로 자동 바뀝니다. 계산·판정 기준은 "
-        "맨 아래 '계산 기준 자세히 보기'에 정리해 두었습니다.",
+        "맨 아래 '계산 기준 자세히 보기'에 정리해 두었습니다.\n\n"
+        "맨 위 줄은 **지표 발표 ±30분 진입 금지** 배지이고, 그 아래 **MES 작전판**에 "
+        "전일(직전 세션) 고·저·종가와 야간(전일 미국장 마감 → 당일 개장) 고·저, "
+        "일봉·15분봉 ATR(14) 기준 OCO 권장 폭이 MES 1계약 달러로 함께 뜨습니다.",
     )
 
     _render_live_chart()
@@ -3773,6 +3899,9 @@ def render_quad_view() -> None:
         if st.button("🔄", key="quad_refresh", width="stretch",
                      help="네 칸의 배지·시세·차트를 지금 값으로 다시 불러옵니다."):
             refresh_quad()
+
+    # 상단 — 지표 발표 전후 30분 '진입 금지' 배지 (한 줄, 시각만 보므로 시세 조회 없음)
+    _render_event_badge()
 
     # 두 열로 한 줄 — 왼쪽 열에 실시간 차트 두 칸, 오른쪽 열에 판정 카드·시장 지도.
     #   열 폭은 고른 비율(5:5·6:4·7:3)을 따른다. 오른쪽은 위(얇은 카드 한 줄)가 자연 높이,

@@ -1,0 +1,117 @@
+//@version=5
+// =============================================================================
+// B2안 · B1 + OCO 익절 3.0×ATR  (MES1! · 15분봉 · KST 16:00~01:00)
+// -----------------------------------------------------------------------------
+// B1과 진입 조건은 같고 청산만 바꾼 안.
+//   진입: A안(20선 터치 추세추종) + 1시간봉 20선 방향 일치 + 지표 발표 ±30분 제외
+//   청산: strategy.exit 하나로 손절 1.5×ATR(14) · 익절 3.0×ATR(14)을 동시에 건다(OCO).
+//         손익비 1:2 고정이라 추세가 길게 이어져도 3.0×ATR에서 먼저 나온다.
+//         (B1의 '20선 이탈 청산'은 넣지 않는다 — 청산은 OCO 하나로 비교한다.)
+//   ※ 진입가 기준: 진입 신호 봉의 종가를 기준으로 폭을 잡는다(strategy.exit가 그 값을
+//      고정으로 물고 간다). 실제 체결은 다음 봉 시가라 손익비가 조금 달라질 수 있다.
+//
+// 전략 테스터 성적 비교 전용 — 알림(indicator·alertcondition)은 넣지 않는다.
+// 비용 (왕복 $4.00): 수수료 $0.75/계약/편도 + 슬리피지 1틱/주문(MES 0.25p = $1.25)
+// =============================================================================
+strategy("B2 · B1 + OCO 1.5/3.0 ATR (KST 16-01)", overlay=true,
+     initial_capital=10000,
+     default_qty_type=strategy.fixed, default_qty_value=1,
+     pyramiding=0,
+     commission_type=strategy.commission.cash_per_contract, commission_value=0.75,
+     slippage=1)
+
+// ---- 입력 -------------------------------------------------------------------
+smaLen      = input.int(20, "15분 20선 기간", minval=2, group="전략")
+htfLen      = input.int(20, "60분 20선 기간", minval=2, group="전략")
+atrLen      = input.int(14, "ATR 기간", minval=2, group="전략")
+stopMult    = input.float(1.5, "손절 (×ATR)", minval=0.1, step=0.1, group="전략")
+targetMult  = input.float(3.0, "익절 (×ATR)", minval=0.1, step=0.1, group="전략")
+exitOnClose = input.bool(true, "세션 종료 시 청산", group="전략")
+sessKst     = input.session("1600-0100", "진입 세션 (KST)", group="전략")
+
+startTime   = input.time(timestamp("01 Jan 2026 00:00 +0900"), "구간 시작 (KST)", group="구간 분리")
+endTime     = input.time(timestamp("31 Dec 2027 23:59 +0900"), "구간 끝 (KST)", group="구간 분리")
+
+// ---- 주요 지표 ±30분 진입 제외 ----------------------------------------------
+evOn   = input.bool(true, "지표 발표 ±30분 진입 제외", group="지표(KST)")
+evWin  = input.int(30, "제외 폭 (분, 앞뒤)", minval=1, group="지표(KST)")
+ev1    = input.time(timestamp("10 Dec 2026 04:00 +0900"), "지표1 · FOMC (KST)", group="지표(KST)")
+ev2    = input.time(timestamp("10 Dec 2026 22:30 +0900"), "지표2 · CPI (KST)", group="지표(KST)")
+ev3    = input.time(timestamp("08 Jan 2027 22:30 +0900"), "지표3 · NFP (KST)", group="지표(KST)")
+evShow = input.bool(true, "지표 표 보이기", group="지표(KST)")
+
+nearEvent(int evTime) =>
+    not na(evTime) and math.abs(time - evTime) <= evWin * 60 * 1000
+
+eventBlock = evOn and (nearEvent(ev1) or nearEvent(ev2) or nearEvent(ev3))
+
+// ---- 계산 -------------------------------------------------------------------
+sma     = ta.sma(close, smaLen)
+rising  = sma > sma[1]
+falling = sma < sma[1]
+
+[htfSma, htfSmaPrev] = request.security(syminfo.tickerid, "60",
+     [ta.sma(close, htfLen), ta.sma(close, htfLen)[1]], lookahead=barmerge.lookahead_off)
+htfUp   = htfSma > htfSmaPrev
+htfDown = htfSma < htfSmaPrev
+
+inSess  = not na(time(timeframe.period, sessKst, "Asia/Seoul"))
+inRange = time >= startTime and time <= endTime
+allow   = inSess and inRange and not eventBlock
+
+longCond  = allow and rising  and htfUp   and low  <= sma and close > sma
+shortCond = allow and falling and htfDown and high >= sma and close < sma
+
+atr = ta.atr(atrLen)
+
+var float longStop   = na
+var float longTarget = na
+var float shortStop  = na
+var float shortTgt   = na
+if longCond
+    longStop   := close - stopMult * atr
+    longTarget := close + targetMult * atr
+if shortCond
+    shortStop := close + stopMult * atr
+    shortTgt  := close - targetMult * atr
+
+// ---- 주문 -------------------------------------------------------------------
+if longCond
+    strategy.entry("L", strategy.long)
+if shortCond
+    strategy.entry("S", strategy.short)
+
+if strategy.position_size > 0
+    strategy.exit("L-OCO", from_entry="L", stop=longStop, limit=longTarget,
+         comment="OCO 1.5/3.0 ATR")
+if strategy.position_size < 0
+    strategy.exit("S-OCO", from_entry="S", stop=shortStop, limit=shortTgt,
+         comment="OCO 1.5/3.0 ATR")
+
+if exitOnClose and strategy.position_size != 0 and not inSess
+    strategy.close_all(comment="세션 종료")
+
+// ---- 화면 -------------------------------------------------------------------
+plot(sma, "20선", color=color.new(#C6F24E, 0), linewidth=2)
+bgcolor(allow ? color.new(#3BE8A0, 93) : eventBlock ? color.new(#FF4FA3, 88) : na,
+     title="진입 가능(초록) / 지표 ±30분(분홍)")
+
+var table evTable = table.new(position.top_right, 2, 4,
+     frame_color=color.new(color.gray, 70), frame_width=1,
+     border_color=color.new(color.gray, 85), border_width=1)
+
+if evShow and barstate.islast
+    table.cell(evTable, 0, 0, "지표 발표 (KST)", text_color=color.gray, text_size=size.tiny,
+         bgcolor=color.new(color.gray, 90))
+    table.cell(evTable, 1, 0, eventBlock ? "🚫 ±" + str.tostring(evWin) + "분 제외 중" : "진입 가능",
+         text_color=eventBlock ? color.new(#FF4FA3, 0) : color.new(#3BE8A0, 0), text_size=size.tiny,
+         bgcolor=color.new(color.gray, 90))
+    table.cell(evTable, 0, 1, "FOMC", text_color=color.gray, text_size=size.tiny)
+    table.cell(evTable, 1, 1, str.format_time(ev1, "MM-dd HH:mm", "Asia/Seoul"),
+         text_color=color.new(color.silver, 0), text_size=size.tiny)
+    table.cell(evTable, 0, 2, "CPI", text_color=color.gray, text_size=size.tiny)
+    table.cell(evTable, 1, 2, str.format_time(ev2, "MM-dd HH:mm", "Asia/Seoul"),
+         text_color=color.new(color.silver, 0), text_size=size.tiny)
+    table.cell(evTable, 0, 3, "NFP", text_color=color.gray, text_size=size.tiny)
+    table.cell(evTable, 1, 3, str.format_time(ev3, "MM-dd HH:mm", "Asia/Seoul"),
+         text_color=color.new(color.silver, 0), text_size=size.tiny)

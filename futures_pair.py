@@ -17,14 +17,20 @@
        장외에는 기존 선물(ES=F·NQ=F·YM=F)을 자동으로 골라 쓴다.
   4) 하루 예상 흔들림(달러) = 명목가치 × 일중 평균 변동폭(%)
 
-일봉은 `data_fetcher.fetch_yahoo_daily`(시세 시각까지 필요하면 `fetch_yahoo_daily_meta`)를 쓴다.
+4번 탭 상단 보조판(2026-12-09)
+  5) 주요 거시 지표(FOMC·CPI·NFP·PPI …) 발표 전후 30분 '진입 금지' 판정 — `event_status()`
+  6) MES 작전판 — 전일(직전 세션) 고·저·종가와 야간(전일 미국장 마감 → 당일 개장) 고·저,
+     일봉·15분봉 ATR(14) 기반 OCO 권장 폭(손절 1.0·1.5×, 익절 3.0×) — `compute_mes_playbook()`
+
+일봉은 `data_fetcher.fetch_yahoo_daily`(시세 시각까지 필요하면 `fetch_yahoo_daily_meta`)를,
+15분봉은 `fetch_yahoo_intraday`를 쓴다.
 """
 
 from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
@@ -39,7 +45,13 @@ from matplotlib.font_manager import FontProperties  # noqa: E402
 from matplotlib.ticker import MaxNLocator  # noqa: E402
 
 from card_generator import font_paths  # noqa: E402
-from data_fetcher import Bar, DataError, fetch_yahoo_daily, fetch_yahoo_daily_meta  # noqa: E402
+from data_fetcher import (  # noqa: E402
+    Bar,
+    DataError,
+    fetch_yahoo_daily,
+    fetch_yahoo_daily_meta,
+    fetch_yahoo_intraday,
+)
 
 # --------------------------------------------------------------------------
 # 기준 상수 (여기 값만 바꾸면 판정이 바뀐다)
@@ -773,6 +785,345 @@ def compute_pair_snapshot() -> PairSnapshot:
     asof = max(i.last_date for i in instruments.values())
     return PairSnapshot(asof=asof, source="Yahoo Finance",
                         instruments=instruments, pairs=pairs, warnings=warnings)
+
+
+# --------------------------------------------------------------------------
+# 주요 거시 이벤트 — 발표 전후 30분 '진입 금지' 배지 (2026-12-09)
+# --------------------------------------------------------------------------
+# FOMC·CPI처럼 발표 직후 1~2분에 호가가 비고 스프레드가 크게 벌어지는 지표는 그 전후
+# 30분을 '진입 금지'로 두고 본다. 시각은 전부 KST(서울) 기준이며, 표에 한 줄만 추가하면
+# 화면·배지·테스트가 같이 따라온다(구조를 고칠 필요 없음).
+KST = ZoneInfo("Asia/Seoul")
+EVENT_BLOCK_MINUTES = 30          # 발표 전후 이만큼(분)이면 진입 금지
+EVENT_LOOKAHEAD_HOURS = 48        # 오늘 예정이 없을 때 '다음 이벤트'를 보여 주는 창(시간)
+
+
+@dataclass(frozen=True)
+class MacroEvent:
+    """주요 거시 지표 한 건 — KST 기준 발표 시각."""
+
+    key: str            # fomc · cpi · nfp · ppi …
+    name: str           # 화면에 쓰는 이름
+    when: datetime      # KST aware
+
+    def hm(self) -> str:
+        """KST 시:분 표기(HH:MM)."""
+        return self.when.astimezone(KST).strftime("%H:%M")
+
+    def md_hm(self) -> str:
+        """KST 월-일 시:분 표기(MM-DD HH:MM)."""
+        return self.when.astimezone(KST).strftime("%m-%d %H:%M")
+
+
+# 최신 확인된 일정(2026-12-09 확인 · BLS 발표 일정·연준 FOMC 일정).
+# 12월은 서머타임이 아니라 08:30 ET = 22:30 KST, FOMC 성명 14:00 ET = 다음날 04:00 KST.
+# 새 일정은 같은 형식으로 아래에 덧붙이면 된다.
+MACRO_EVENTS: Tuple[MacroEvent, ...] = (
+    MacroEvent("nfp", "미국 고용보고서(NFP·11월)", datetime(2026, 12, 4, 22, 30, tzinfo=KST)),
+    MacroEvent("fomc", "FOMC 금리 결정·기자회견", datetime(2026, 12, 10, 4, 0, tzinfo=KST)),
+    MacroEvent("cpi", "미국 CPI(11월)", datetime(2026, 12, 10, 22, 30, tzinfo=KST)),
+    MacroEvent("ppi", "미국 PPI(11월)", datetime(2026, 12, 15, 22, 30, tzinfo=KST)),
+    MacroEvent("nfp", "미국 고용보고서(NFP·12월)", datetime(2027, 1, 8, 22, 30, tzinfo=KST)),
+    MacroEvent("cpi", "미국 CPI(12월)", datetime(2027, 1, 13, 22, 30, tzinfo=KST)),
+    MacroEvent("ppi", "미국 PPI(12월)", datetime(2027, 1, 14, 22, 30, tzinfo=KST)),
+)
+
+
+@dataclass
+class EventStatus:
+    """지금이 지표 발표 전후 30분인지 + 오늘 예정 지표 안내."""
+
+    blocked: bool
+    line: str                                   # 화면에 그대로 쓰는 한 줄
+    tone: str = "clear"                         # block | today | clear
+    active: Optional[MacroEvent] = None         # 30분 창 안의 이벤트
+    active_delta_minutes: Optional[float] = None  # 발표까지 남은(음수)/지난(양수) 분
+    today: List[MacroEvent] = field(default_factory=list)
+    next_event: Optional[MacroEvent] = None
+    minutes_to_next: Optional[float] = None
+
+
+def _kst_moment(now: Optional[datetime] = None) -> datetime:
+    """기준 시각을 KST aware로 맞춘다(없으면 지금, naive는 KST로 본다)."""
+    if now is None:
+        return datetime.now(KST)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=KST)
+    return now.astimezone(KST)
+
+
+def humanize_minutes(minutes: float) -> str:
+    """남은(지난) 시간을 '27시간 21분'·'43분'·'1일 3시간'처럼 읽기 좋게 바꾼다."""
+    total = int(round(abs(float(minutes))))
+    if total < 1:
+        return "곧"
+    if total < 60:
+        return f"{total}분"
+    hours, mins = divmod(total, 60)
+    if hours < 24:
+        return f"{hours}시간" + (f" {mins}분" if mins else "")
+    days, hh = divmod(hours, 24)
+    return f"{days}일" + (f" {hh}시간" if hh else "")
+
+
+def event_status(now: Optional[datetime] = None,
+                 events: Optional[Sequence[MacroEvent]] = None,
+                 window_minutes: float = EVENT_BLOCK_MINUTES) -> EventStatus:
+    """지표 발표 전후 window_minutes 안이면 진입 금지, 아니면 오늘 예정 지표를 한 줄로.
+
+    "지금 몇 시"만 보는 순수 계산이라 네트워크를 타지 않는다(테스트는 now·events를 주입).
+    """
+    moment = _kst_moment(now)
+    rows = sorted(events if events is not None else MACRO_EVENTS, key=lambda e: e.when)
+
+    active: Optional[MacroEvent] = None
+    delta: Optional[float] = None
+    for ev in rows:
+        diff = (moment - ev.when.astimezone(KST)).total_seconds() / 60.0
+        if abs(diff) <= window_minutes and (delta is None or abs(diff) < abs(delta)):
+            active, delta = ev, diff
+
+    today = [ev for ev in rows if ev.when.astimezone(KST).date() == moment.date()]
+    ahead = [ev for ev in rows if ev.when.astimezone(KST) >= moment]
+    next_event = ahead[0] if ahead else None
+    minutes_to_next = (
+        (next_event.when.astimezone(KST) - moment).total_seconds() / 60.0
+        if next_event is not None else None
+    )
+
+    if active is not None and delta is not None:
+        when_word = (f"{humanize_minutes(delta)} 전" if delta < 0
+                     else f"{humanize_minutes(delta)} 지남")
+        line = (f"🚫 지표 발표 전후 {int(window_minutes)}분 — 진입 금지 · "
+                f"{active.name} ({when_word})")
+        return EventStatus(blocked=True, line=line, tone="block", active=active,
+                           active_delta_minutes=delta, today=today,
+                           next_event=next_event, minutes_to_next=minutes_to_next)
+
+    upcoming_today = [ev for ev in today if ev.when.astimezone(KST) > moment]
+    if upcoming_today:
+        bits = []
+        for ev in upcoming_today[:2]:
+            left = (ev.when.astimezone(KST) - moment).total_seconds() / 60.0
+            bits.append(f"{ev.hm()} {ev.name} — {humanize_minutes(left)} 뒤")
+        return EventStatus(blocked=False, line="🕒 오늘 " + " · ".join(bits),
+                           tone="today", today=today,
+                           next_event=next_event, minutes_to_next=minutes_to_next)
+
+    if today:
+        passed = today[-1]
+        return EventStatus(blocked=False, line=f"🕒 오늘 {passed.hm()} {passed.name} 발표 지남",
+                           tone="today", today=today,
+                           next_event=next_event, minutes_to_next=minutes_to_next)
+
+    line = "✅ 오늘 주요 거시 지표 없음"
+    if next_event is not None and minutes_to_next is not None \
+            and minutes_to_next <= EVENT_LOOKAHEAD_HOURS * 60:
+        line += (f" · 다음 {next_event.name} {next_event.md_hm()} "
+                 f"({humanize_minutes(minutes_to_next)} 뒤)")
+    return EventStatus(blocked=False, line=line, tone="clear", today=today,
+                       next_event=next_event, minutes_to_next=minutes_to_next)
+
+
+# --------------------------------------------------------------------------
+# MES 작전판 — 전일·야간 고저 + ATR OCO 폭 (2026-12-09)
+# --------------------------------------------------------------------------
+# 15분 20선은 사용자와 합의해 넣지 않는다(차트에서 보는 값과 이중 표시가 됐다).
+PLAYBOOK_SYMBOL = "ES=F"
+MES_MULTIPLIER = 5.0              # MES 1계약 = 지수 1포인트당 $5
+ATR_PERIOD = 14
+PLAYBOOK_INTRADAY_RANGE = "5d"
+PLAYBOOK_INTRADAY_INTERVAL = "15m"
+PLAYBOOK_CACHE_SECONDS = 90       # 작전판 계산 재사용(15분봉·일봉 캐시보다 짧게)
+
+
+@dataclass
+class NightRange:
+    """야간(전일 미국장 마감 → 당일 개장) 고·저."""
+
+    start: datetime        # KST aware
+    end: datetime          # KST aware
+    high: float
+    low: float
+    live: bool             # 아직 개장 전이라 범위가 늘어나는 중인지
+    bars: int
+
+    @property
+    def window_text(self) -> str:
+        return f"{self.start:%m-%d %H:%M}~{self.end:%H:%M}"
+
+
+@dataclass
+class OcoPlan:
+    """ATR 한 값에서 나온 OCO 권장 폭(포인트·MES 1계약 달러)."""
+
+    label: str             # "일봉 ATR14"
+    atr: float             # 포인트
+    stop_mult: float = 1.0
+    wide_stop_mult: float = 1.5
+    target_mult: float = 3.0
+
+    def pts(self, mult: float) -> float:
+        return self.atr * mult
+
+    def dollars(self, mult: float) -> float:
+        return self.pts(mult) * MES_MULTIPLIER
+
+    @property
+    def text(self) -> str:
+        """한 줄 요약 — 손절 1.0× · 1.5×, 익절 3.0×."""
+        return (f"손절 1.0× {self.pts(self.stop_mult):.1f}p/${self.dollars(self.stop_mult):,.0f} · "
+                f"1.5× {self.pts(self.wide_stop_mult):.1f}p/${self.dollars(self.wide_stop_mult):,.0f} · "
+                f"익절 3.0× {self.pts(self.target_mult):.1f}p/${self.dollars(self.target_mult):,.0f}")
+
+
+@dataclass
+class MesPlaybook:
+    """4번 탭 상단 작전판 — 전일·야간 고저와 ATR OCO 폭."""
+
+    asof: datetime
+    ok: bool = True
+    note: str = ""
+    prev: Optional[Bar] = None          # 직전(전일) 세션 일봉
+    night: Optional[NightRange] = None
+    daily: Optional[OcoPlan] = None     # 일봉 ATR(14)
+    fast: Optional[OcoPlan] = None      # 15분봉 ATR(14)
+
+
+def atr_wilder(bars: Sequence[Bar], period: int = ATR_PERIOD) -> Optional[float]:
+    """Wilder ATR — True Range(전일 종가 갭 포함)의 평활 평균. 봉이 모자라면 None."""
+    rows = [b for b in bars if b.close > 0 and b.high >= b.low]
+    if len(rows) < period + 1:
+        return None
+    ranges: List[float] = []
+    for prev, cur in zip(rows, rows[1:]):
+        ranges.append(max(cur.high - cur.low,
+                          abs(cur.high - prev.close),
+                          abs(cur.low - prev.close)))
+    atr = sum(ranges[:period]) / period
+    for tr in ranges[period:]:
+        atr = (atr * (period - 1) + tr) / period
+    return float(atr)
+
+
+def previous_session(bars: Sequence[Bar], now: Optional[datetime] = None) -> Optional[Bar]:
+    """직전(전일) 세션 일봉 — 마지막 봉이 아직 진행 중이면 그 앞 봉을 준다.
+
+    Yahoo ES=F 일봉은 미국장이 열려 있는 동안 오늘 봉을 이미 넣어 준다(종가=현재가).
+    16:00 ET 마감~18:00 ET 재개 사이의 한 시간은 마지막 봉이 이미 완성된 봉이다.
+    """
+    rows = [b for b in bars if b.close > 0]
+    if not rows:
+        return None
+    et = _aware_utc(now).astimezone(ET)
+    last = rows[-1]
+    in_progress = last.date == et.date() and et.time() < US_CLOSE_ET
+    if in_progress:
+        return rows[-2] if len(rows) >= 2 else None
+    return last
+
+
+def us_session_bounds(now: Optional[datetime] = None) -> Tuple[datetime, datetime]:
+    """직전 미국 정규장 마감(16:00 ET)과 이번 개장(09:30 ET) — UTC aware.
+
+    야간 범위는 이 두 시각 사이(전일 마감 → 당일 개장)로 잡는다. 개장 전이면
+    끝을 '지금'으로 잘라 늘어나는 중인 범위를 보여 준다. 토·일에는 다가오는 월요일
+    개장까지를 한 범위로 본다(주말 포함 범위). 휴장일은 알 수 없으므로 평일 기준으로만
+    계산한다(휴장일에는 범위가 비어 note로 알린다).
+    """
+    moment = _aware_utc(now)
+    et = moment.astimezone(ET)
+    open_et = et.replace(hour=US_OPEN_ET.hour, minute=US_OPEN_ET.minute,
+                         second=0, microsecond=0)
+    while open_et.weekday() >= 5:      # 토·일이면 다가오는 월요일 개장
+        open_et += timedelta(days=1)
+    close_et = (open_et - timedelta(days=1)).replace(
+        hour=US_CLOSE_ET.hour, minute=US_CLOSE_ET.minute, second=0, microsecond=0)
+    while close_et.weekday() >= 5:     # 주말이면 금요일 마감으로
+        close_et -= timedelta(days=1)
+    return close_et.astimezone(timezone.utc), open_et.astimezone(timezone.utc)
+
+
+def night_range(bars: Sequence[Bar], now: Optional[datetime] = None) -> Optional[NightRange]:
+    """15분봉에서 야간(전일 미국장 마감 → 당일 개장) 고·저를 뽑는다.
+
+    개장 전이면 '지금'까지를 범위로 본다(늘어나는 중). `fetch_yahoo_intraday`의
+    봉 시각은 naive KST라 여기서 KST로 붙여 비교한다.
+    범위 안에 봉이 하나도 없으면(휴장·조회 실패) None.
+    """
+    moment = _aware_utc(now)
+    start_utc, open_utc = us_session_bounds(moment)
+    end_utc = min(moment, open_utc)
+    highs: List[float] = []
+    lows: List[float] = []
+    for bar in bars:
+        stamp = bar.date
+        if not isinstance(stamp, datetime):
+            continue
+        ts = (stamp.replace(tzinfo=KST) if stamp.tzinfo is None else stamp.astimezone(timezone.utc))
+        ts_utc = ts.astimezone(timezone.utc)
+        if start_utc < ts_utc <= end_utc and bar.high > 0 and bar.low > 0:
+            highs.append(bar.high)
+            lows.append(bar.low)
+    if not highs:
+        return None
+    return NightRange(
+        start=start_utc.astimezone(KST), end=end_utc.astimezone(KST),
+        high=max(highs), low=min(lows),
+        live=moment < open_utc, bars=len(highs),
+    )
+
+
+def compute_mes_playbook(now: Optional[datetime] = None,
+                         daily_bars: Optional[Sequence[Bar]] = None,
+                         intraday_bars: Optional[Sequence[Bar]] = None
+                         ) -> MesPlaybook:
+    """MES 작전판 — 전일 고·저·종가, 야간 고·저, 일봉·15분봉 ATR OCO 폭.
+
+    시세 조회가 실패해도 예외를 던지지 않는다(앱이 죽지 않게) — 받은 것만 채우고
+    `ok=False`·`note`로 무엇이 빠졌는지 알린다. 테스트는 두 봉 목록을 주입한다.
+    """
+    moment = _kst_moment(now)
+    notes: List[str] = []
+    daily = list(daily_bars) if daily_bars is not None else None
+    intraday = list(intraday_bars) if intraday_bars is not None else None
+
+    if daily is None:
+        try:
+            daily = fetch_yahoo_daily(PLAYBOOK_SYMBOL, "6mo", max_age=PLAYBOOK_CACHE_SECONDS)
+        except Exception as exc:  # noqa: BLE001 — 작전판 한 칸이 비어도 탭은 그린다
+            notes.append(f"일봉 조회 실패({exc.__class__.__name__})")
+            daily = []
+    if intraday is None:
+        try:
+            intraday = fetch_yahoo_intraday(PLAYBOOK_SYMBOL,
+                                            PLAYBOOK_INTRADAY_INTERVAL,
+                                            PLAYBOOK_INTRADAY_RANGE)
+        except Exception as exc:  # noqa: BLE001
+            notes.append(f"15분봉 조회 실패({exc.__class__.__name__})")
+            intraday = []
+
+    prev = previous_session(daily, moment) if daily else None
+    night = night_range(intraday, moment) if intraday else None
+    if prev is None and daily:
+        notes.append("전일 일봉 없음")
+    if night is None and intraday:
+        notes.append("야간 범위 봉 없음(휴장일 수 있음)")
+
+    daily_atr = atr_wilder(daily) if daily else None
+    fast_atr = atr_wilder(intraday) if intraday else None
+    if daily_atr is None:
+        notes.append("일봉 ATR 계산 불가(봉 부족)")
+    if fast_atr is None:
+        notes.append("15분 ATR 계산 불가(봉 부족)")
+
+    ok = bool(prev or night or daily_atr or fast_atr)
+    return MesPlaybook(
+        asof=moment, ok=ok, note="; ".join(notes),
+        prev=prev, night=night,
+        daily=OcoPlan("일봉 ATR14", daily_atr) if daily_atr else None,
+        fast=OcoPlan("15분 ATR14", fast_atr) if fast_atr else None,
+    )
 
 
 # --------------------------------------------------------------------------

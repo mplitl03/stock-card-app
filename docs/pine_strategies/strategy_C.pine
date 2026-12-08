@@ -1,0 +1,81 @@
+//@version=5
+// =============================================================================
+// C안 · 전일 고저 역추세 (MES1! · 15분봉 · KST 09:00~15:00)
+// -----------------------------------------------------------------------------
+// 목적
+//   한국 시간 낮 구간(09:00~15:00)에 미국 선물이 전일 고·저를 건드리면 되돌린다는
+//   가정으로, A/B와 정반대(역추세) 성격의 안을 재는 전략. 성적 비교 전용이며
+//   알림(indicator·alertcondition)은 넣지 않는다.
+//
+// 진입
+//   전일 고가 터치(high >= 전일 고가) → 숏
+//   전일 저가 터치(low  <= 전일 저가) → 롱
+//   단, 그 시점 당일 VWAP이 목표가 될 수 있는 쪽일 때만(숏은 VWAP이 아래, 롱은 위)
+//   한 봉에서 고·저를 같이 건드리면 방향이 모호하므로 진입하지 않는다.
+// 청산
+//   손절 1.0×ATR(14) 고정 · 익절 = 당일 VWAP(hlc3) 도달 (strategy.exit 하나로 OCO)
+//   + (옵션) 세션 종료(15:00 KST) 시 전량 청산
+//
+// 비용 (왕복 $4.00): 수수료 $0.75/계약/편도 + 슬리피지 1틱/주문(MES 0.25p = $1.25)
+// =============================================================================
+strategy("C · 전일 고저 역추세 (KST 09-15)", overlay=true,
+     initial_capital=10000,
+     default_qty_type=strategy.fixed, default_qty_value=1,
+     pyramiding=0,
+     commission_type=strategy.commission.cash_per_contract, commission_value=0.75,
+     slippage=1)
+
+// ---- 입력 -------------------------------------------------------------------
+atrLen      = input.int(14, "ATR 기간", minval=2, group="전략")
+stopMult    = input.float(1.0, "손절 (×ATR)", minval=0.1, step=0.1, group="전략")
+exitOnClose = input.bool(true, "세션 종료 시 청산", group="전략")
+sessKst     = input.session("0900-1500", "진입 세션 (KST)", group="전략")
+
+startTime   = input.time(timestamp("01 Jan 2026 00:00 +0900"), "구간 시작 (KST)", group="구간 분리")
+endTime     = input.time(timestamp("31 Dec 2027 23:59 +0900"), "구간 끝 (KST)", group="구간 분리")
+
+// ---- 계산 -------------------------------------------------------------------
+// 전일 고·저 — 확정된(닫힌) 일봉의 하루 전 값만 본다(리페인팅 방지)
+[prevHigh, prevLow] = request.security(syminfo.tickerid, "D", [high[1], low[1]],
+     lookahead=barmerge.lookahead_off)
+
+atr       = ta.atr(atrLen)
+vwapToday = ta.vwap(hlc3)
+
+inSess  = not na(time(timeframe.period, sessKst, "Asia/Seoul"))
+inRange = time >= startTime and time <= endTime
+allow   = inSess and inRange
+
+touchHigh = high >= prevHigh
+touchLow  = low  <= prevLow
+
+// VWAP이 실제로 목표가 될 수 있는 쪽만 (숏은 VWAP < 가격, 롱은 VWAP > 가격)
+shortCond = allow and touchHigh and not touchLow and vwapToday < close
+longCond  = allow and touchLow  and not touchHigh and vwapToday > close
+
+var float shortStop = na
+var float longStop  = na
+if shortCond
+    shortStop := close + stopMult * atr
+if longCond
+    longStop := close - stopMult * atr
+
+// ---- 주문 -------------------------------------------------------------------
+if shortCond
+    strategy.entry("S", strategy.short)
+if longCond
+    strategy.entry("L", strategy.long)
+
+if strategy.position_size < 0
+    strategy.exit("S-OCO", from_entry="S", stop=shortStop, limit=vwapToday, comment="VWAP/손절")
+if strategy.position_size > 0
+    strategy.exit("L-OCO", from_entry="L", stop=longStop, limit=vwapToday, comment="VWAP/손절")
+
+if exitOnClose and strategy.position_size != 0 and not inSess
+    strategy.close_all(comment="세션 종료")
+
+// ---- 화면 -------------------------------------------------------------------
+plot(prevHigh, "전일 고가", color=color.new(#FF4FA3, 0), style=plot.style_linebr)
+plot(prevLow,  "전일 저가", color=color.new(#3BE8A0, 0), style=plot.style_linebr)
+plot(vwapToday, "당일 VWAP", color=color.new(#C6F24E, 0), linewidth=2)
+bgcolor(allow ? color.new(#3BE8A0, 93) : na, title="진입 세션")
