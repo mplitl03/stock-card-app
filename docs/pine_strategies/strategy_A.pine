@@ -1,10 +1,9 @@
 //@version=5
 // =============================================================================
-// A안 · 20선 터치 추세추종  (MES1! · 15분봉 · KST 16:00~01:00)
+// A안 · 20선 터치 추세추종 + 실시간 알림 (MES1! · 15분봉 · KST 16:00~01:00)
 // -----------------------------------------------------------------------------
 // 목적
-//   TradingView 전략 테스터에서 A/B1/B2/C 네 안의 성적을 비교하기 위한 전략(strategy) 코드.
-//   알림(indicator·alertcondition)은 넣지 않는다 — 이 파일은 성적 비교 전용이다.
+//   TradingView 전략 테스터 성적 비교 + 전략 알림(진입·청산 1개 알림 통합).
 //
 // 진입/청산
 //   롱  : 15분 20선이 상승(sma20 > sma20[1])이고, 봉이 20선을 터치한 뒤 위로 마감
@@ -13,11 +12,12 @@
 //          (high >= sma20 and close < sma20) → 다음 봉 시가에 숏
 //   청산: 롱은 종가가 20선 아래(close < sma20), 숏은 종가가 20선 위
 //         + (옵션) 세션 종료(01:00 KST) 시 전량 청산
+//   제외: 주요 지표 발표 ±30분 및 매매 세션(16:00~01:00 KST) 밖에서는 진입 신호 없음
 //
 // 비용 (왕복 $4.00)
 //   수수료 $0.75/계약/편도 = 왕복 $1.50, 슬리피지 1틱/주문(MES 0.25p = $1.25) = 왕복 $2.50
 //
-// 사용법은 같은 폴더의 README.md 참고.
+// 알림 설정: TradingView 알림 생성 → 조건: 이 전략 → 메시지: {{strategy.order.alert_message}}
 // =============================================================================
 strategy("A · 20선 터치 추세추종 (KST 16-01)", overlay=true,
      initial_capital=10000,
@@ -27,6 +27,7 @@ strategy("A · 20선 터치 추세추종 (KST 16-01)", overlay=true,
      slippage=1)
 
 // ---- 입력 -------------------------------------------------------------------
+symLabel    = input.string("MES", "알림 종목명", group="알림")
 smaLen      = input.int(20, "20선 기간", minval=2, group="전략")
 exitOnClose = input.bool(true, "세션 종료 시 청산", group="전략",
      tooltip="01:00 KST 뒤 첫 봉에서 전량 청산합니다.")
@@ -38,6 +39,18 @@ startTime   = input.time(timestamp("01 Jan 2026 00:00 +0900"), "구간 시작 (K
 endTime     = input.time(timestamp("31 Dec 2027 23:59 +0900"), "구간 끝 (KST)", group="구간 분리",
      tooltip="뒤 절반만 보려면 이 값을 구간 중간으로 옮깁니다.")
 
+// ---- 주요 지표 ±30분 진입 제외 ----------------------------------------------
+evOn   = input.bool(true, "지표 발표 ±30분 진입 제외", group="지표(KST)")
+evWin  = input.int(30, "제외 폭 (분, 앞뒤)", minval=1, group="지표(KST)")
+ev1    = input.time(timestamp("10 Dec 2026 04:00 +0900"), "지표1 · FOMC (KST)", group="지표(KST)")
+ev2    = input.time(timestamp("10 Dec 2026 22:30 +0900"), "지표2 · CPI (KST)", group="지표(KST)")
+ev3    = input.time(timestamp("08 Jan 2027 22:30 +0900"), "지표3 · NFP (KST)", group="지표(KST)")
+
+nearEvent(int evTime) =>
+    not na(evTime) and math.abs(time - evTime) <= evWin * 60 * 1000
+
+eventBlock = evOn and (nearEvent(ev1) or nearEvent(ev2) or nearEvent(ev3))
+
 // ---- 계산 -------------------------------------------------------------------
 sma     = ta.sma(close, smaLen)
 rising  = sma > sma[1]
@@ -45,25 +58,40 @@ falling = sma < sma[1]
 
 inSess  = not na(time(timeframe.period, sessKst, "Asia/Seoul"))
 inRange = time >= startTime and time <= endTime
-allow   = inSess and inRange
+allow   = inSess and inRange and not eventBlock
 
 longCond  = allow and rising  and low  <= sma and close > sma    // 20선 터치 후 위 마감
 shortCond = allow and falling and high >= sma and close < sma    // 대칭
 
+// ---- 알림 문구 --------------------------------------------------------------
+pxStr   = str.tostring(close, format.mintick)
+smaStr  = str.tostring(sma, format.mintick)
+
+msgLongEntry  = symLabel + " 롱 진입 " + pxStr + " / 손절 " + smaStr + "(20선 이탈) / 익절 20선 이탈 청산"
+msgShortEntry = symLabel + " 숏 진입 " + pxStr + " / 손절 " + smaStr + "(20선 이탈) / 익절 20선 이탈 청산"
+msgLongExit   = symLabel + " 롱 청산 " + pxStr + " / 사유(20선 이탈)"
+msgShortExit  = symLabel + " 숏 청산 " + pxStr + " / 사유(20선 이탈)"
+msgLongSess   = symLabel + " 롱 청산 " + pxStr + " / 사유(세션 종료)"
+msgShortSess  = symLabel + " 숏 청산 " + pxStr + " / 사유(세션 종료)"
+
 // ---- 주문 -------------------------------------------------------------------
-if longCond
-    strategy.entry("L", strategy.long)
-if shortCond
-    strategy.entry("S", strategy.short)
+if longCond and strategy.position_size == 0
+    strategy.entry("L", strategy.long, alert_message=msgLongEntry)
+if shortCond and strategy.position_size == 0
+    strategy.entry("S", strategy.short, alert_message=msgShortEntry)
 
 if strategy.position_size > 0 and close < sma
-    strategy.close("L", comment="20선 이탈")
+    strategy.close("L", comment="20선 이탈", alert_message=msgLongExit)
 if strategy.position_size < 0 and close > sma
-    strategy.close("S", comment="20선 이탈")
+    strategy.close("S", comment="20선 이탈", alert_message=msgShortExit)
 
-if exitOnClose and strategy.position_size != 0 and not inSess
-    strategy.close_all(comment="세션 종료")
+if exitOnClose and not inSess
+    if strategy.position_size > 0
+        strategy.close("L", comment="세션 종료", alert_message=msgLongSess)
+    if strategy.position_size < 0
+        strategy.close("S", comment="세션 종료", alert_message=msgShortSess)
 
 // ---- 화면 -------------------------------------------------------------------
 plot(sma, "20선", color=color.new(#C6F24E, 0), linewidth=2)
-bgcolor(allow ? color.new(#3BE8A0, 93) : na, title="진입 세션")
+bgcolor(allow ? color.new(#3BE8A0, 93) : eventBlock ? color.new(#FF4FA3, 88) : na,
+     title="진입 가능(초록) / 지표 ±30분(분홍)")

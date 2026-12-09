@@ -1,10 +1,9 @@
 //@version=5
 // =============================================================================
-// B1안 · A + 1시간봉 20선 방향 일치 + 손절 1.5×ATR  (MES1! · 15분봉 · KST 16:00~01:00)
+// B1안 · A + 1시간봉 20선 방향 일치 + 손절 1.5×ATR + 실시간 알림 (MES1! · 15분봉 · KST 16:00~01:00)
 // -----------------------------------------------------------------------------
 // 목적
-//   A안의 진입 조건에 네 가지를 더한 안. TradingView 전략 테스터 성적 비교 전용이며
-//   알림(indicator·alertcondition)은 넣지 않는다.
+//   TradingView 전략 테스터 성적 비교 + 전략 알림(진입·청산 1개 알림 통합).
 //
 // A안에서 더한 것
 //   ① 1시간봉 20선 방향 일치 — 롱은 60분봉 20선 상승, 숏은 하락일 때만
@@ -14,6 +13,7 @@
 //   ④ 청산 = 20선 이탈 (익절 목표 없음, 추세를 따라간다)
 //
 // 비용 (왕복 $4.00): 수수료 $0.75/계약/편도 + 슬리피지 1틱/주문(MES 0.25p = $1.25)
+// 알림 설정: TradingView 알림 생성 → 조건: 이 전략 → 메시지: {{strategy.order.alert_message}}
 // =============================================================================
 strategy("B1 · 20선+1시간 방향 일치 · 1.5ATR 손절 (KST 16-01)", overlay=true,
      initial_capital=10000,
@@ -23,6 +23,7 @@ strategy("B1 · 20선+1시간 방향 일치 · 1.5ATR 손절 (KST 16-01)", overl
      slippage=1)
 
 // ---- 입력 -------------------------------------------------------------------
+symLabel    = input.string("MES", "알림 종목명", group="알림")
 smaLen      = input.int(20, "15분 20선 기간", minval=2, group="전략")
 htfLen      = input.int(20, "60분 20선 기간", minval=2, group="전략")
 atrLen      = input.int(14, "ATR 기간", minval=2, group="전략")
@@ -68,29 +69,48 @@ atr = ta.atr(atrLen)
 
 var float longStop  = na
 var float shortStop = na
-if longCond
+if longCond and strategy.position_size == 0
     longStop := close - stopMult * atr
-if shortCond
+if shortCond and strategy.position_size == 0
     shortStop := close + stopMult * atr
 
+// ---- 알림 문구 --------------------------------------------------------------
+pxStr      = str.tostring(close, format.mintick)
+lStopStr   = str.tostring(longStop, format.mintick)
+sStopStr   = str.tostring(shortStop, format.mintick)
+
+msgLongEntry  = symLabel + " 롱 진입 " + pxStr + " / 손절 " + lStopStr + " / 익절 20선 이탈 청산"
+msgShortEntry = symLabel + " 숏 진입 " + pxStr + " / 손절 " + sStopStr + " / 익절 20선 이탈 청산"
+msgLongStop   = symLabel + " 롱 청산 " + lStopStr + " / 사유(손절)"
+msgShortStop  = symLabel + " 숏 청산 " + sStopStr + " / 사유(손절)"
+msgLongSma    = symLabel + " 롱 청산 " + pxStr + " / 사유(20선 이탈)"
+msgShortSma   = symLabel + " 숏 청산 " + pxStr + " / 사유(20선 이탈)"
+msgLongSess   = symLabel + " 롱 청산 " + pxStr + " / 사유(세션 종료)"
+msgShortSess  = symLabel + " 숏 청산 " + pxStr + " / 사유(세션 종료)"
+
 // ---- 주문 -------------------------------------------------------------------
-if longCond
-    strategy.entry("L", strategy.long)
-if shortCond
-    strategy.entry("S", strategy.short)
+if longCond and strategy.position_size == 0
+    strategy.entry("L", strategy.long, alert_message=msgLongEntry)
+if shortCond and strategy.position_size == 0
+    strategy.entry("S", strategy.short, alert_message=msgShortEntry)
 
 if strategy.position_size > 0
-    strategy.exit("L-EXIT", from_entry="L", stop=longStop, comment="1.5ATR 손절")
+    strategy.exit("L-EXIT", from_entry="L", stop=longStop, comment="1.5ATR 손절",
+         alert_message=msgLongStop, alert_loss=msgLongStop)
 if strategy.position_size < 0
-    strategy.exit("S-EXIT", from_entry="S", stop=shortStop, comment="1.5ATR 손절")
+    strategy.exit("S-EXIT", from_entry="S", stop=shortStop, comment="1.5ATR 손절",
+         alert_message=msgShortStop, alert_loss=msgShortStop)
 
 if strategy.position_size > 0 and close < sma
-    strategy.close("L", comment="20선 이탈")
+    strategy.close("L", comment="20선 이탈", alert_message=msgLongSma)
 if strategy.position_size < 0 and close > sma
-    strategy.close("S", comment="20선 이탈")
+    strategy.close("S", comment="20선 이탈", alert_message=msgShortSma)
 
-if exitOnClose and strategy.position_size != 0 and not inSess
-    strategy.close_all(comment="세션 종료")
+if exitOnClose and not inSess
+    if strategy.position_size > 0
+        strategy.close("L", comment="세션 종료", alert_message=msgLongSess)
+    if strategy.position_size < 0
+        strategy.close("S", comment="세션 종료", alert_message=msgShortSess)
 
 // ---- 화면 -------------------------------------------------------------------
 plot(sma, "20선", color=color.new(#C6F24E, 0), linewidth=2)

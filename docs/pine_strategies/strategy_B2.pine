@@ -1,6 +1,6 @@
 //@version=5
 // =============================================================================
-// B2안 · B1 + OCO 익절 3.0×ATR  (MES1! · 15분봉 · KST 16:00~01:00)
+// B2안 · B1 + OCO 익절 3.0×ATR + 실시간 알림 (MES1! · 15분봉 · KST 16:00~01:00)
 // -----------------------------------------------------------------------------
 // B1과 진입 조건은 같고 청산만 바꾼 안.
 //   진입: A안(20선 터치 추세추종) + 1시간봉 20선 방향 일치 + 지표 발표 ±30분 제외
@@ -10,8 +10,8 @@
 //   ※ 진입가 기준: 진입 신호 봉의 종가를 기준으로 폭을 잡는다(strategy.exit가 그 값을
 //      고정으로 물고 간다). 실제 체결은 다음 봉 시가라 손익비가 조금 달라질 수 있다.
 //
-// 전략 테스터 성적 비교 전용 — 알림(indicator·alertcondition)은 넣지 않는다.
 // 비용 (왕복 $4.00): 수수료 $0.75/계약/편도 + 슬리피지 1틱/주문(MES 0.25p = $1.25)
+// 알림 설정: TradingView 알림 생성 → 조건: 이 전략 → 메시지: {{strategy.order.alert_message}}
 // =============================================================================
 strategy("B2 · B1 + OCO 1.5/3.0 ATR (KST 16-01)", overlay=true,
      initial_capital=10000,
@@ -21,6 +21,7 @@ strategy("B2 · B1 + OCO 1.5/3.0 ATR (KST 16-01)", overlay=true,
      slippage=1)
 
 // ---- 입력 -------------------------------------------------------------------
+symLabel    = input.string("MES", "알림 종목명", group="알림")
 smaLen      = input.int(20, "15분 20선 기간", minval=2, group="전략")
 htfLen      = input.int(20, "60분 20선 기간", minval=2, group="전략")
 atrLen      = input.int(14, "ATR 기간", minval=2, group="전략")
@@ -68,28 +69,49 @@ var float longStop   = na
 var float longTarget = na
 var float shortStop  = na
 var float shortTgt   = na
-if longCond
+if longCond and strategy.position_size == 0
     longStop   := close - stopMult * atr
     longTarget := close + targetMult * atr
-if shortCond
+if shortCond and strategy.position_size == 0
     shortStop := close + stopMult * atr
     shortTgt  := close - targetMult * atr
 
+// ---- 알림 문구 --------------------------------------------------------------
+pxStr      = str.tostring(close, format.mintick)
+lStopStr   = str.tostring(longStop, format.mintick)
+lTgtStr    = str.tostring(longTarget, format.mintick)
+sStopStr   = str.tostring(shortStop, format.mintick)
+sTgtStr    = str.tostring(shortTgt, format.mintick)
+
+msgLongEntry  = symLabel + " 롱 진입 " + pxStr + " / 손절 " + lStopStr + " / 익절 " + lTgtStr
+msgShortEntry = symLabel + " 숏 진입 " + pxStr + " / 손절 " + sStopStr + " / 익절 " + sTgtStr
+msgLongStop   = symLabel + " 롱 청산 " + lStopStr + " / 사유(손절)"
+msgLongProfit = symLabel + " 롱 청산 " + lTgtStr + " / 사유(익절)"
+msgShortStop  = symLabel + " 숏 청산 " + sStopStr + " / 사유(손절)"
+msgShortProf  = symLabel + " 숏 청산 " + sTgtStr + " / 사유(익절)"
+msgLongSess   = symLabel + " 롱 청산 " + pxStr + " / 사유(세션 종료)"
+msgShortSess  = symLabel + " 숏 청산 " + pxStr + " / 사유(세션 종료)"
+
 // ---- 주문 -------------------------------------------------------------------
-if longCond
-    strategy.entry("L", strategy.long)
-if shortCond
-    strategy.entry("S", strategy.short)
+if longCond and strategy.position_size == 0
+    strategy.entry("L", strategy.long, alert_message=msgLongEntry)
+if shortCond and strategy.position_size == 0
+    strategy.entry("S", strategy.short, alert_message=msgShortEntry)
 
 if strategy.position_size > 0
     strategy.exit("L-OCO", from_entry="L", stop=longStop, limit=longTarget,
-         comment="OCO 1.5/3.0 ATR")
+         comment="OCO 1.5/3.0 ATR",
+         alert_profit=msgLongProfit, alert_loss=msgLongStop)
 if strategy.position_size < 0
     strategy.exit("S-OCO", from_entry="S", stop=shortStop, limit=shortTgt,
-         comment="OCO 1.5/3.0 ATR")
+         comment="OCO 1.5/3.0 ATR",
+         alert_profit=msgShortProf, alert_loss=msgShortStop)
 
-if exitOnClose and strategy.position_size != 0 and not inSess
-    strategy.close_all(comment="세션 종료")
+if exitOnClose and not inSess
+    if strategy.position_size > 0
+        strategy.close("L", comment="세션 종료", alert_message=msgLongSess)
+    if strategy.position_size < 0
+        strategy.close("S", comment="세션 종료", alert_message=msgShortSess)
 
 // ---- 화면 -------------------------------------------------------------------
 plot(sma, "20선", color=color.new(#C6F24E, 0), linewidth=2)
