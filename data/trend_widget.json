@@ -1,5 +1,5 @@
 {
-  "updated_at": "12/09 22:00",
+  "updated_at": "12/09 23:00",
   "items": [
     {
       "name": "코스피",
@@ -11,9 +11,9 @@
       "daily": "중립",
       "daily_score": "2/4",
       "daily_strength": "중립",
-      "m15": "-",
-      "m15_score": "",
-      "m15_strength": "-"
+      "m15": "숏",
+      "m15_score": "1/4",
+      "m15_strength": "숏3"
     },
     {
       "name": "S&P500",
