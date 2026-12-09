@@ -1,0 +1,104 @@
+//@version=5
+// =============================================================================
+// RSI 30/70 반전 전략 · 실시간 알림 (MES1! · 15분봉)
+// -----------------------------------------------------------------------------
+//   진입: RSI(14)가 30을 아래에서 위로 돌파 → 롱 / 70을 위에서 아래로 돌파 → 숏
+//   청산: 반대 신호가 나오면 자동 청산·반대 진입(strategy.entry가 뒤집는다)
+//         + 손절 2.0×ATR(14) 기본 켜짐(끄면 반대 신호까지 보유 — 무제한 위험)
+//   필터: 세션·지표 발표 ±30분은 기본 '꺼짐'(하루 종일). 필요하면 켜서 쓴다.
+//
+// 비용 (왕복 $4.00): 수수료 $0.75/계약/편도 + 슬리피지 1틱/주문(MES 0.25p = $1.25)
+// 알림 설정: TradingView 알림 생성 → 조건: 이 전략 → 메시지: {{strategy.order.alert_message}}
+// =============================================================================
+strategy("RSI 30/70 반전 (MES · 15분)", overlay=true,
+     initial_capital=10000,
+     default_qty_type=strategy.fixed, default_qty_value=1,
+     pyramiding=0,
+     commission_type=strategy.commission.cash_per_contract, commission_value=0.75,
+     slippage=1)
+
+// ---- 입력 -------------------------------------------------------------------
+symLabel  = input.string("MES", "알림 종목명", group="알림")
+rsiLen    = input.int(14, "RSI 기간", minval=2, group="전략")
+oversold  = input.float(30, "과매도 (롱 진입)", minval=1, maxval=99, group="전략")
+overbought= input.float(70, "과매수 (숏 진입)", minval=1, maxval=99, group="전략")
+atrLen    = input.int(14, "ATR 기간", minval=2, group="전략")
+useStop   = input.bool(true, "ATR 손절 사용", group="전략")
+stopMult  = input.float(2.0, "손절 (×ATR)", minval=0.1, step=0.1, group="전략")
+
+useSess   = input.bool(false, "세션 필터 사용", group="필터")
+sessKst   = input.session("1600-0100", "진입 세션 (KST)", group="필터")
+exitOnClose = input.bool(false, "세션 종료 시 청산", group="필터")
+
+startTime = input.time(timestamp("01 Jan 2026 00:00 +0900"), "구간 시작 (KST)", group="구간 분리")
+endTime   = input.time(timestamp("31 Dec 2027 23:59 +0900"), "구간 끝 (KST)", group="구간 분리")
+
+// ---- 주요 지표 ±30분 진입 제외 (기본 꺼짐) -----------------------------------
+evOn   = input.bool(false, "지표 발표 ±30분 진입 제외", group="지표(KST)")
+evWin  = input.int(30, "제외 폭 (분, 앞뒤)", minval=1, group="지표(KST)")
+ev1    = input.time(timestamp("10 Dec 2026 04:00 +0900"), "지표1 · FOMC (KST)", group="지표(KST)")
+ev2    = input.time(timestamp("10 Dec 2026 22:30 +0900"), "지표2 · CPI (KST)", group="지표(KST)")
+ev3    = input.time(timestamp("08 Jan 2027 22:30 +0900"), "지표3 · NFP (KST)", group="지표(KST)")
+
+nearEvent(int evTime) =>
+    not na(evTime) and math.abs(time - evTime) <= evWin * 60 * 1000
+
+eventBlock = evOn and (nearEvent(ev1) or nearEvent(ev2) or nearEvent(ev3))
+
+// ---- 계산 -------------------------------------------------------------------
+rsi     = ta.rsi(close, rsiLen)
+inSess  = not useSess or not na(time(timeframe.period, sessKst, "Asia/Seoul"))
+inRange = time >= startTime and time <= endTime
+allow   = inSess and inRange and not eventBlock
+
+longCross  = ta.crossover(rsi, oversold)
+shortCross = ta.crossunder(rsi, overbought)
+
+longCond  = allow and longCross
+shortCond = allow and shortCross
+
+atr = ta.atr(atrLen)
+
+var float longStop  = na
+var float shortStop = na
+if longCond
+    longStop := close - stopMult * atr
+if shortCond
+    shortStop := close + stopMult * atr
+
+// ---- 알림 문구 --------------------------------------------------------------
+pxStr    = str.tostring(close, format.mintick)
+lStopStr = str.tostring(longStop, format.mintick)
+sStopStr = str.tostring(shortStop, format.mintick)
+
+msgLongEntry  = symLabel + " 롱 진입 " + pxStr + " / 손절 " + (useStop ? lStopStr : "없음") + " / 사유(RSI " + str.tostring(oversold) + " 상향)"
+msgShortEntry = symLabel + " 숏 진입 " + pxStr + " / 손절 " + (useStop ? sStopStr : "없음") + " / 사유(RSI " + str.tostring(overbought) + " 하향)"
+msgLongStop   = symLabel + " 롱 청산 " + lStopStr + " / 사유(손절)"
+msgShortStop  = symLabel + " 숏 청산 " + sStopStr + " / 사유(손절)"
+msgLongFlip   = symLabel + " 롱 청산 " + pxStr + " / 사유(반대 신호)"
+msgShortFlip  = symLabel + " 숏 청산 " + pxStr + " / 사유(반대 신호)"
+msgLongSess   = symLabel + " 롱 청산 " + pxStr + " / 사유(세션 종료)"
+msgShortSess  = symLabel + " 숏 청산 " + pxStr + " / 사유(세션 종료)"
+
+// ---- 주문 -------------------------------------------------------------------
+if longCond
+    strategy.entry("L", strategy.long, alert_message=msgLongEntry)
+if shortCond
+    strategy.entry("S", strategy.short, alert_message=msgShortEntry)
+
+if useStop and strategy.position_size > 0
+    strategy.exit("L-STOP", from_entry="L", stop=longStop, comment="ATR 손절", alert_loss=msgLongStop)
+if useStop and strategy.position_size < 0
+    strategy.exit("S-STOP", from_entry="S", stop=shortStop, comment="ATR 손절", alert_loss=msgShortStop)
+
+if useSess and exitOnClose and not inSess
+    if strategy.position_size > 0
+        strategy.close("L", comment="세션 종료", alert_message=msgLongSess)
+    if strategy.position_size < 0
+        strategy.close("S", comment="세션 종료", alert_message=msgShortSess)
+
+// ---- 화면 -------------------------------------------------------------------
+hline(overbought, "과매수", color=color.new(#FF4FA3, 60), linestyle=hline.style_dashed)
+hline(oversold, "과매도", color=color.new(#3BE8A0, 60), linestyle=hline.style_dashed)
+bgcolor(allow ? color.new(#3BE8A0, 95) : eventBlock ? color.new(#FF4FA3, 92) : na,
+     title="진입 가능(초록) / 지표 ±30분(분홍)")
