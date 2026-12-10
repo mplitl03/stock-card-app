@@ -1,5 +1,5 @@
 {
-  "updated_at": "12/10 21:02",
+  "updated_at": "12/10 22:00",
   "items": [
     {
       "name": "코스피",
@@ -53,9 +53,9 @@
       "daily": "중립",
       "daily_score": "2/4",
       "daily_strength": "중립",
-      "m15": "숏",
-      "m15_score": "1/4",
-      "m15_strength": "숏3"
+      "m15": "중립",
+      "m15_score": "2/4",
+      "m15_strength": "중립"
     },
     {
       "name": "코스닥",
