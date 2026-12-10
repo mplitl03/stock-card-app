@@ -1,19 +1,19 @@
 {
-  "updated_at": "12/10 09:00",
+  "updated_at": "12/10 10:02",
   "items": [
     {
       "name": "코스피",
-      "price": "5,260.88",
-      "chg": "-1.27%",
+      "price": "5,360.68",
+      "chg": "+1.90%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
-      "daily": "중립",
-      "daily_score": "2/4",
-      "daily_strength": "중립",
-      "m15": "숏",
-      "m15_score": "1/4",
-      "m15_strength": "숏3"
+      "daily": "롱",
+      "daily_score": "3/4",
+      "daily_strength": "롱3",
+      "m15": "롱",
+      "m15_score": "4/4",
+      "m15_strength": "롱4"
     },
     {
       "name": "S&P500",
@@ -40,8 +40,8 @@
       "daily_score": "2/4",
       "daily_strength": "중립",
       "m15": "롱",
-      "m15_score": "4/4",
-      "m15_strength": "롱4"
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "다우",
@@ -54,36 +54,36 @@
       "daily_score": "2/4",
       "daily_strength": "중립",
       "m15": "롱",
-      "m15_score": "4/4",
-      "m15_strength": "롱4"
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "코스닥",
-      "price": "724.63",
-      "chg": "-0.67%",
+      "price": "732.12",
+      "chg": "+1.03%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
       "daily": "롱",
       "daily_score": "3/4",
       "daily_strength": "롱3",
-      "m15": "숏",
-      "m15_score": "1/4",
-      "m15_strength": "숏3"
+      "m15": "롱",
+      "m15_score": "4/4",
+      "m15_strength": "롱4"
     },
     {
       "name": "코스피200",
-      "price": "808.73",
-      "chg": "-1.65%",
+      "price": "825.74",
+      "chg": "+2.10%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
-      "daily": "중립",
-      "daily_score": "2/4",
-      "daily_strength": "중립",
-      "m15": "숏",
-      "m15_score": "0/4",
-      "m15_strength": "숏4"
+      "daily": "롱",
+      "daily_score": "3/4",
+      "daily_strength": "롱3",
+      "m15": "롱",
+      "m15_score": "4/4",
+      "m15_strength": "롱4"
     }
   ]
 }
