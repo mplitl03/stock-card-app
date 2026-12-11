@@ -1,10 +1,10 @@
 {
-  "updated_at": "12/11 11:01",
+  "updated_at": "12/11 12:01",
   "items": [
     {
       "name": "코스피",
-      "price": "5,121.46",
-      "chg": "-4.29%",
+      "price": "5,104.76",
+      "chg": "-4.60%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
@@ -59,8 +59,8 @@
     },
     {
       "name": "코스닥",
-      "price": "712.92",
-      "chg": "-2.84%",
+      "price": "710.83",
+      "chg": "-3.13%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
@@ -73,8 +73,8 @@
     },
     {
       "name": "코스피200",
-      "price": "784.66",
-      "chg": "-4.76%",
+      "price": "782.00",
+      "chg": "-5.09%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
