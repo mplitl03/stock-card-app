@@ -1259,9 +1259,9 @@ def compute_pair_intraday_badges(interval: str = "15m",
             continue
         dev = (float(ratio[-1]) - float(ma[-1])) / float(ma[-1]) * 100.0
         rsi = float(rsi_s[-1])
-        if rsi <= 35.0 or dev <= -0.35:
+        if rsi <= 30.0:
             key, state = "low", "눌림"
-        elif rsi >= 65.0 or dev >= 0.35:
+        elif rsi >= 70.0:
             key, state = "high", "과열"
         else:
             key, state = "neutral", "중립"
