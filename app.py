@@ -2857,7 +2857,7 @@ def _render_quad_playbook_strip() -> None:
         cls = b.key if b.key in ("low", "high") else ""
         pair_cells.append(
             f'<div class="pair-c {cls}">'
-            f'<span class="pk">{b.label}<span class="s"> 15m</span></span>'
+            f'<span class="pk">{b.label}</span>'
             f'<span class="pv">{b.dev_pct:+.2f}% · {b.rsi:.1f}</span>'
             f'<span class="ps">{b.state}</span>'
             f'</div>'
