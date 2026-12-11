@@ -3416,6 +3416,24 @@ QUAD_CSS = """
 .q-verdict .tc-tf-pair { margin-top: .1rem; gap: .22rem; }
 .q-verdict .tc-tf-chip { font-size: .58rem; padding: .08rem .32rem; }
 [class*="st-key-quad_cell_"] .mm-hint { font-size: .6rem; margin: .04rem 0 0 0; }
+/* 4분할 왼쪽 차트 선택 + 봉 주기 — 좁은 칸에서도 줄바꿈 없이 한 줄(종목 2/3 · 봉 주기 1/3) 고정 */
+div.st-key-quad_live_row_top [data-testid="stHorizontalBlock"],
+div.st-key-quad_live_row_bottom [data-testid="stHorizontalBlock"] {
+  flex-direction: row !important; flex-wrap: nowrap !important;
+  align-items: center !important; gap: .32rem !important; width: 100% !important;
+}
+div.st-key-quad_live_row_top [data-testid="stColumn"],
+div.st-key-quad_live_row_bottom [data-testid="stColumn"] {
+  width: auto !important; min-width: 0 !important; max-width: none !important;
+}
+div.st-key-quad_live_row_top [data-testid="stColumn"]:first-child,
+div.st-key-quad_live_row_bottom [data-testid="stColumn"]:first-child {
+  flex: 2 1 0 !important;
+}
+div.st-key-quad_live_row_top [data-testid="stColumn"]:last-child,
+div.st-key-quad_live_row_bottom [data-testid="stColumn"]:last-child {
+  flex: 1 1 0 !important;
+}
 /* 폰 폭에서는 열이 세로로 쌓이므로 비율 상자를 감촌다(상단 막대가 한 줄 더 늘지 않게) */
 @media (max-width: 699px) {
   .st-key-quad_split_pick { display: none !important; }
@@ -3749,18 +3767,19 @@ def _quad_live_cell(side: str, default_label: str) -> None:
     # 4분할은 세로가 모자라 배지·버튼이 한 줄을 통째로 먹었다).
     # 차트 선택과 봉 주기는 한 줄에 나란히 — 줄을 하나 더 쓰면 그만큼 차트 높이가 줄어든다.
     # 범례는 4번 탭에서만 켜고, 4분할 차트는 legend=False(범례 숨김)로 그린다.
-    ch_col, tf_col = st.columns([3.0, 1.15], vertical_alignment="center", gap="small")
-    with ch_col:
-        choice = st.selectbox(
-            "실시간 차트", list(TV_CHARTS), index=list(TV_CHARTS).index(default_label),
-            key=state_key, label_visibility="collapsed",
-            help="트레이딩뷰 실시간 차트(20·60 이평선 + RSI 14)와 위 괴리율·RSI 배지입니다. "
-                 "위·아래 칸을 각각 다르게 고를 수 있습니다.")
-    with tf_col:
-        tf_label = st.selectbox(
-            "봉 주기", list(QUAD_LIVE_TF_OPTIONS), key=tf_key, label_visibility="collapsed",
-            help="이 칸의 봉 주기입니다. 위는 15분봉(큰 그림) · 아래는 3분봉(단기 타점)처럼 "
-                 "위·아래를 따로 고를 수 있어 같은 종목을 두 주기로 함께 봅니다.")
+    with st.container(key=f"quad_live_row_{side}"):
+        ch_col, tf_col = st.columns([2, 1], vertical_alignment="center", gap="small")
+        with ch_col:
+            choice = st.selectbox(
+                "실시간 차트", list(TV_CHARTS), index=list(TV_CHARTS).index(default_label),
+                key=state_key, label_visibility="collapsed",
+                help="트레이딩뷰 실시간 차트(20·60 이평선 + RSI 14)와 위 괴리율·RSI 배지입니다. "
+                     "위·아래 칸을 각각 다르게 고를 수 있습니다.")
+        with tf_col:
+            tf_label = st.selectbox(
+                "봉 주기", list(QUAD_LIVE_TF_OPTIONS), key=tf_key, label_visibility="collapsed",
+                help="이 칸의 봉 주기입니다. 위는 15분봉(큰 그림) · 아래는 3분봉(단기 타점)처럼 "
+                     "위·아래를 따로 고를 수 있어 같은 종목을 두 주기로 함께 봅니다.")
     _embed_live_chart(choice, cell=f"quad_{side}", compact=True, legend=False,
                       interval=QUAD_LIVE_TF_OPTIONS[tf_label])
 
