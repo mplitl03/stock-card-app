@@ -791,6 +791,13 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
 .mes-ev.today { color: #FFE0A0; border-color: #6B5424; background: rgba(255, 208, 79, .12); }
 .mes-ev.clear { color: #8FE9C2; border-color: #1F4A3A; background: rgba(59, 232, 160, .09); }
 .mes-ev .s { color: #93A49C; font-size: .7rem; font-weight: 600; }
+.quad-pb {
+  display: flex; align-items: center; gap: .35rem; flex-wrap: wrap;
+  padding: .32rem .6rem; margin: -.15rem 0 .42rem 0; border-radius: 10px;
+  font-size: .74rem; font-weight: 650; line-height: 1.35;
+  border: 1px solid var(--line); background: var(--panel); color: #BFD0C7;
+}
+.quad-pb b { color: #E4FBA6; font-variant-numeric: tabular-nums; }
 .mes-board {
   border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
   padding: .42rem .62rem .46rem .62rem; margin: .05rem 0 .55rem 0;
@@ -2702,13 +2709,13 @@ def _render_gap_badge(active: str, compact: bool = False) -> None:
         if fast is not None else ""
     )
     if compact:
-        # 4분할 칸: 고른 페어 배지 하나 + 짧은 기준 시각 + 15분봉 ATR 손절 폭 안내만(세로를 아낀다)
+        # 4분할 칸: 고른 페어 배지 하나 + 짧은 기준 시각 안내만(세로를 아끼고 ATR은 상단 통합 줄에 표시)
         mode = ("<span class=\"rt-live\">🟢 본장 실시간</span>" if data.is_realtime_spot
                 else "<span class=\"rt-delayed\">🟡 장외 선물</span>")
         md(
             f'<div class="q-live">{_gap_badges_html(data, active, only_active=True)}'
             f'<div class="q-live-note">{mode} · {BADGE_REFRESH_SECONDS // 60}분 자동 · '
-            f'일봉 {data.asof:%m-%d}{stop_txt}</div></div>')
+            f'일봉 {data.asof:%m-%d}</div></div>')
         return
     hint = ("차트에 맞는 페어를 맨 앞·밝게 표시" if active
             else "다우 단독 차트라 세 페어를 참고로만 표시")
@@ -2758,6 +2765,35 @@ def _render_event_badge() -> None:
     status = event_status()
     md(f'<div class="mes-ev {status.tone}">{status.line}'
        f'<span class="s">KST · 발표 전후 30분은 진입 금지</span></div>')
+
+
+@st.fragment(run_every=BADGE_REFRESH_SECONDS)
+def _render_quad_playbook_strip() -> None:
+    """4분할 상단 거시지표 줄 바로 아래 한 줄 요약 — 15m ATR 손절 폭·전일/야간 고저·일봉 ATR."""
+    book = _mes_playbook_safe()
+    if book is None or not getattr(book, "ok", False):
+        return
+    parts: list[str] = []
+    fast = getattr(book, "fast", None)
+    if fast is not None:
+        parts.append(
+            f'<span>🛡️ 15m ATR <b>{fast.atr:.1f}p</b> '
+            f'(손절 {fast.pts(1.0):.0f}~{fast.pts(1.5):.0f}p · '
+            f'${fast.dollars(1.0):.0f}~${fast.dollars(1.5):.0f})</span>'
+        )
+    prev = getattr(book, "prev", None)
+    if prev is not None:
+        parts.append(f'<span>전일 <b>{prev.low:,.0f}~{prev.high:,.0f}</b> (종 {prev.close:,.0f})</span>')
+    night = getattr(book, "night", None)
+    if night is not None:
+        tag = "야간(진행)" if night.live else "야간"
+        parts.append(f'<span>{tag} <b>{night.low:,.0f}~{night.high:,.0f}</b></span>')
+    daily = getattr(book, "daily", None)
+    if daily is not None:
+        parts.append(f'<span>일봉 ATR <b>{daily.atr:.0f}p</b></span>')
+    if not parts:
+        return
+    md(f'<div class="quad-pb">{" · ".join(parts)}</div>')
 
 
 def _mes_board_html(book) -> str:
@@ -3957,8 +3993,9 @@ def render_quad_view() -> None:
                      help="네 칸의 배지·시세·차트를 지금 값으로 다시 불러옵니다."):
             refresh_quad()
 
-    # 상단 — 지표 발표 전후 30분 '진입 금지' 배지 (한 줄, 시각만 보므로 시세 조회 없음)
+    # 상단 — 지표 발표 전후 30분 '진입 금지' 배지 + 그 바로 아래 MES 핵심 수치 한 줄(ATR 손절 폭·전일/야간 고저)
     _render_event_badge()
+    _render_quad_playbook_strip()
 
     # 두 열로 한 줄 — 왼쪽 열에 실시간 차트 두 칸, 오른쪽 열에 판정 카드·시장 지도.
     #   열 폭은 고른 비율(5:5·6:4·7:3)을 따른다. 오른쪽은 위(얇은 카드 한 줄)가 자연 높이,
