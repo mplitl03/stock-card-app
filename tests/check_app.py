@@ -3237,8 +3237,15 @@ def test_quad_mode_source_guard() -> None:
         '_quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)',
         "list(TV_CHARTS), index=list(TV_CHARTS).index(default_label)",
         "cell=f\"quad_{side}\"",
-        # 왼쪽 칸 제목 줄은 선택창 하나가 폭을 다 쓴다 — 노란 위·아래 배지도, 🏷️ 버튼도 없다
-        'choice = st.selectbox(\n        "실시간 차트"',
+        # 왼쪽 칸은 차트 선택 + 봉 주기 선택이 같은 한 줄(2026-12-11 사용자 요청)
+        'QUAD_LIVE_TF_TOP_KEY = "quad_live_top_tf"',
+        'QUAD_LIVE_TF_BOTTOM_KEY = "quad_live_bottom_tf"',
+        '"1분봉": "1", "3분봉": "3", "5분봉": "5",',
+        '"15분봉": "15", "1시간": "60", "일봉": "D"',
+        'QUAD_LIVE_TF_TOP_DEFAULT = "15분봉"',
+        'QUAD_LIVE_TF_BOTTOM_DEFAULT = "3분봉"',
+        'ch_col, tf_col = st.columns([3.0, 1.15], vertical_alignment="center", gap="small")',
+        'interval=QUAD_LIVE_TF_OPTIONS[tf_label]',
         "legend=False",
         # 화면 높이를 꽉 채우는 구조 — 두 열(왼쪽 차트 2, 오른쪽 판정+지도), 뷰포트 높이 미디어 쿼리
         "left_col, right_col = st.columns(QUAD_SPLIT_OPTIONS[split], gap=\"small\")",
@@ -3263,7 +3270,14 @@ def test_quad_mode_source_guard() -> None:
     # 4분할 칸의 🏷️ 범례 버튼도 2026-12-05에 없앴다 — 범례 버튼은 4번 탭에만 둔다
     quad_live = src[src.index("def _quad_live_cell"):src.index("QUAD_FITTER_HTML")]
     assert "quad_legend" not in quad_live, "4분할 칸에 🏷️ 범례 버튼(quad_legend)이 남아 있습니다"
-    assert "st.columns" not in quad_live, "4분할 칸 제목 줄이 아직 두 칸으로 갈라져 있습니다"
+    # 제목 줄은 2026-12-11부터 차트 선택 + 봉 주기 두 칸 — 배지·범례용 칸은 여전히 없고,
+    # 두 선택창은 같은 st.columns 한 줄에 나란힌다(줄이 늘면 그만큼 차트 높이가 줄어든다)
+    assert quad_live.count("st.selectbox(") == 2, \
+        "4분할 칸의 선택창이 차트·봉 주기 둘이 아닙니다"
+    assert "ch_col, tf_col = st.columns([3.0, 1.15]" in quad_live, \
+        "차트 선택과 봉 주기가 한 줄로 묶이지 않았습니다"
+    assert "key=tf_key" in quad_live and "key=state_key" in quad_live, \
+        "차트·봉 주기 선택이 각자 session_state 키를 쓰지 않습니다"
     assert "legend=False" in quad_live, "4분할 차트가 범례를 끄고 그려지지 않습니다"
     assert 'CHART_LEGEND_BTN_KEY' in src and 'key=CHART_LEGEND_BTN_KEY' in src, \
         "4번 탭의 🏷️ 범례 버튼까지 사라졌습니다"
@@ -3325,6 +3339,37 @@ def test_quad_mode_source_guard() -> None:
     assert "_add_price_panel(fig, 1, x, ind, start, view, detail)" in tc
     assert tc.count("def _add_price_panel") == 1, "가격 칸 코드가 둘로 갈렸습니다"
     assert tc.count("go.Candlestick(") == 1, "캔들 코드가 둘로 갈렸습니다"
+
+
+def test_tradingview_interval_unit() -> None:
+    """봉 주기 인자 — 기본은 15분(4번 탭 그대로), 넘기면 그 코드가 위젯 설정에 실린다."""
+    import json as _json
+
+    src = (ROOT / "app.py").read_text()
+    widget = src.split("def tradingview_chart_html(", 1)[1].split("\ndef ", 1)[0]
+    assert 'interval: str = "15"' in widget, \
+        "tradingview_chart_html에 interval 인자(기본 15)가 없습니다"
+    assert '"interval": interval' in widget, "interval 인자가 위젯 설정에 실리지 않습니다"
+
+    ns: dict[str, object] = {"json": _json, "TV_EMBED_SRC": "embed-widget-advanced-chart.js"}
+    exec("def tradingview_chart_html(" + widget, ns)   # noqa: S102 — 함수 하나만 실행한다
+    make_html = ns["tradingview_chart_html"]
+
+    spec = {"symbol": "CAPITALCOM:US500", "label": "SPX500", "compare": ""}
+    # 4번 탭(compact=False)은 인자를 안 넘긴다 — 예전처럼 15분봉
+    assert '"interval": "15"' in make_html(spec), "기본 봉 주기가 15분봉이 아닙니다"
+    for code in ("1", "3", "5", "15", "60", "D"):
+        html = make_html(spec, 0, False, "cell", True, code)
+        assert f'"interval": "{code}"' in html, f"봉 주기 {code}이(가) 위젯에 안 실렸습니다"
+    # 4분할 아래 칸처럼 compact에서도 넘긴 코드 그대로(칸 구분표도 살아 있다)
+    bottom = make_html(spec, 0, False, "quad_bottom", True, "3")
+    assert '"interval": "3"' in bottom and 'data-cell="quad_bottom"' in bottom, bottom[:200]
+
+    # 4번 탭·4분할 호출부 — 4번 탭은 기본값 그대로(_render_live_chart), 4분할은 칸마다 넘긴다
+    live = src.split("def _embed_live_chart(", 1)[1].split("\ndef ", 1)[0]
+    assert "interval: str = \"15\"" in live, "_embed_live_chart가 봉 주기를 받지 않습니다"
+    assert "interval=interval" in live, "봉 주기가 위젯 함수로 넘어가지 않습니다"
+    assert "    _embed_live_chart(choice)\n" in src, "4번 탭이 기본값으로 그리지 않습니다"
 
 
 def test_quad_auto_refresh_source_guard() -> None:
@@ -3413,6 +3458,14 @@ def test_quad_view_renders() -> None:
             "4대 지수 카드인데 종목 선택이 남아 있습니다"
         assert (at.selectbox(key="quad_map_market").value, at.selectbox(key="quad_map_metric").value) == \
             ("미국", "today")
+        # 봉 주기: 위 15분봉 · 아래 3분봉이 기본이고 두 칸이 따로 고른다(2026-12-11)
+        assert (at.selectbox(key="quad_live_top_tf").value,
+                at.selectbox(key="quad_live_bottom_tf").value) == ("15분봉", "3분봉")
+        assert list(at.selectbox(key="quad_live_top_tf").options) == [
+            "1분봉", "3분봉", "5분봉", "15분봉", "1시간", "일봉"]
+        docs0 = [e.proto.srcdoc or "" for e in _chart_iframes(at)]
+        assert sum('"interval": "15"' in d for d in docs0) == 1, docs0
+        assert sum('"interval": "3"' in d for d in docs0) == 1, docs0
 
         # 오른쪽 위는 판정 카드만(차트 없음) — 차트는 아래 지도 히트맵 하나
         heights = sorted(json.loads(c.proto.spec)["layout"]["height"] for c in at.get("plotly_chart"))
@@ -3449,6 +3502,20 @@ def test_quad_view_renders() -> None:
         at.selectbox(key="quad_live_bottom").set_value("S&P500 ↔ 나스닥100 (ES/NQ)").run()
         _no_exception(at)
         assert len(_chart_iframes(at)) == 2, "같은 심볼 두 칸이 그려지지 않았습니다"
+
+        # 봉 주기를 바꾸면 그 칸만 바뀐다 — 같은 종목의 큰 그림(15분)과 단기(3분)를 동시에
+        at.selectbox(key="quad_live_bottom_tf").set_value("5분봉").run()
+        _no_exception(at)
+        assert at.selectbox(key="quad_live_bottom_tf").value == "5분봉"
+        assert at.selectbox(key="quad_live_top_tf").value == "15분봉", "위 칸의 봉 주기까지 바뀌었습니다"
+        docs = [e.proto.srcdoc or "" for e in _chart_iframes(at)]
+        assert sum('"interval": "5"' in d for d in docs) == 1, docs
+        assert sum('"interval": "15"' in d for d in docs) == 1, docs
+        # 새로 그려져도 고른 봉 주기가 남는다(자동 갱신·위젯 재로드 때 풀리지 않게)
+        at.run()
+        _no_exception(at)
+        assert (at.selectbox(key="quad_live_top_tf").value,
+                at.selectbox(key="quad_live_bottom_tf").value) == ("15분봉", "5분봉")
 
         # 주기를 바꾸면 4대 지수 카드가 그 주기로 다시 판정된다
         at.selectbox(key="quad_trend_tf").set_value("주봉").run()
@@ -3577,6 +3644,7 @@ def main() -> int:
     check("📱 위젯 JSON 15분봉 판정(m15)·fallback·배지 3개", test_widget_json_m15_unit)
     check("📱 위젯 스크립트 실행(행·칸 폭·틴트 캡슐)", test_widget_script_runs)
     check("🧩 4분할 소스 가드(탭 재사용·칸 선택·query 게이트)", test_quad_mode_source_guard)
+    check("🕯️ 봉 주기 인자(기본 15분 · 3분봉 등이 위젯에 실림)", test_tradingview_interval_unit)
     check("⏱️ 4분할 자동 갱신(판정 1분 · 지도 5분 · 위젯 바깥)", test_quad_auto_refresh_source_guard)
     check("🧩 4분할 화면 렌더(?view=quad · 네 칸 · 선택 전환)", test_quad_view_renders)
     check("🏢 6부서 회의 탭(발굴·더 보기·직접 검색)", test_dept_meeting_tab)

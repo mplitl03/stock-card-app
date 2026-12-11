@@ -189,12 +189,21 @@ CHART_LEGEND_HELP = ("차트 왼쪽 위에 지표 이름과 지금 값(MA 20 · 
 # --------------------------------------------------------------------------
 # 🧩 4분할(태블릿 가로) 모드 — 주소 끝에 ?view=quad 로 연다
 # --------------------------------------------------------------------------
-# 왼쪽 두 칸은 실시간 차트(트레이딩뷰 15분봉 + 괴리율·RSI 배지)를 그때그때 고른다.
+# 왼쪽 두 칸은 실시간 차트(트레이딩뷰 + 괴리율·RSI 배지)를 그때그때 고르고, 봉 주기도 칸마다
+# 따로 고른다(2026-12-11 — 같은 종목을 위 15분봉·아래 3분봉으로 같이 보도록).
 QUAD_VIEW_VALUE = "quad"
 QUAD_LIVE_TOP_KEY = "quad_live_top"      # 왼쪽 위 실시간 차트 선택 키
 QUAD_LIVE_BOTTOM_KEY = "quad_live_bottom"  # 왼쪽 아래 실시간 차트 선택 키
 QUAD_LIVE_TOP_DEFAULT = "S&P500 ↔ 나스닥100 (ES/NQ)"   # 왼쪽 위 기본
 QUAD_LIVE_BOTTOM_DEFAULT = "S&P500 단독"               # 왼쪽 아래 기본
+# 봉 주기 — 위·아래 칸이 각각 따로 고른다(2026-12-11 사용자 요청: "위 차트는 15분봉,
+# 밑에 차트는 3분봉"). 표시 레이블을 짧게 둬 좁은 칸에서도 잘리지 않게 한다.
+QUAD_LIVE_TF_TOP_KEY = "quad_live_top_tf"          # 왼쪽 위 봉 주기 선택 키
+QUAD_LIVE_TF_BOTTOM_KEY = "quad_live_bottom_tf"    # 왼쪽 아래 봉 주기 선택 키
+QUAD_LIVE_TF_OPTIONS: dict[str, str] = {"1분봉": "1", "3분봉": "3", "5분봉": "5",
+                                        "15분봉": "15", "1시간": "60", "일봉": "D"}
+QUAD_LIVE_TF_TOP_DEFAULT = "15분봉"                 # 위 칸 — 큰 그림
+QUAD_LIVE_TF_BOTTOM_DEFAULT = "3분봉"               # 아래 칸 — 단기 타점
 # 트레이딩뷰 15분봉은 아래 RSI 패널까지 들어가므로 210px 아래로는 줄이지 않는다
 QUAD_LIVE_HEIGHT = 225
 # 좌우 열 폭 비율 — 왼쪽(실시간 차트 두 칸) : 오른쪽(판정 카드·시장 지도). 2026-12-05 요청
@@ -2522,7 +2531,7 @@ def _usd(value: float, digits: int = 0) -> str:
 
 
 def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_legend: bool = False,
-                           cell: str = "", compact: bool = False) -> str:
+                           cell: str = "", compact: bool = False, interval: str = "15") -> str:
     """TradingView Advanced Chart 위젯 HTML(다크 테마·한국어·서울 시간·20/60 이평선+RSI(시그널선)).
 
     `reload_count`는 제목 오른쪽 🔄를 누를 때마다 +1 된다. 값이 HTML에 실려 문서가
@@ -2533,11 +2542,14 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_leg
     `compact`는 4분할 칸용 — 좁은 높이에서 캔들과 RSI가 같이 보이도록 위 툴바·아래
     기간 막대를 접는다(차트 자체·지표·색은 그대로). 왼쪽 그리기 도구는 compact와
     무관하게 항상 접는다(`hide_side_toolbar: True`).
+    `interval`은 봉 주기 코드("1"·"3"·"5"·"15"·"60"·"D") — 기본 15분봉이라 4번 탭은
+    그대로이고, 4분할 칸은 위·아래를 따로 넘겨 같은 종목을 15분봉·3분봉으로 같이 본다
+    (2026-12-11 사용자 요청).
     """
     options: dict[str, object] = {
         "autosize": True,
         "symbol": spec["symbol"],
-        "interval": "15",                 # 데이 트레이딩 기본 15분 · 위젯 상단에서 1분·5분·일봉으로 변경
+        "interval": interval,            # 봉 주기 — 기본 15분(데이 트레이딩). 4분할 칸은 칸마다 따로 넘긴다
         "timezone": "Asia/Seoul",
         "theme": "dark",
         "style": "1",                    # 1 = 캔들
@@ -3692,13 +3704,14 @@ def _quad_trend_cards_html(rows: list, tf: str) -> str:
 
 
 def _embed_live_chart(choice: str, *, cell: str = "", compact: bool = False,
-                      legend: bool | None = None) -> None:
+                      legend: bool | None = None, interval: str = "15") -> None:
     """괴리율·RSI 배지 + 트레이딩뷰 실시간 차트 — 4번 탭과 4분할 칸이 함께 쓴다.
 
     배지(`_render_gap_badge`)만 fragment로 1분마다 스스로 갱신하고, iframe은 그
     바깥에서 한 번만 그린다 — fragment 안에 iframe을 넣으면 1분마다 차트가
     깜빡이며 처음 상태로 되돌아간다(2026-12-05 사용자 지적).
     `cell`은 한 화면에 같은 위젯이 둘일 때의 구분표(quad_top/quad_bottom).
+    `interval`은 봉 주기 코드 — 4번 탭은 기본 15분봉 그대로, 4분할 칸은 칸마다 다르게 넘긴다.
     """
     shown_legend = chart_legend_on() if legend is None else legend
     if compact:
@@ -3710,29 +3723,46 @@ def _embed_live_chart(choice: str, *, cell: str = "", compact: bool = False,
         _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
     _embed_html(
         tradingview_chart_html(TV_CHARTS[choice], chart_reload_count(), shown_legend,
-                               cell=cell, compact=compact),
+                               cell=cell, compact=compact, interval=interval),
         QUAD_LIVE_HEIGHT if compact else TV_HEIGHT)
 
 
 def _quad_live_cell(side: str, default_label: str) -> None:
-    """4분할 왼쪽 칸 — 제목 줄의 selectbox로 실시간 차트(TV_CHARTS 9가지)를 고른다.
+    """4분할 왼쪽 칸 — 실시간 차트(TV_CHARTS 9가지)와 봉 주기를 같은 한 줄에서 고른다.
 
     배지·차트는 4번 탭과 같은 함수(_embed_live_chart)를 쓴다. 선택은
-    session_state(quad_live_top/quad_live_bottom)에 남아 새로 그려져도 유지된다.
+    session_state(quad_live_top/quad_live_bottom · quad_live_top_tf/quad_live_bottom_tf)에
+    남아 새로 그려져도 유지된다. 봉 주기를 칸마다 따로 두어 같은 종목을 위는 15분봉
+    (큰 그림), 아래는 3분봉(단기 타점)으로 같이 볼 수 있다(2026-12-11 사용자 요청).
     """
     state_key = QUAD_LIVE_TOP_KEY if side == "top" else QUAD_LIVE_BOTTOM_KEY
     if state_key in st.session_state and st.session_state[state_key] not in TV_CHARTS:
         del st.session_state[state_key]
 
+    tf_key = QUAD_LIVE_TF_TOP_KEY if side == "top" else QUAD_LIVE_TF_BOTTOM_KEY
+    tf_default = QUAD_LIVE_TF_TOP_DEFAULT if side == "top" else QUAD_LIVE_TF_BOTTOM_DEFAULT
+    if st.session_state.get(tf_key) not in QUAD_LIVE_TF_OPTIONS:
+        # 옛 세션이나 빈 값이면 기본(위 15분봉·아래 3분봉)으로 되돌린다
+        st.session_state[tf_key] = tf_default
+
     # 칸 앞의 노란 위·아래 배지와 오른쪽 🏷️ 범례 버튼은 없앴다(2026-12-05 사용자 요청 —
-    # 4분할은 세로가 모자라 배지·버튼이 한 줄을 통째로 먹었다). 선택창 하나가 폭을 다 쓴다.
+    # 4분할은 세로가 모자라 배지·버튼이 한 줄을 통째로 먹었다).
+    # 차트 선택과 봉 주기는 한 줄에 나란히 — 줄을 하나 더 쓰면 그만큼 차트 높이가 줄어든다.
     # 범례는 4번 탭에서만 켜고, 4분할 차트는 legend=False(범례 숨김)로 그린다.
-    choice = st.selectbox(
-        "실시간 차트", list(TV_CHARTS), index=list(TV_CHARTS).index(default_label),
-        key=state_key, label_visibility="collapsed",
-        help="트레이딩뷰 실시간 15분봉 차트(20·60 이평선 + RSI 14)와 위 괴리율·RSI 배지입니다. "
-             "위·아래 칸을 각각 다르게 고를 수 있습니다.")
-    _embed_live_chart(choice, cell=f"quad_{side}", compact=True, legend=False)
+    ch_col, tf_col = st.columns([3.0, 1.15], vertical_alignment="center", gap="small")
+    with ch_col:
+        choice = st.selectbox(
+            "실시간 차트", list(TV_CHARTS), index=list(TV_CHARTS).index(default_label),
+            key=state_key, label_visibility="collapsed",
+            help="트레이딩뷰 실시간 차트(20·60 이평선 + RSI 14)와 위 괴리율·RSI 배지입니다. "
+                 "위·아래 칸을 각각 다르게 고를 수 있습니다.")
+    with tf_col:
+        tf_label = st.selectbox(
+            "봉 주기", list(QUAD_LIVE_TF_OPTIONS), key=tf_key, label_visibility="collapsed",
+            help="이 칸의 봉 주기입니다. 위는 15분봉(큰 그림) · 아래는 3분봉(단기 타점)처럼 "
+                 "위·아래를 따로 고를 수 있어 같은 종목을 두 주기로 함께 봅니다.")
+    _embed_live_chart(choice, cell=f"quad_{side}", compact=True, legend=False,
+                      interval=QUAD_LIVE_TF_OPTIONS[tf_label])
 
 
 QUAD_FITTER_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;background:transparent;}</style></head>
