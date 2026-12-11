@@ -1225,6 +1225,55 @@ def _report(snap: PairSnapshot) -> str:
     return "\n".join(lines)
 
 
+def compute_pair_intraday_badges(interval: str = "15m",
+                                 range_str: str = "5d",
+                                 max_age: Optional[float] = 55) -> Dict[str, PairBadge]:
+    """4분할 상단 바용 — 세 페어(ES/NQ·NQ/YM·ES/YM)의 15분봉 20선 괴리율·RSI14.
+
+    15분봉 기준이라 장중 단기 과열(RSI 65+)·눌림(RSI 35-)이 바로 잡힌다.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    syms = {"ES": "ES=F", "NQ": "NQ=F", "YM": "YM=F"}
+    series: Dict[str, Dict[datetime, float]] = {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futs = {k: pool.submit(fetch_yahoo_intraday, sym, interval, range_str, max_age)
+                for k, sym in syms.items()}
+        for k, fut in futs.items():
+            try:
+                rows = fut.result()
+                series[k] = {r.date: r.close for r in rows}
+            except Exception:  # noqa: BLE001
+                series[k] = {}
+
+    out: Dict[str, PairBadge] = {}
+    for base, quote in (("ES", "NQ"), ("NQ", "YM"), ("ES", "YM")):
+        bm, qm = series.get(base, {}), series.get(quote, {})
+        common = sorted(set(bm) & set(qm))
+        if len(common) < MA_WINDOW + 2:
+            continue
+        ratio = np.array([bm[t] / qm[t] for t in common], dtype=float)
+        ma = _sma(ratio, MA_WINDOW)
+        rsi_s = _rsi_wilder(ratio, RSI_PERIOD)
+        if not (np.isfinite(ma[-1]) and np.isfinite(rsi_s[-1]) and ma[-1] > 0):
+            continue
+        dev = (float(ratio[-1]) - float(ma[-1])) / float(ma[-1]) * 100.0
+        rsi = float(rsi_s[-1])
+        if rsi <= 35.0 or dev <= -0.35:
+            key, state = "low", "눌림"
+        elif rsi >= 65.0 or dev >= 0.35:
+            key, state = "high", "과열"
+        else:
+            key, state = "neutral", "중립"
+        lbl = f"{base}/{quote}"
+        out[lbl] = PairBadge(
+            base=base, quote=quote, label=lbl,
+            dev_pct=dev, rsi=rsi, key=key, state=state,
+            asof=common[-1].date(), points=len(common),
+        )
+    return out
+
+
 if __name__ == "__main__":  # 간단 수동 점검
     import sys
     from pathlib import Path

@@ -64,6 +64,7 @@ from futures_pair import (
     SPREAD_NOTE,
     compute_mes_playbook,
     compute_pair_badges,
+    compute_pair_intraday_badges,
     compute_pair_snapshot,
     event_status,
 )
@@ -1147,6 +1148,12 @@ def load_pair_badges():
     실제로 새 시세로 다시 계산한다(동시에 여러 세션이 불러도 조회는 한 번만 나간다).
     """
     return compute_pair_badges(max_age=PAIR_BADGE_CACHE_SECONDS)
+
+
+@st.cache_data(ttl=BADGE_CACHE_SECONDS, show_spinner=False)
+def load_pair_intraday_badges():
+    """4분할 상단 바용 — 세 페어의 15분봉 20선 괴리율·RSI14(55초 캐시)."""
+    return compute_pair_intraday_badges(max_age=PAIR_BADGE_CACHE_SECONDS)
 
 
 @st.cache_data(ttl=SD_CACHE_SECONDS, max_entries=80, show_spinner=False)
@@ -2839,8 +2846,7 @@ def _render_quad_playbook_strip() -> None:
 
     rows = [f'<div class="ln">{" · ".join(ln)}</div>' for ln in (line1, line2) if ln]
     try:
-        pb = load_pair_badges()
-        badges = getattr(pb, "badges", {}) if pb else {}
+        badges = load_pair_intraday_badges() or {}
     except Exception:  # noqa: BLE001
         badges = {}
     pair_cells: list[str] = []
@@ -2851,7 +2857,7 @@ def _render_quad_playbook_strip() -> None:
         cls = b.key if b.key in ("low", "high") else ""
         pair_cells.append(
             f'<div class="pair-c {cls}">'
-            f'<span class="pk">{b.label}</span>'
+            f'<span class="pk">{b.label}<span class="s"> 15m</span></span>'
             f'<span class="pv">{b.dev_pct:+.2f}% · {b.rsi:.1f}</span>'
             f'<span class="ps">{b.state}</span>'
             f'</div>'
