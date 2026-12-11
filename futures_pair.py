@@ -1237,7 +1237,7 @@ def compute_pair_intraday_badges(interval: str = "15m",
     syms = {"ES": "ES=F", "NQ": "NQ=F", "YM": "YM=F"}
     series: Dict[str, Dict[datetime, float]] = {}
     with ThreadPoolExecutor(max_workers=3) as pool:
-        futs = {k: pool.submit(fetch_yahoo_intraday, sym, interval, range_str, max_age)
+        futs = {k: pool.submit(fetch_yahoo_intraday, sym, interval, range_str)
                 for k, sym in syms.items()}
         for k, fut in futs.items():
             try:
