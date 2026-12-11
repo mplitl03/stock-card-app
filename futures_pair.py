@@ -993,6 +993,8 @@ class MesPlaybook:
     last_close: Optional[float] = None  # 최근 15분봉 종가 (10분 지연 참고)
     long_rr: Optional[float] = None     # 롱 손익비 (가까운 저항 ÷ 15m ATR)
     short_rr: Optional[float] = None    # 숏 손익비 (가까운 지지 ÷ 15m ATR)
+    long_target: Optional[float] = None  # 롱 목표 저항가
+    short_target: Optional[float] = None # 숏 목표 지지가
 
 
 def atr_wilder(bars: Sequence[Bar], period: int = ATR_PERIOD) -> Optional[float]:
@@ -1159,20 +1161,24 @@ def compute_mes_playbook(now: Optional[datetime] = None,
     ok = bool(prev or night or daily_atr or fast_atr)
     long_rr: Optional[float] = None
     short_rr: Optional[float] = None
+    long_target: Optional[float] = None
+    short_target: Optional[float] = None
     if last_close is not None and fast_atr and fast_atr > 0:
         res_candidates = sorted(
             x for x in (prev.high if prev else None, night.high if night else None)
             if x is not None and x > last_close + 1.0
         )
         if res_candidates:
-            long_rr = (res_candidates[0] - last_close) / fast_atr
+            long_target = res_candidates[0]
+            long_rr = (long_target - last_close) / fast_atr
         sup_candidates = sorted(
             (x for x in (vwap_val, prev.low if prev else None, night.low if night else None)
              if x is not None and x < last_close - 1.0),
             reverse=True,
         )
         if sup_candidates:
-            short_rr = (last_close - sup_candidates[0]) / fast_atr
+            short_target = sup_candidates[0]
+            short_rr = (last_close - short_target) / fast_atr
 
     return MesPlaybook(
         asof=moment, ok=ok, note="; ".join(notes),
@@ -1184,6 +1190,8 @@ def compute_mes_playbook(now: Optional[datetime] = None,
         last_close=last_close,
         long_rr=long_rr,
         short_rr=short_rr,
+        long_target=long_target,
+        short_target=short_target,
     )
 
 

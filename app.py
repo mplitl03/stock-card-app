@@ -2811,14 +2811,18 @@ def _render_quad_playbook_strip() -> None:
         line1.append(f'<span>VWAP <b>{vwap_val:,.1f}</b> ({vwap_diff:+.1f}p {pos})</span>')
     long_rr = getattr(book, "long_rr", None)
     short_rr = getattr(book, "short_rr", None)
+    long_tgt = getattr(book, "long_target", None)
+    short_tgt = getattr(book, "short_target", None)
     if long_rr is not None or short_rr is not None:
         rr_bits: list[str] = []
         if long_rr is not None:
             cls = "rr-ok" if long_rr >= 2.0 else "rr-no"
-            rr_bits.append(f'롱 <span class="{cls}">{long_rr:.1f}:1</span>')
+            t_txt = f'<span class="s">({long_tgt:,.0f})</span>' if long_tgt is not None else ""
+            rr_bits.append(f'롱 <span class="{cls}">{long_rr:.1f}:1</span>{t_txt}')
         if short_rr is not None:
             cls = "rr-ok" if short_rr >= 2.0 else "rr-no"
-            rr_bits.append(f'숏 <span class="{cls}">{short_rr:.1f}:1</span>')
+            t_txt = f'<span class="s">({short_tgt:,.0f})</span>' if short_tgt is not None else ""
+            rr_bits.append(f'숏 <span class="{cls}">{short_rr:.1f}:1</span>{t_txt}')
         line1.append(f'<span>손익비<span class="s">(10분지연)</span> {" / ".join(rr_bits)}</span>')
 
     line2: list[str] = []
