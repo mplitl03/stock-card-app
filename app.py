@@ -2694,14 +2694,22 @@ def _render_gap_badge(active: str, compact: bool = False) -> None:
             '<div class="fp-gap-note">⚠️ 20일선 괴리율·RSI를 지금 불러오지 못했습니다. '
             '실시간 차트는 그대로 보실 수 있고, <b>다음 자동 갱신</b>이나 <b>🔄 새로고침</b>에 다시 시도합니다.</div>')
         return
+    book = _mes_playbook_safe()
+    fast = getattr(book, "fast", None) if book is not None and getattr(book, "ok", False) else None
+    stop_txt = (
+        f' · 🛡️ 15m ATR <b>{fast.atr:.1f}p</b> '
+        f'(손절 {fast.pts(1.0):.0f}~{fast.pts(1.5):.0f}p / '
+        f'${fast.dollars(1.0):.0f}~${fast.dollars(1.5):.0f})'
+        if fast is not None else ""
+    )
     if compact:
-        # 4분할 칸: 고른 페어 배지 하나 + 짧은 기준 시각 안내만(세로를 아낀다)
+        # 4분할 칸: 고른 페어 배지 하나 + 짧은 기준 시각 + 15분봉 ATR 손절 폭 안내만(세로를 아낀다)
         mode = ("<span class=\"rt-live\">🟢 본장 실시간</span>" if data.is_realtime_spot
                 else "<span class=\"rt-delayed\">🟡 장외 선물</span>")
         md(
             f'<div class="q-live">{_gap_badges_html(data, active, only_active=True)}'
             f'<div class="q-live-note">{mode} · {BADGE_REFRESH_SECONDS // 60}분 자동 · '
-            f'일봉 {data.asof:%m-%d}</div></div>')
+            f'일봉 {data.asof:%m-%d}{stop_txt}</div></div>')
         return
     hint = ("차트에 맞는 페어를 맨 앞·밝게 표시" if active
             else "다우 단독 차트라 세 페어를 참고로만 표시")
@@ -2716,7 +2724,7 @@ def _render_gap_badge(active: str, compact: bool = False) -> None:
         _gap_badges_html(data, active)
         + f'<div class="fp-gap-note">{mode_note} · {BADGE_REFRESH_SECONDS // 60}분마다 자동 갱신 · '
         f'일봉 {data.asof:%m-%d} {asof_word} 기준 · '
-        f'20일선 대비 괴리와 Wilder RSI(14) · {hint}</div>')
+        f'20일선 대비 괴리와 Wilder RSI(14) · {hint}{stop_txt}</div>')
 
 
 MES_BOARD_RETRY_SECONDS = 90   # 작전판 조회가 실패한 뒤 다시 시도하기까지
