@@ -2571,7 +2571,6 @@ def tradingview_chart_html(spec: dict[str, str], reload_count: int = 0, show_leg
         "studies": [
             {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # 20이평선(단기 추세·눌림 기준)
             {"id": "MASimple@tv-basicstudies", "inputs": {"length": 60}},   # 60이평선(중기 추세·역배열 저항)
-            {"id": "STD;VWAP"},                                               # VWAP(당일 거래량 가중 평균가)
             {"id": "STD;RSI"},                                                # RSI 14 + 노란 시그널선(RSI 14 SMA, 기본값)
         ],
         "support_host": "https://www.tradingview.com",
