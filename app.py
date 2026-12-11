@@ -802,6 +802,25 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
 .quad-pb .rr-ok { color: #8FE9C2; font-weight: 800; }
 .quad-pb .rr-no { color: #FF9BBF; font-weight: 750; }
 .quad-pb .s { color: #74857D; font-size: .63rem; font-weight: 600; }
+.quad-pb .pairs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem;
+  margin-top: .08rem; padding-top: .18rem; border-top: 1px solid rgba(255,255,255,.06);
+}
+.quad-pb .pair-c {
+  display: flex; align-items: center; justify-content: space-between; gap: .18rem;
+  padding: .12rem .34rem; border-radius: 6px; font-size: .63rem;
+  background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06);
+  white-space: nowrap; overflow: hidden;
+}
+.quad-pb .pair-c.low { border-color: rgba(255, 118, 173, .45); background: rgba(255, 118, 173, .08); }
+.quad-pb .pair-c.high { border-color: rgba(59, 232, 160, .45); background: rgba(59, 232, 160, .08); }
+.quad-pb .pair-c .pk { color: #D3E2DA; font-weight: 750; }
+.quad-pb .pair-c .pv { font-variant-numeric: tabular-nums; font-weight: 700; color: #C2D1C9; }
+.quad-pb .pair-c.low .pv { color: #FF9BBF; }
+.quad-pb .pair-c.high .pv { color: #8FE9C2; }
+.quad-pb .pair-c .ps { font-size: .58rem; font-weight: 750; color: #93A49C; }
+.quad-pb .pair-c.low .ps { color: #FF9BBF; }
+.quad-pb .pair-c.high .ps { color: #8FE9C2; }
 .mes-board {
   border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
   padding: .42rem .62rem .46rem .62rem; margin: .05rem 0 .55rem 0;
@@ -2815,6 +2834,26 @@ def _render_quad_playbook_strip() -> None:
         line2.append(f'<span>일봉 ATR <b>{daily.atr:.0f}p</b></span>')
 
     rows = [f'<div class="ln">{" · ".join(ln)}</div>' for ln in (line1, line2) if ln]
+    try:
+        pb = load_pair_badges()
+        badges = getattr(pb, "badges", {}) if pb else {}
+    except Exception:  # noqa: BLE001
+        badges = {}
+    pair_cells: list[str] = []
+    for lbl in ("ES/NQ", "NQ/YM", "ES/YM"):
+        b = badges.get(lbl)
+        if b is None:
+            continue
+        cls = b.key if b.key in ("low", "high") else ""
+        pair_cells.append(
+            f'<div class="pair-c {cls}">'
+            f'<span class="pk">{b.label}</span>'
+            f'<span class="pv">{b.dev_pct:+.2f}% · {b.rsi:.1f}</span>'
+            f'<span class="ps">{b.state}</span>'
+            f'</div>'
+        )
+    if pair_cells:
+        rows.append(f'<div class="pairs">{"".join(pair_cells)}</div>')
     if not rows:
         return
     md(f'<div class="quad-pb">{"".join(rows)}</div>')
