@@ -988,6 +988,8 @@ class MesPlaybook:
     night: Optional[NightRange] = None
     daily: Optional[OcoPlan] = None     # 일봉 ATR(14)
     fast: Optional[OcoPlan] = None      # 15분봉 ATR(14)
+    vwap: Optional[float] = None        # 당일 세션(18:00 ET~) ES=F VWAP
+    vwap_diff: Optional[float] = None   # 최근 15분봉 종가 - VWAP (포인트)
 
 
 def atr_wilder(bars: Sequence[Bar], period: int = ATR_PERIOD) -> Optional[float]:
@@ -1074,6 +1076,34 @@ def night_range(bars: Sequence[Bar], now: Optional[datetime] = None) -> Optional
     )
 
 
+def session_vwap(bars: Sequence[Bar], now: Optional[datetime] = None) -> tuple[Optional[float], Optional[float]]:
+    """현재 CME 세션(직전 18:00 ET 이후)의 15분봉 기준 ES=F VWAP과 현재가 차이를 계산한다."""
+    moment = _kst_moment(now)
+    now_et = moment.astimezone(ET)
+    session_start = now_et.replace(hour=18, minute=0, second=0, microsecond=0)
+    if now_et < session_start:
+        session_start -= timedelta(days=1)
+    while session_start.weekday() == 5:  # 토요일 18:00 ET는 휴장
+        session_start -= timedelta(days=1)
+    tpv = 0.0
+    vol = 0.0
+    last_close: Optional[float] = None
+    for bar in bars:
+        stamp = bar.date
+        if not isinstance(stamp, datetime):
+            continue
+        ts = (stamp.replace(tzinfo=KST) if stamp.tzinfo is None else stamp.astimezone(timezone.utc))
+        if ts.astimezone(ET) >= session_start and bar.volume and bar.volume > 0 and bar.close > 0:
+            tp = (bar.high + bar.low + bar.close) / 3.0
+            tpv += tp * bar.volume
+            vol += bar.volume
+            last_close = bar.close
+    if vol <= 0 or last_close is None:
+        return None, None
+    vwap_val = tpv / vol
+    return vwap_val, last_close - vwap_val
+
+
 def compute_mes_playbook(now: Optional[datetime] = None,
                          daily_bars: Optional[Sequence[Bar]] = None,
                          intraday_bars: Optional[Sequence[Bar]] = None
@@ -1105,6 +1135,7 @@ def compute_mes_playbook(now: Optional[datetime] = None,
 
     prev = previous_session(daily, moment) if daily else None
     night = night_range(intraday, moment) if intraday else None
+    vwap_val, vwap_diff = session_vwap(intraday, moment) if intraday else (None, None)
     if prev is None and daily:
         notes.append("전일 일봉 없음")
     if night is None and intraday:
@@ -1123,6 +1154,8 @@ def compute_mes_playbook(now: Optional[datetime] = None,
         prev=prev, night=night,
         daily=OcoPlan("일봉 ATR14", daily_atr) if daily_atr else None,
         fast=OcoPlan("15분 ATR14", fast_atr) if fast_atr else None,
+        vwap=vwap_val,
+        vwap_diff=vwap_diff,
     )
 
 

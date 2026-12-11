@@ -2781,6 +2781,11 @@ def _render_quad_playbook_strip() -> None:
             f'(손절 {fast.pts(1.0):.0f}~{fast.pts(1.5):.0f}p · '
             f'${fast.dollars(1.0):.0f}~${fast.dollars(1.5):.0f})</span>'
         )
+    vwap_val = getattr(book, "vwap", None)
+    vwap_diff = getattr(book, "vwap_diff", None)
+    if vwap_val is not None and vwap_diff is not None:
+        pos = "위" if vwap_diff >= 0 else "아래"
+        parts.append(f'<span>VWAP <b>{vwap_val:,.1f}</b> ({vwap_diff:+.1f}p {pos})</span>')
     prev = getattr(book, "prev", None)
     if prev is not None:
         parts.append(f'<span>전일 <b>{prev.low:,.0f}~{prev.high:,.0f}</b> (종 {prev.close:,.0f})</span>')
