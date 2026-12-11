@@ -792,12 +792,16 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
 .mes-ev.clear { color: #8FE9C2; border-color: #1F4A3A; background: rgba(59, 232, 160, .09); }
 .mes-ev .s { color: #93A49C; font-size: .7rem; font-weight: 600; }
 .quad-pb {
-  display: flex; align-items: center; gap: .35rem; flex-wrap: wrap;
-  padding: .32rem .6rem; margin: -.15rem 0 .42rem 0; border-radius: 10px;
-  font-size: .74rem; font-weight: 650; line-height: 1.35;
+  display: flex; flex-direction: column; gap: .14rem;
+  padding: .28rem .58rem; margin: -.15rem 0 .42rem 0; border-radius: 10px;
+  font-size: .68rem; font-weight: 650; line-height: 1.32;
   border: 1px solid var(--line); background: var(--panel); color: #BFD0C7;
 }
+.quad-pb .ln { display: flex; align-items: center; gap: .32rem; flex-wrap: wrap; }
 .quad-pb b { color: #E4FBA6; font-variant-numeric: tabular-nums; }
+.quad-pb .rr-ok { color: #8FE9C2; font-weight: 800; }
+.quad-pb .rr-no { color: #FF9BBF; font-weight: 750; }
+.quad-pb .s { color: #74857D; font-size: .63rem; font-weight: 600; }
 .mes-board {
   border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
   padding: .42rem .62rem .46rem .62rem; margin: .05rem 0 .55rem 0;
@@ -2769,14 +2773,14 @@ def _render_event_badge() -> None:
 
 @st.fragment(run_every=BADGE_REFRESH_SECONDS)
 def _render_quad_playbook_strip() -> None:
-    """4분할 상단 거시지표 줄 바로 아래 한 줄 요약 — 15m ATR 손절 폭·전일/야간 고저·일봉 ATR."""
+    """4분할 상단 거시지표 줄 바로 아래 2줄 요약 — ATR·VWAP·손익비(10분지연) / 전일·야간 고저."""
     book = _mes_playbook_safe()
     if book is None or not getattr(book, "ok", False):
         return
-    parts: list[str] = []
+    line1: list[str] = []
     fast = getattr(book, "fast", None)
     if fast is not None:
-        parts.append(
+        line1.append(
             f'<span>🛡️ 15m ATR <b>{fast.atr:.1f}p</b> '
             f'(손절 {fast.pts(1.0):.0f}~{fast.pts(1.5):.0f}p · '
             f'${fast.dollars(1.0):.0f}~${fast.dollars(1.5):.0f})</span>'
@@ -2785,20 +2789,35 @@ def _render_quad_playbook_strip() -> None:
     vwap_diff = getattr(book, "vwap_diff", None)
     if vwap_val is not None and vwap_diff is not None:
         pos = "위" if vwap_diff >= 0 else "아래"
-        parts.append(f'<span>VWAP <b>{vwap_val:,.1f}</b> ({vwap_diff:+.1f}p {pos})</span>')
+        line1.append(f'<span>VWAP <b>{vwap_val:,.1f}</b> ({vwap_diff:+.1f}p {pos})</span>')
+    long_rr = getattr(book, "long_rr", None)
+    short_rr = getattr(book, "short_rr", None)
+    if long_rr is not None or short_rr is not None:
+        rr_bits: list[str] = []
+        if long_rr is not None:
+            cls = "rr-ok" if long_rr >= 2.0 else "rr-no"
+            rr_bits.append(f'롱 <span class="{cls}">{long_rr:.1f}:1</span>')
+        if short_rr is not None:
+            cls = "rr-ok" if short_rr >= 2.0 else "rr-no"
+            rr_bits.append(f'숏 <span class="{cls}">{short_rr:.1f}:1</span>')
+        line1.append(f'<span>손익비<span class="s">(10분지연)</span> {" / ".join(rr_bits)}</span>')
+
+    line2: list[str] = []
     prev = getattr(book, "prev", None)
     if prev is not None:
-        parts.append(f'<span>전일 <b>{prev.low:,.0f}~{prev.high:,.0f}</b> (종 {prev.close:,.0f})</span>')
+        line2.append(f'<span>전일 <b>{prev.low:,.0f}~{prev.high:,.0f}</b> (종 {prev.close:,.0f})</span>')
     night = getattr(book, "night", None)
     if night is not None:
         tag = "야간(진행)" if night.live else "야간"
-        parts.append(f'<span>{tag} <b>{night.low:,.0f}~{night.high:,.0f}</b></span>')
+        line2.append(f'<span>{tag} <b>{night.low:,.0f}~{night.high:,.0f}</b></span>')
     daily = getattr(book, "daily", None)
     if daily is not None:
-        parts.append(f'<span>일봉 ATR <b>{daily.atr:.0f}p</b></span>')
-    if not parts:
+        line2.append(f'<span>일봉 ATR <b>{daily.atr:.0f}p</b></span>')
+
+    rows = [f'<div class="ln">{" · ".join(ln)}</div>' for ln in (line1, line2) if ln]
+    if not rows:
         return
-    md(f'<div class="quad-pb">{" · ".join(parts)}</div>')
+    md(f'<div class="quad-pb">{"".join(rows)}</div>')
 
 
 def _mes_board_html(book) -> str:

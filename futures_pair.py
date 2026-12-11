@@ -990,6 +990,9 @@ class MesPlaybook:
     fast: Optional[OcoPlan] = None      # 15분봉 ATR(14)
     vwap: Optional[float] = None        # 당일 세션(18:00 ET~) ES=F VWAP
     vwap_diff: Optional[float] = None   # 최근 15분봉 종가 - VWAP (포인트)
+    last_close: Optional[float] = None  # 최근 15분봉 종가 (10분 지연 참고)
+    long_rr: Optional[float] = None     # 롱 손익비 (가까운 저항 ÷ 15m ATR)
+    short_rr: Optional[float] = None    # 숏 손익비 (가까운 지지 ÷ 15m ATR)
 
 
 def atr_wilder(bars: Sequence[Bar], period: int = ATR_PERIOD) -> Optional[float]:
@@ -1136,6 +1139,11 @@ def compute_mes_playbook(now: Optional[datetime] = None,
     prev = previous_session(daily, moment) if daily else None
     night = night_range(intraday, moment) if intraday else None
     vwap_val, vwap_diff = session_vwap(intraday, moment) if intraday else (None, None)
+    last_close: Optional[float] = None
+    for b in reversed(intraday or ()):
+        if b.close > 0:
+            last_close = b.close
+            break
     if prev is None and daily:
         notes.append("전일 일봉 없음")
     if night is None and intraday:
@@ -1149,6 +1157,23 @@ def compute_mes_playbook(now: Optional[datetime] = None,
         notes.append("15분 ATR 계산 불가(봉 부족)")
 
     ok = bool(prev or night or daily_atr or fast_atr)
+    long_rr: Optional[float] = None
+    short_rr: Optional[float] = None
+    if last_close is not None and fast_atr and fast_atr > 0:
+        res_candidates = sorted(
+            x for x in (prev.high if prev else None, night.high if night else None)
+            if x is not None and x > last_close + 1.0
+        )
+        if res_candidates:
+            long_rr = (res_candidates[0] - last_close) / fast_atr
+        sup_candidates = sorted(
+            (x for x in (vwap_val, prev.low if prev else None, night.low if night else None)
+             if x is not None and x < last_close - 1.0),
+            reverse=True,
+        )
+        if sup_candidates:
+            short_rr = (last_close - sup_candidates[0]) / fast_atr
+
     return MesPlaybook(
         asof=moment, ok=ok, note="; ".join(notes),
         prev=prev, night=night,
@@ -1156,6 +1181,9 @@ def compute_mes_playbook(now: Optional[datetime] = None,
         fast=OcoPlan("15분 ATR14", fast_atr) if fast_atr else None,
         vwap=vwap_val,
         vwap_diff=vwap_diff,
+        last_close=last_close,
+        long_rr=long_rr,
+        short_rr=short_rr,
     )
 
 
