@@ -4077,6 +4077,7 @@ def render_quad_view() -> None:
     # 상단 — 지표 발표 전후 30분 '진입 금지' 배지 + 그 바로 아래 MES 핵심 수치 한 줄(ATR 손절 폭·전일/야간 고저)
     _render_event_badge()
     _render_quad_playbook_strip()
+    _render_quad_contract_calc()
 
     # 두 열로 한 줄 — 왼쪽 열에 실시간 차트 두 칸, 오른쪽 열에 판정 카드·시장 지도.
     #   열 폭은 고른 비율(5:5·6:4·7:3)을 따른다. 오른쪽은 위(얇은 카드 한 줄)가 자연 높이,
@@ -4090,7 +4091,6 @@ def render_quad_view() -> None:
             _quad_live_cell("top", QUAD_LIVE_TOP_DEFAULT)
         with st.container(key="quad_cell_bottom"):
             _quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)
-        _render_quad_contract_calc()
     with right_col:
         with st.container(key="quad_cell_trend"):
             # 제목과 주기 선택을 한 줄에(위젯은 fragment 바깥 — 자동 갱신에 초기화되지 않는다).
