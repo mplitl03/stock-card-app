@@ -2843,6 +2843,9 @@ def _render_quad_playbook_strip() -> None:
     daily = getattr(book, "daily", None)
     if daily is not None:
         line2.append(f'<span>일봉 ATR <b>{daily.atr:.0f}p</b></span>')
+    if fast is not None and fast.dollars(1.0) > 0:
+        rec_qty = max(1, int(200.0 // fast.dollars(1.0)))
+        line2.append(f'<span>권장 <b>{rec_qty}계약</b><span class="s">($200한도)</span></span>')
 
     rows = [f'<div class="ln">{" · ".join(ln)}</div>' for ln in (line1, line2) if ln]
     try:
