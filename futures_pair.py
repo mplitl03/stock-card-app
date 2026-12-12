@@ -1246,6 +1246,8 @@ def compute_pair_intraday_badges(interval: str = "15m",
             except Exception:  # noqa: BLE001
                 series[k] = {}
 
+    # 15분봉은 일봉(±1%)과 달리 60일 상위 5% 괴리율 기준을 페어별로 적용
+    intraday_dev_th = {"ES/NQ": 0.45, "NQ/YM": 0.75, "ES/YM": 0.35}
     out: Dict[str, PairBadge] = {}
     for base, quote in (("ES", "NQ"), ("NQ", "YM"), ("ES", "YM")):
         bm, qm = series.get(base, {}), series.get(quote, {})
@@ -1259,13 +1261,14 @@ def compute_pair_intraday_badges(interval: str = "15m",
             continue
         dev = (float(ratio[-1]) - float(ma[-1])) / float(ma[-1]) * 100.0
         rsi = float(rsi_s[-1])
-        if rsi <= 30.0:
+        lbl = f"{base}/{quote}"
+        th = intraday_dev_th.get(lbl, 0.45)
+        if rsi <= 30.0 or (dev <= -th and rsi <= 35.0):
             key, state = "low", "눌림"
-        elif rsi >= 70.0:
+        elif rsi >= 70.0 or (dev >= th and rsi >= 65.0):
             key, state = "high", "과열"
         else:
             key, state = "neutral", "중립"
-        lbl = f"{base}/{quote}"
         out[lbl] = PairBadge(
             base=base, quote=quote, label=lbl,
             dev_pct=dev, rsi=rsi, key=key, state=state,
