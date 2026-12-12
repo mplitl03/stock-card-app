@@ -4148,31 +4148,38 @@ def _render_quad_contract_calc() -> None:
     .atr-btn{{background:rgba(143,233,194,.12);border:1px solid rgba(143,233,194,.3);color:#C8F5DF;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px;cursor:pointer;white-space:nowrap}}
     .atr-btn:active{{background:rgba(59,232,160,.28)}}
     .inputs{{display:grid;grid-template-columns:1.18fr 1.18fr .84fr .8fr;gap:4px}}
-    .fld{{display:flex;align-items:center;gap:3px;background:rgba(7,14,11,.9);border:1px solid rgba(143,233,194,.24);border-radius:6px;padding:4px 5px;min-width:0}}
-    .fld label{{font-size:10px;color:#9BB0A5;font-weight:600;white-space:nowrap;flex-shrink:0}}
-    .fld input{{width:100%;min-width:0;background:transparent;border:none;color:#E4FBA6;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;outline:none}}
+    .fld{{display:flex;align-items:center;gap:3px;background:rgba(7,14,11,.92);border:1px solid rgba(143,233,194,.22);border-radius:6px;padding:5px 6px;min-width:0}}
+    .fld label{{font-size:10px;color:#8EA398;font-weight:600;white-space:nowrap;flex-shrink:0}}
+    .fld input{{width:100%;min-width:0;background:transparent;border:none;color:#E4FBA6;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;outline:none}}
+    .fld input::placeholder{{color:rgba(228,251,166,.28);font-weight:500}}
     .fld:focus-within{{border-color:#3BE8A0}}
     .badge{{background:rgba(59,232,160,.16);border:1px solid rgba(59,232,160,.45);color:#3BE8A0;font-weight:800;font-size:12px;padding:3px 9px;border-radius:7px;font-variant-numeric:tabular-nums;white-space:nowrap}}
     .badge.zero{{background:rgba(255,107,127,.14);border-color:rgba(255,107,127,.45);color:#FF9BBF}}
-    .meta{{font-size:11px;color:#C2D1C9;font-variant-numeric:tabular-nums;line-height:1.35}}
+    .bot{{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:nowrap}}
+    .btns{{display:flex;align-items:center;gap:4px;flex-shrink:0}}
+    .atr-btn{{background:rgba(143,233,194,.12);border:1px solid rgba(143,233,194,.3);color:#C8F5DF;font-size:10px;font-weight:700;padding:3px 7px;border-radius:5px;cursor:pointer;white-space:nowrap}}
+    .atr-btn:active{{background:rgba(59,232,160,.28)}}
+    .meta{{font-size:10.5px;color:#B7C8BF;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}}
     .meta b{{color:#E4FBA6}}
     </style></head><body>
     <div class="box">
       <div class="top">
-        <div class="t-left">
-          <div class="title">🧮 MES 계산기</div>
-          <button type="button" class="atr-btn" id="btn-1x">1×ATR (±{atr15:.1f}p)</button>
-          <button type="button" class="atr-btn" id="btn-15x">1.5×ATR (±{atr15*1.5:.1f}p)</button>
-        </div>
-        <div id="res-badge" class="badge">ATR 연동 대기</div>
+        <div class="title">🧮 MES 계산기</div>
+        <div id="res-badge" class="badge">계산 대기</div>
       </div>
       <div class="inputs">
-        <div class="fld"><label for="entry">진입</label><input id="entry" type="number" step="0.25" value="{cur_val}" placeholder="7078"></div>
-        <div class="fld"><label for="stop">손절</label><input id="stop" type="number" step="0.25" placeholder="7092"></div>
+        <div class="fld"><label for="entry">진입</label><input id="entry" type="number" step="0.25" value="{cur_val}" placeholder="7070"></div>
+        <div class="fld"><label for="stop">손절</label><input id="stop" type="number" step="0.25" placeholder="7084"></div>
         <div class="fld"><label for="fx">환율</label><input id="fx" type="number" step="10" value="1450"></div>
         <div class="fld"><label for="lim">한도</label><input id="lim" type="number" step="1" value="35"></div>
       </div>
-      <div id="res-meta" class="meta"></div>
+      <div class="bot">
+        <div class="btns">
+          <button type="button" class="atr-btn" id="btn-1x">1× ±{atr15:.0f}p</button>
+          <button type="button" class="atr-btn" id="btn-15x">1.5× ±{atr15*1.5:.0f}p</button>
+        </div>
+        <div id="res-meta" class="meta"></div>
+      </div>
     </div>
     <script>
     (function(){{
@@ -4194,27 +4201,27 @@ def _render_quad_contract_calc() -> None:
       function calc(){{
         const ev=parseFloat(e.value), sv=parseFloat(s.value), fxv=parseFloat(fx.value)||1450, lv=(parseFloat(lim.value)||35)*10000;
         try{{ localStorage.setItem('q_mes_fx', String(fxv)); localStorage.setItem('q_mes_lim', String(parseFloat(lim.value)||35)); }}catch(_){{}}
-        const p1=(lv/fxv)/5, p2=p1/2, p3=p1/3;
+        const p1=Math.floor((lv/fxv)/5), p2=Math.floor(p1/2), p3=Math.floor(p1/3);
         const q1x=Math.floor(lv/(ATR*5*fxv)), q15x=Math.floor(lv/(ATR*1.5*5*fxv));
-        const guide=`1계약 ±${{p1.toFixed(1)}}p · 2계약 ±${{p2.toFixed(1)}}p · 3계약 ±${{p3.toFixed(1)}}p`;
+        const guide=`1계약±${{p1}} · 2계약±${{p2}} · 3계약±${{p3}}p`;
         if(!(ev>0 && sv>0) || ev===sv){{
-          b.className='badge'; b.textContent=`1×ATR ${{q1x}}계약 · 1.5× ${{q15x}}계약`;
-          m.innerHTML=`15m ATR <b>${{ATR.toFixed(1)}}p</b> 연동 · 허용: <b>${{guide}}</b>`; return;
+          b.className='badge'; b.textContent=`1× ${{q1x}}계약 · 1.5× ${{q15x}}계약`;
+          m.innerHTML=guide; return;
         }}
         const diff=Math.abs(ev-sv), usd1=diff*5, krw1=usd1*fxv;
         const maxC=Math.floor(lv/krw1);
         if(maxC<1){{
-          b.className='badge zero'; b.textContent='0계약 (손절폭 초과)';
+          b.className='badge zero'; b.textContent='0계약 (한도 초과)';
         }}else{{
-          b.className='badge'; b.textContent=`최대 ${{maxC}}계약 권장`;
+          b.className='badge'; b.textContent=`최대 ${{maxC}}계약 · 손절 ±${{diff.toFixed(1)}}p`;
         }}
-        m.innerHTML=`손절 <b>${{diff.toFixed(2)}}p</b> ($${{usd1.toFixed(0)}}/${{(krw1/10000).toFixed(1)}}만) · ${{guide}}`;
+        m.innerHTML=`1계약 <b>$${{usd1.toFixed(0)}}</b>(${{(krw1/10000).toFixed(1)}}만) · ${{guide}}`;
       }}
       [e,s,fx,lim].forEach(el=>el.addEventListener('input',calc));
       calc();
     }})();
     </script></body></html>"""
-    components.html(html, height=116)
+    components.html(html, height=118)
 
 
 # --------------------------------------------------------------------------
