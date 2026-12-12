@@ -4090,6 +4090,7 @@ def render_quad_view() -> None:
             _quad_live_cell("top", QUAD_LIVE_TOP_DEFAULT)
         with st.container(key="quad_cell_bottom"):
             _quad_live_cell("bottom", QUAD_LIVE_BOTTOM_DEFAULT)
+        _render_quad_contract_calc()
     with right_col:
         with st.container(key="quad_cell_trend"):
             # 제목과 주기 선택을 한 줄에(위젯은 fragment 바깥 — 자동 갱신에 초기화되지 않는다).
@@ -4127,41 +4128,40 @@ def render_quad_view() -> None:
 
     # 히트맵(플롯리)은 Streamlit이 높이를 그림에 박아 두므로, 칸 높이가 바뀐 뒤 한 번
     # resize를 보내 다시 맞춘다 — 이 iframe은 높이 0으로 자리를 차지하지 않는다.
-    _render_quad_contract_calc()
     _quad_frame_fitter()
 
 
 def _render_quad_contract_calc() -> None:
-    """4분할 차트 하단 — MES 계약 수·허용 손절폭 즉시 계산기 (0ms 클라이언트 계산)."""
+    """4분할 왼쪽 차트 바로 아래 — MES 계약 수·허용 손절폭 즉시 계산기 (0ms 클라이언트 계산)."""
     html = """<!doctype html><html><head><meta charset="utf-8"><style>
     *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Pretendard",sans-serif}
     body{background:transparent;color:#E4EDE8;font-size:12px}
-    .box{background:rgba(15,28,22,.88);border:1px solid rgba(59,232,160,.28);border-radius:10px;padding:8px 12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px}
+    .box{background:rgba(15,28,22,.88);border:1px solid rgba(59,232,160,.28);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+    .top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
     .title{font-weight:800;font-size:12px;color:#8FE9C2;white-space:nowrap}
-    .inputs{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
-    .fld{display:flex;align-items:center;gap:4px}
+    .inputs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+    @media(max-width:440px){.inputs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    .fld{display:flex;align-items:center;justify-content:space-between;gap:4px;background:rgba(7,14,11,.9);border:1px solid rgba(143,233,194,.24);border-radius:6px;padding:3px 6px}
     .fld label{font-size:11px;color:#9BB0A5;font-weight:600;white-space:nowrap}
-    .fld input{width:74px;background:rgba(7,14,11,.9);border:1px solid rgba(143,233,194,.28);border-radius:6px;padding:4px 6px;color:#E4FBA6;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;outline:none}
-    .fld input.sm{width:56px}
-    .fld input:focus{border-color:#3BE8A0}
-    .out{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-left:auto}
-    .badge{background:rgba(59,232,160,.16);border:1px solid rgba(59,232,160,.45);color:#3BE8A0;font-weight:800;font-size:13px;padding:4px 10px;border-radius:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .fld input{width:100%;min-width:0;background:transparent;border:none;color:#E4FBA6;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;outline:none}
+    .fld:focus-within{border-color:#3BE8A0}
+    .badge{background:rgba(59,232,160,.16);border:1px solid rgba(59,232,160,.45);color:#3BE8A0;font-weight:800;font-size:12px;padding:3px 9px;border-radius:7px;font-variant-numeric:tabular-nums;white-space:nowrap}
     .badge.zero{background:rgba(255,107,127,.14);border-color:rgba(255,107,127,.45);color:#FF9BBF}
     .meta{font-size:11px;color:#C2D1C9;font-variant-numeric:tabular-nums;line-height:1.35}
     .meta b{color:#E4FBA6}
     </style></head><body>
     <div class="box">
-      <div class="title">🧮 MES 계약수 계산기</div>
+      <div class="top">
+        <div class="title">🧮 MES 계약수 계산기</div>
+        <div id="res-badge" class="badge">진입·손절 입력</div>
+      </div>
       <div class="inputs">
         <div class="fld"><label for="entry">진입</label><input id="entry" type="number" step="0.25" placeholder="7038.25"></div>
         <div class="fld"><label for="stop">손절</label><input id="stop" type="number" step="0.25" placeholder="7051.25"></div>
-        <div class="fld"><label for="fx">환율</label><input id="fx" class="sm" type="number" step="10" value="1450"></div>
-        <div class="fld"><label for="lim">한도(만)</label><input id="lim" class="sm" type="number" step="1" value="35"></div>
+        <div class="fld"><label for="fx">환율</label><input id="fx" type="number" step="10" value="1450"></div>
+        <div class="fld"><label for="lim">한도(만)</label><input id="lim" type="number" step="1" value="35"></div>
       </div>
-      <div class="out">
-        <div id="res-badge" class="badge">진입·손절 입력</div>
-        <div id="res-meta" class="meta">MES $5/pt · 1회 한도 내 최대 계약수</div>
-      </div>
+      <div id="res-meta" class="meta">MES $5/pt · 1회 한도 내 최대 계약수</div>
     </div>
     <script>
     (function(){
@@ -4193,7 +4193,7 @@ def _render_quad_contract_calc() -> None:
       calc();
     })();
     </script></body></html>"""
-    components.html(html, height=104)
+    components.html(html, height=136)
 
 
 # --------------------------------------------------------------------------
