@@ -4139,11 +4139,10 @@ def _render_quad_contract_calc() -> None:
     .box{background:rgba(15,28,22,.88);border:1px solid rgba(59,232,160,.28);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
     .top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
     .title{font-weight:800;font-size:12px;color:#8FE9C2;white-space:nowrap}
-    .inputs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-    @media(max-width:440px){.inputs{grid-template-columns:repeat(2,minmax(0,1fr))}}
-    .fld{display:flex;align-items:center;justify-content:space-between;gap:4px;background:rgba(7,14,11,.9);border:1px solid rgba(143,233,194,.24);border-radius:6px;padding:3px 6px}
-    .fld label{font-size:11px;color:#9BB0A5;font-weight:600;white-space:nowrap}
-    .fld input{width:100%;min-width:0;background:transparent;border:none;color:#E4FBA6;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;outline:none}
+    .inputs{display:grid;grid-template-columns:1.18fr 1.18fr .84fr .8fr;gap:4px}
+    .fld{display:flex;align-items:center;gap:3px;background:rgba(7,14,11,.9);border:1px solid rgba(143,233,194,.24);border-radius:6px;padding:4px 5px;min-width:0}
+    .fld label{font-size:10px;color:#9BB0A5;font-weight:600;white-space:nowrap;flex-shrink:0}
+    .fld input{width:100%;min-width:0;background:transparent;border:none;color:#E4FBA6;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;outline:none}
     .fld:focus-within{border-color:#3BE8A0}
     .badge{background:rgba(59,232,160,.16);border:1px solid rgba(59,232,160,.45);color:#3BE8A0;font-weight:800;font-size:12px;padding:3px 9px;border-radius:7px;font-variant-numeric:tabular-nums;white-space:nowrap}
     .badge.zero{background:rgba(255,107,127,.14);border-color:rgba(255,107,127,.45);color:#FF9BBF}
@@ -4159,7 +4158,7 @@ def _render_quad_contract_calc() -> None:
         <div class="fld"><label for="entry">진입</label><input id="entry" type="number" step="0.25" placeholder="7038.25"></div>
         <div class="fld"><label for="stop">손절</label><input id="stop" type="number" step="0.25" placeholder="7051.25"></div>
         <div class="fld"><label for="fx">환율</label><input id="fx" type="number" step="10" value="1450"></div>
-        <div class="fld"><label for="lim">한도(만)</label><input id="lim" type="number" step="1" value="35"></div>
+        <div class="fld"><label for="lim">한도</label><input id="lim" type="number" step="1" value="35"></div>
       </div>
       <div id="res-meta" class="meta">MES $5/pt · 1회 한도 내 최대 계약수</div>
     </div>
@@ -4193,7 +4192,7 @@ def _render_quad_contract_calc() -> None:
       calc();
     })();
     </script></body></html>"""
-    components.html(html, height=136)
+    components.html(html, height=110)
 
 
 # --------------------------------------------------------------------------
