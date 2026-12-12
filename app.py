@@ -4127,7 +4127,73 @@ def render_quad_view() -> None:
 
     # 히트맵(플롯리)은 Streamlit이 높이를 그림에 박아 두므로, 칸 높이가 바뀐 뒤 한 번
     # resize를 보내 다시 맞춘다 — 이 iframe은 높이 0으로 자리를 차지하지 않는다.
+    _render_quad_contract_calc()
     _quad_frame_fitter()
+
+
+def _render_quad_contract_calc() -> None:
+    """4분할 차트 하단 — MES 계약 수·허용 손절폭 즉시 계산기 (0ms 클라이언트 계산)."""
+    html = """<!doctype html><html><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Pretendard",sans-serif}
+    body{background:transparent;color:#E4EDE8;font-size:12px}
+    .box{background:rgba(15,28,22,.88);border:1px solid rgba(59,232,160,.28);border-radius:10px;padding:8px 12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px}
+    .title{font-weight:800;font-size:12px;color:#8FE9C2;white-space:nowrap}
+    .inputs{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+    .fld{display:flex;align-items:center;gap:4px}
+    .fld label{font-size:11px;color:#9BB0A5;font-weight:600;white-space:nowrap}
+    .fld input{width:74px;background:rgba(7,14,11,.9);border:1px solid rgba(143,233,194,.28);border-radius:6px;padding:4px 6px;color:#E4FBA6;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;outline:none}
+    .fld input.sm{width:56px}
+    .fld input:focus{border-color:#3BE8A0}
+    .out{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-left:auto}
+    .badge{background:rgba(59,232,160,.16);border:1px solid rgba(59,232,160,.45);color:#3BE8A0;font-weight:800;font-size:13px;padding:4px 10px;border-radius:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .badge.zero{background:rgba(255,107,127,.14);border-color:rgba(255,107,127,.45);color:#FF9BBF}
+    .meta{font-size:11px;color:#C2D1C9;font-variant-numeric:tabular-nums;line-height:1.35}
+    .meta b{color:#E4FBA6}
+    </style></head><body>
+    <div class="box">
+      <div class="title">🧮 MES 계약수 계산기</div>
+      <div class="inputs">
+        <div class="fld"><label for="entry">진입</label><input id="entry" type="number" step="0.25" placeholder="7038.25"></div>
+        <div class="fld"><label for="stop">손절</label><input id="stop" type="number" step="0.25" placeholder="7051.25"></div>
+        <div class="fld"><label for="fx">환율</label><input id="fx" class="sm" type="number" step="10" value="1450"></div>
+        <div class="fld"><label for="lim">한도(만)</label><input id="lim" class="sm" type="number" step="1" value="35"></div>
+      </div>
+      <div class="out">
+        <div id="res-badge" class="badge">진입·손절 입력</div>
+        <div id="res-meta" class="meta">MES $5/pt · 1회 한도 내 최대 계약수</div>
+      </div>
+    </div>
+    <script>
+    (function(){
+      const e=document.getElementById('entry'),s=document.getElementById('stop'),fx=document.getElementById('fx'),lim=document.getElementById('lim');
+      const b=document.getElementById('res-badge'),m=document.getElementById('res-meta');
+      try{
+        const sfx=localStorage.getItem('q_mes_fx'); if(sfx) fx.value=sfx;
+        const slim=localStorage.getItem('q_mes_lim'); if(slim) lim.value=slim;
+      }catch(_){}
+      function calc(){
+        const ev=parseFloat(e.value), sv=parseFloat(s.value), fxv=parseFloat(fx.value)||1450, lv=(parseFloat(lim.value)||35)*10000;
+        try{ localStorage.setItem('q_mes_fx', String(fxv)); localStorage.setItem('q_mes_lim', String(parseFloat(lim.value)||35)); }catch(_){}
+        const p1=(lv/fxv)/5, p2=p1/2, p3=p1/3;
+        const guide=`1계약 ±${p1.toFixed(1)}p · 2계약 ±${p2.toFixed(1)}p · 3계약 ±${p3.toFixed(1)}p`;
+        if(!(ev>0 && sv>0) || ev===sv){
+          b.className='badge'; b.textContent='진입·손절 입력';
+          m.innerHTML=`허용폭: <b>${guide}</b>`; return;
+        }
+        const diff=Math.abs(ev-sv), usd1=diff*5, krw1=usd1*fxv;
+        const maxC=Math.floor(lv/krw1);
+        if(maxC<1){
+          b.className='badge zero'; b.textContent='0계약 (손절폭 초과)';
+        }else{
+          b.className='badge'; b.textContent=`최대 ${maxC}계약 권장`;
+        }
+        m.innerHTML=`손절폭 <b>${diff.toFixed(2)}p</b> ($${usd1.toFixed(0)} / ${(krw1/10000).toFixed(1)}만) · ${guide}`;
+      }
+      [e,s,fx,lim].forEach(el=>el.addEventListener('input',calc));
+      calc();
+    })();
+    </script></body></html>"""
+    components.html(html, height=104)
 
 
 # --------------------------------------------------------------------------
