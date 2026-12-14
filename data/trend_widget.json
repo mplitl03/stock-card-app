@@ -1,19 +1,19 @@
 {
-  "updated_at": "12/14 10:01",
+  "updated_at": "12/14 11:00",
   "items": [
     {
       "name": "코스피",
-      "price": "5,173.73",
-      "chg": "+2.16%",
+      "price": "5,120.77",
+      "chg": "+1.11%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
       "daily": "롱",
       "daily_score": "3/4",
       "daily_strength": "롱3",
-      "m15": "중립",
-      "m15_score": "2/4",
-      "m15_strength": "중립"
+      "m15": "롱",
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "S&P500",
@@ -40,8 +40,8 @@
       "daily_score": "2/4",
       "daily_strength": "중립",
       "m15": "롱",
-      "m15_score": "4/4",
-      "m15_strength": "롱4"
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "다우",
@@ -59,8 +59,8 @@
     },
     {
       "name": "코스닥",
-      "price": "733.28",
-      "chg": "+3.59%",
+      "price": "728.24",
+      "chg": "+2.88%",
       "weekly": "숏",
       "weekly_score": "1/4",
       "weekly_strength": "숏3",
@@ -73,17 +73,17 @@
     },
     {
       "name": "코스피200",
-      "price": "793.52",
-      "chg": "+2.23%",
+      "price": "784.75",
+      "chg": "+1.10%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
-      "daily": "롱",
-      "daily_score": "3/4",
-      "daily_strength": "롱3",
-      "m15": "중립",
-      "m15_score": "2/4",
-      "m15_strength": "중립"
+      "daily": "중립",
+      "daily_score": "2/4",
+      "daily_strength": "중립",
+      "m15": "롱",
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     }
   ]
 }
