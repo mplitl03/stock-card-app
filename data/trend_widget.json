@@ -1,24 +1,24 @@
 {
-  "updated_at": "12/17 06:00",
+  "updated_at": "12/17 09:01",
   "items": [
     {
       "name": "코스피",
-      "price": "5,039.69",
-      "chg": "+0.59%",
+      "price": "5,176.63",
+      "chg": "+2.72%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
-      "daily": "중립",
-      "daily_score": "2/4",
-      "daily_strength": "중립",
+      "daily": "롱",
+      "daily_score": "3/4",
+      "daily_strength": "롱3",
       "m15": "롱",
       "m15_score": "4/4",
       "m15_strength": "롱4"
     },
     {
       "name": "S&P500",
-      "price": "6,973.30",
-      "chg": "+1.16%",
+      "price": "6,974.08",
+      "chg": "+1.17%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
@@ -26,8 +26,8 @@
       "daily_score": "0/4",
       "daily_strength": "숏4",
       "m15": "롱",
-      "m15_score": "4/4",
-      "m15_strength": "롱4"
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "나스닥100",
@@ -40,27 +40,27 @@
       "daily_score": "0/4",
       "daily_strength": "숏4",
       "m15": "롱",
-      "m15_score": "4/4",
-      "m15_strength": "롱4"
+      "m15_score": "3/4",
+      "m15_strength": "롱3"
     },
     {
       "name": "다우",
-      "price": "47,914.16",
-      "chg": "+0.42%",
+      "price": "47,916.42",
+      "chg": "+0.43%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
       "daily": "숏",
       "daily_score": "0/4",
       "daily_strength": "숏4",
-      "m15": "롱",
-      "m15_score": "3/4",
-      "m15_strength": "롱3"
+      "m15": "중립",
+      "m15_score": "2/4",
+      "m15_strength": "중립"
     },
     {
       "name": "코스닥",
-      "price": "732.52",
-      "chg": "-1.08%",
+      "price": "741.32",
+      "chg": "+1.20%",
       "weekly": "숏",
       "weekly_score": "1/4",
       "weekly_strength": "숏3",
@@ -73,8 +73,8 @@
     },
     {
       "name": "코스피200",
-      "price": "771.85",
-      "chg": "+0.78%",
+      "price": "795.36",
+      "chg": "+3.05%",
       "weekly": "숏",
       "weekly_score": "0/4",
       "weekly_strength": "숏4",
