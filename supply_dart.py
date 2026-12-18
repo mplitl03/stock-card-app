@@ -41,8 +41,8 @@ GOLD = "#C6F24E"
 TEXT = "#EDF4EF"
 MUTED = "#8E9E96"
 DIM = "#5E6F67"
-UP = "#3BE8A0"          # 상승·순매수 = 밝은 민트그린
-DOWN = "#FF4FA3"        # 하락·순매도 = 마젠타
+UP = "#FF4D4D"          # 상승·순매수 = 빨강(한국식 등락색)
+DOWN = "#4DA3FF"        # 하락·순매도 = 밝은 파랑
 FONT = "system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif"
 
 SUPPLY_DAYS = 30        # 수급 그래프 기본 거래일 수

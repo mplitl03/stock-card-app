@@ -66,6 +66,8 @@
     기존 탭 렌더 함수를 compact로 재사용(복제 없음), 1분 자동 갱신은 칸별 fragment
 49) 🏢 6부서 회의: 기본이 발굴 화면(상위 5개 자동)·더 보기·국내 슬롯 1 안내·봇 조건 한 줄·
     직접 검색 두 번째 경로·면책 문구, 6부서 카드와 운용부 근거 3줄 렌더링
+50) 🎨 한국식 등락색(상승 빨강 #FF4D4D · 하락 파랑 #4DA3FF) 단일화 — 옛 민트·마젠타 잔여 0,
+    경고·진입 금지 주황(#FFB020) 분리, 트레이딩뷰 색 안내 1줄, 히트맵 파랑↔빨강
 """
 
 from __future__ import annotations
@@ -2394,8 +2396,8 @@ def test_trend_rsi_unit() -> None:
 def test_trend_figure_unit() -> None:
     """📈 심플 차트 — 캔들+20선+볼린저+MACD+RSI(14) 세 칸, 상세 선·화살표 마커."""
     from trend_chart import (
-        CHART_HEIGHT, DISPLAY_BARS, MA_PERIODS, RSI_N, RSI_SIGNAL_N, TENKAN, KIJUN,
-        build_trend_figure, legend_items, to_weekly,
+        CHART_HEIGHT, DISPLAY_BARS, DOWN as DOWN_COLOR, MA_PERIODS, RSI_N, RSI_SIGNAL_N,
+        TENKAN, KIJUN, UP as UP_COLOR, build_trend_figure, legend_items, to_weekly,
     )
 
     bars = _trend_bars(420)
@@ -2410,8 +2412,9 @@ def test_trend_figure_unit() -> None:
     assert set(names) <= base | {"▲ 골든크로스", "▼ 데드크로스"}, names
 
     candle = fig.data[0]
-    assert candle.increasing.fillcolor == "#3BE8A0", candle.increasing.fillcolor
-    assert candle.decreasing.fillcolor == "#FF4FA3", candle.decreasing.fillcolor
+    # 2026-12-18 한국식 등락색 — 상승 빨강 · 하락 파랑(민트·마젠타 폐기)
+    assert candle.increasing.fillcolor == "#FF4D4D" == UP_COLOR, candle.increasing.fillcolor
+    assert candle.decreasing.fillcolor == "#4DA3FF" == DOWN_COLOR, candle.decreasing.fillcolor
     assert len(candle.x) == DISPLAY_BARS["주봉"] == 52, f"화면 봉 수 {len(candle.x)}"
 
     assert names.count("MA20") == 1, names
@@ -2447,7 +2450,7 @@ def test_trend_figure_unit() -> None:
     simple = legend_items()
     assert len(simple) == 7, simple
     assert dict(simple)["20선(중심)"].startswith("#")
-    assert dict(simple)["▲ 골든"] == "#3BE8A0" and dict(simple)["▼ 데드"] == "#FF4FA3", simple
+    assert dict(simple)["▲ 골든"] == "#FF4D4D" and dict(simple)["▼ 데드"] == "#4DA3FF", simple
     detail_names = [label for label, _ in legend_items(True)]
     for n in MA_PERIODS:
         assert f"MA{n}" in detail_names, detail_names
@@ -2501,8 +2504,8 @@ def test_trend_intraday_unit() -> None:
 
     names = [t.name for t in fig.data]
     assert "▲ 골든크로스" in names and "▼ 데드크로스" in names, names
-    for name, symbol, color in (("▲ 골든크로스", "triangle-up", "#3BE8A0"),
-                                ("▼ 데드크로스", "triangle-down", "#FF4FA3")):
+    for name, symbol, color in (("▲ 골든크로스", "triangle-up", "#FF4D4D"),
+                                ("▼ 데드크로스", "triangle-down", "#4DA3FF")):
         trace = [t for t in fig.data if t.name == name][0]
         assert trace.marker.symbol == symbol and trace.marker.color == color, name
         assert trace.mode == "markers" and trace.yaxis == "y3", name
@@ -3199,6 +3202,54 @@ def _chart_iframes(at) -> list:
     """
     return [e for e in at.get("iframe") if "tradingview-widget-container" in (e.proto.srcdoc or "")]
 
+def test_korean_updown_palette() -> None:
+    """한국식 등락색(빨강↑·파랑↓) 단일화 가드 — 2026-12-18 1단계.
+
+    - 토큰·하드코딩이 모두 새 색을 쓰고, 옛 민트(#3BE8A0)/마젠타(#FF4FA3·#FF9FCF·#FF8AC2)가
+      앱·테스트 코드에 남아 있지 않은지(문서 docs/pine_strategies는 참고용이라 제외)
+    - 경고·진입 금지 배지가 상승 빨강이 아니라 주황 계열인지
+    - 트레이딩뷰 위젯 위 '차트 색은 트레이딩뷰 기본' 안내 1줄이 있는지
+    - 히트맵 색 스케일이 파랑(하락) ↔ 빨강(상승)인지
+    """
+    from market_map import HEAT_SCALE
+    import trend_chart as tc
+
+    app_src = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert "--up: #FF4D4D;" in app_src and "--down: #4DA3FF;" in app_src, "등락 토큰이 한국식이 아닙니다"
+    assert "--up-soft: #FF9A9A;" in app_src and "--down-soft: #8CC4FF;" in app_src
+    assert "민트" not in app_src.split(":root {", 1)[1].split("}", 1)[0], "토큰 주석에 옛 색 설명이 남았습니다"
+    assert tc.UP == "#FF4D4D" and tc.DOWN == "#4DA3FF"
+    assert tc.GOLDEN_COLOR == tc.UP and tc.DEAD_COLOR == tc.DOWN, "골든/데드 화살표 색"
+    assert tc.STRENGTH_LONG.color == tc.UP and tc.STRENGTH_SHORT.color == tc.DOWN
+
+    legacy = ("3BE8A0", "FF4FA3", "FF9FCF", "FF8AC2", "7AF3C3", "FF8CC4", "FF6AAE", "FF83BE")
+    targets = ["app.py", "trend_chart.py", "company_dashboard.py", "dept_meeting.py",
+               "supply_dart.py", "card_generator.py", "market_map.py", "futures_pair.py",
+               "tests/check_app.py"]
+    for name in targets:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        if name.startswith("tests/"):
+            # 이 점검 함수 자신은 옛 색 이름을 목록으로 들고 있으므로 몸통을 빼고 본다
+            text = text.split("def test_korean_updown_palette", 1)[0]
+        left = [hex_ for hex_ in legacy if hex_ in text]
+        assert not left, f"{name}에 옛 등락색이 남았습니다: {left}"
+
+    # 경고·진입 금지는 주황 — 상승 빨강과 구분
+    block = re.search(r"\.mes-ev\.block \{[^}]*\}", app_src).group(0)
+    assert "176, 32" in block or "FFB020" in block or "FFC061" in block, block
+    assert "255, 77, 77" not in block and "FF4D4D" not in block, block
+
+    # 트레이딩뷰 위젯 색 안내 1줄
+    assert "차트 색은 트레이딩뷰 기본(초록 상승·빨강 하락)" in app_src
+    note_pos = app_src.index("차트 색은 트레이딩뷰 기본")
+    html_pos = app_src.index("_embed_html(", note_pos)
+    assert 0 < html_pos - note_pos < 400, "안내가 위젯 바로 위에 있지 않습니다"
+
+    # 히트맵 — 0.0이 파랑, 1.0이 빨강
+    assert HEAT_SCALE[0][1].upper() != HEAT_SCALE[-1][1].upper()
+    assert HEAT_SCALE[-1][1].upper() in ("#FF4D4D",), HEAT_SCALE[-1]
+    assert HEAT_SCALE[0][1].upper() == "#1E4E8C", HEAT_SCALE[0]
+
 
 def test_quad_mode_source_guard() -> None:
     """🧩 4분할 — ?view=quad 게이트, 네 칸 선택(실시간 차트·추세·지도), 탭 렌더 재사용(복제 없음)."""
@@ -3639,6 +3690,7 @@ def main() -> int:
           test_trend_strength_unit)
     check("📈 추세 차트 탭(지수 알약·종목 검색·주기·상세 선·새로고침)", test_trend_chart_tab)
     check("📈 롱/숏 스캔(주요 지수 6개·표)", test_trend_scan)
+    check("🎨 한국식 등락색(빨강↑·파랑↓) 단일화·경고 주황·트레이딩뷰 안내", test_korean_updown_palette)
     check("📈 추세 차트 실데이터(코스피·삼성전자·나스닥100)", test_trend_chart_real)
     check("📈 추세 차트 15분봉 실데이터(코스피·S&P500 선물)", test_trend_intraday_real)
     check("📱 위젯 JSON 15분봉 판정(m15)·fallback·배지 3개", test_widget_json_m15_unit)

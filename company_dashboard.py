@@ -44,8 +44,8 @@ GOLD = "#C6F24E"
 TEXT = "#EDF4EF"
 MUTED = "#93A49C"
 DIM = "#5E6F67"
-UP = "#3BE8A0"          # 상승 = 밝은 민트그린(2026-12-06 다크 그린 글래스)
-DOWN = "#FF4FA3"        # 하락 = 마젠타
+UP = "#FF4D4D"          # 상승 = 빨강(한국식 등락색, 2026-12-18)
+DOWN = "#4DA3FF"        # 하락 = 밝은 파랑
 FONT = "system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif"
 
 CD_CACHE_SECONDS = 600
@@ -1349,7 +1349,7 @@ def build_pe_history_figure(snap: CompanySnapshot) -> Optional[go.Figure]:
     if snap.per:
         fig.add_trace(go.Scatter(
             x=[xs[-1]], y=[snap.per], mode="markers", name="현재",
-            marker=dict(color=UP, size=7, line=dict(color="#0A0C0B", width=2)),
+            marker=dict(color=GOLD, size=7, line=dict(color="#0A0C0B", width=2)),
             hovertemplate="현재 %{y:.1f}배<extra></extra>",
         ))
     _base_layout(fig, 232)
@@ -1390,7 +1390,7 @@ def build_target_band_figure(snap: CompanySnapshot) -> Optional[go.Figure]:
             hovertemplate="현재 %{y:,.2f}<extra></extra>",
         ))
     lines = [
-        (tgt.high, "상단", DOWN if snap.market == "KR" else "#FF83BE"),
+        (tgt.high, "상단", UP),   # 위쪽 목표선 — 등락색과 같은 빨강
         (tgt.mean, "평균", GOLD),
         (tgt.low, "하단", "#93A49C"),
     ]
@@ -1934,9 +1934,9 @@ CD_CSS = """
 .cd-pos-t { font-size: .8rem; font-weight: 750; color: #DCE9E2; }
 .cd-badge { font-size: .64rem; font-weight: 800; border-radius: 999px; padding: .08rem .46rem;
   white-space: nowrap; }
-.cd-badge.low { color: #FF9FCF; background: rgba(255,79,163,.16); }
+.cd-badge.low { color: #8CC4FF; background: rgba(77,163,255,.16); }
 .cd-badge.mid { color: #E4FBA6; background: rgba(198,242,78,.16); }
-.cd-badge.high { color: #7AF3C3; background: rgba(59,232,160,.16); }
+.cd-badge.high { color: #FF9A9A; background: rgba(255,77,77,.16); }
 .cd-badge.na { color: #93A49C; background: rgba(160,178,168,.14); }
 .cd-pos-foot { display: flex; justify-content: space-between; gap: .3rem; flex-wrap: wrap;
   font-size: .66rem; color: #74857D; margin-top: .26rem; }

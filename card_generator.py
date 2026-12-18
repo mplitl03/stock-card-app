@@ -44,17 +44,17 @@ TEXT = "#EDF4EF"
 WHITE = "#F4FAF6"
 GOLD = "#C6F24E"
 GOLD_DIM = "#B3C39A"
-UP = "#3BE8A0"          # 상승 = 밝은 민트그린
-DOWN = "#FF6AAE"        # 하락 = 마젠타
+UP = "#FF4D4D"          # 상승 = 빨강(한국식 등락색)
+DOWN = "#4DA3FF"        # 하락 = 밝은 파랑
 GRAY = "#93A49C"
 MUTED = "#74857D"
 LINE = "#1C2420"
 LINE_SOFT = "#161D1A"
 WEDGE = "#C6F24E"
-GAUGE_BLUE = "#6E2354"
+GAUGE_BLUE = "#1E4E8C"
 GAUGE_MID = "#242D28"
 GAUGE_MID2 = "#1C2420"
-GAUGE_RED = "#137A52"
+GAUGE_RED = "#8E2A2A"
 
 CHART_BARS = 24         # 차트에 그리는 최근 거래일 수
 

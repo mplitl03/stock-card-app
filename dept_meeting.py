@@ -1431,19 +1431,19 @@ CSS = """
   background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.02)); }
 .dm-gate-bar b { font-size: .95rem; }
 .dm-gate-bar small { margin-left: auto; color: #93A49C; font-size: .7rem; }
-.dm-ok { border-color: rgba(59,232,160,.4); }
-.dm-ok b { color: #3BE8A0; }
-.dm-half { border-color: rgba(198,242,78,.4); }
-.dm-half b { color: #C6F24E; }
-.dm-halt { border-color: rgba(255,79,163,.5); background: rgba(255,79,163,.10); }
-.dm-halt b { color: #FF4FA3; }
+.dm-ok { border-color: rgba(52,211,153,.4); }
+.dm-ok b { color: #34D399; }
+.dm-half { border-color: rgba(255,191,77,.45); }
+.dm-half b { color: #FFD166; }
+.dm-halt { border-color: rgba(255,176,32,.55); background: rgba(255,176,32,.10); }
+.dm-halt b { color: #FFB020; }
 .dm-na { border-color: rgba(255,255,255,.15); }
 .dm-na b { color: #93A49C; }
 .dm-funnel { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 0 .7rem 0; }
 .dm-chip { font-size: .7rem; padding: .18rem .5rem; border-radius: 999px; color: #C0D0C8;
   border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); }
 .dm-chip b { color: #EDF4EF; }
-.dm-chip.pass { border-color: rgba(59,232,160,.45); color: #9FF3D2; }
+.dm-chip.pass { border-color: rgba(52,211,153,.45); color: #9FF0D0; }
 .dm-slot { border: 1px solid rgba(198,242,78,.35); background: rgba(198,242,78,.08);
   border-radius: 12px; padding: .45rem .6rem; font-size: .78rem; color: #DCFBA0; margin: 0 0 .7rem 0; }
 .dm-table { width: 100%; border-collapse: collapse; font-size: .78rem; margin: .2rem 0 .5rem 0; }

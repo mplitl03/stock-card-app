@@ -32,8 +32,8 @@
     종목은 그 심볼의 15분봉을 그대로 쓴다. 봉 시각은 KST.
   · RSI(14) 패널 — Wilder 방식(트레이딩뷰 기본값)과 시그널선(RSI의 SMA 14).
     30·70 점선 가이드.
-  · 교차 화살표 — RSI가 시그널선을 상향 돌파한 봉에 민트그린 ▲(골든),
-    하향 이탈한 봉에 마젠타 ▼(데드).
+  · 교차 화살표 — RSI가 시그널선을 상향 돌파한 봉에 빨강 ▲(골든),
+    하향 이탈한 봉에 파랑 ▼(데드).
 """
 
 from __future__ import annotations
@@ -87,11 +87,11 @@ MIN_TREND_BARS = 60
 MIN_JUDGE_BARS = 60         # 롱/숏 판정에 필요한 최소 봉 수(60선·MACD 계산)
 
 # ---- 색 (앱 다크 테마) ----
-UP = "#3BE8A0"              # 상승 = 밝은 민트그린
-DOWN = "#FF4FA3"            # 하락 = 마젠타
+UP = "#FF4D4D"              # 상승 = 빨강 (한국식 등락색)
+DOWN = "#4DA3FF"            # 하락 = 밝은 파랑 (배경 #0B1512 대비 7.1)
 GRID = "rgba(255,255,255,.07)"
 # 기본 화면의 주인공은 20선(굵은 라임). 나머지 이평은 상세 선에서만 쓴다.
-MA_COLORS: Dict[int, str] = {5: "#9FB2A8", 20: "#C6F24E", 60: "#7E9C8D", 120: "#3BE8A0"}
+MA_COLORS: Dict[int, str] = {5: "#9FB2A8", 20: "#C6F24E", 60: "#7E9C8D", 120: "#D6E3DB"}
 BB_COLOR = "#6F8378"
 TENKAN_COLOR = "#8FB8A5"
 KIJUN_COLOR = "#CFE0D6"
@@ -99,8 +99,8 @@ MACD_COLOR = "#9FBFB2"
 SIGNAL_COLOR = "#C6F24E"
 RSI_COLOR = "#9FB2A8"
 RSI_GUIDE_COLOR = "#2A3530"
-GOLDEN_COLOR = "#3BE8A0"      # 골든크로스 ▲ (상승 신호)
-DEAD_COLOR = "#FF4FA3"        # 데드크로스 ▼ (매도 신호)
+GOLDEN_COLOR = UP              # 골든크로스 ▲ (상승 신호 — 등락색과 같은 빨강)
+DEAD_COLOR = DOWN              # 데드크로스 ▼ (매도 신호 — 등락색과 같은 파랑)
 
 
 class TrendChartError(Exception):
@@ -597,11 +597,11 @@ ACTION_TEXT: Dict[str, str] = {
 
 # ---- 추세 강도 (2026-12-05 사용자 요청) ----
 # 4개 기준 중 롱 개수를 그대로 강도로 쓴다.
-#   4/4 → 🔥 강한 롱 (강도 4, 진한 민트그린)
-#   3/4 → 롱 (강도 3, 밝은 민트그린)
+#   4/4 → 🔥 강한 롱 (강도 4, 진한 빨강)
+#   3/4 → 롱 (강도 3, 빨강)
 #   2/4 → ⚖ 중립 (회색)
-#   1/4 → 숏 (강도 3, 밝은 마젠타)
-#   0/4 → ❄️ 강한 숏 (강도 4, 진한 마젠타)
+#   1/4 → 숏 (강도 3, 밝은 파랑)
+#   0/4 → ❄️ 강한 숏 (강도 4, 진한 파랑)
 # 앱은 글자색·굵기·미터로, 아이폰 위젯은 배지 색으로 같은 강도를 보여 준다.
 # `badge`("롱4"·"숏3"·"중립")는 위젯 JSON에 그대로 실려 Scriptable이 읽는다.
 @dataclass(frozen=True)
@@ -622,11 +622,11 @@ class TrendStrength:
 
 
 STRENGTH_NONE = TrendStrength("none", "-", "-", 2, "neutral", "#28322D")
-STRENGTH_STRONG_LONG = TrendStrength("strong_long", "강한 롱", "롱4", 4, "long", "#137A52")
-STRENGTH_LONG = TrendStrength("long", "롱", "롱3", 3, "long", "#3BE8A0")
+STRENGTH_STRONG_LONG = TrendStrength("strong_long", "강한 롱", "롱4", 4, "long", "#B3251F")
+STRENGTH_LONG = TrendStrength("long", "롱", "롱3", 3, "long", UP)
 STRENGTH_NEUTRAL = TrendStrength("neutral", "중립", "중립", 2, "neutral", "#333E39")
-STRENGTH_SHORT = TrendStrength("short", "숏", "숏3", 3, "short", "#FF4FA3")
-STRENGTH_STRONG_SHORT = TrendStrength("strong_short", "강한 숏", "숏4", 4, "short", "#7A2A5C")
+STRENGTH_SHORT = TrendStrength("short", "숏", "숏3", 3, "short", DOWN)
+STRENGTH_STRONG_SHORT = TrendStrength("strong_short", "강한 숏", "숏4", 4, "short", "#1C5AA6")
 
 STRENGTH_EMOJI: Dict[str, str] = {"strong_long": "🔥", "strong_short": "❄️"}
 
@@ -807,7 +807,7 @@ def judge_trend(bars: Sequence[Bar], timeframe: str = "주봉") -> TrendVerdict:
         up = hist >= 0
         rows.append(Criterion(
             "MACD",
-            "민트그린 양전 (상승 힘 붙음)" if up else "마젠타 음전 (아직 힘 약함)",
+            "빨강 양전 (상승 힘 붙음)" if up else "파랑 음전 (아직 힘 약함)",
             "long" if up else "short", f"{hist:+.2f}"))
 
     long_n = sum(1 for r in rows if r.tone == "long")

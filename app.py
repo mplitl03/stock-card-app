@@ -239,7 +239,8 @@ CSS = """
 /* =====================================================================
    디자인 토큰 — 다크 그린 글래스(2026-12-06 사용자 확정)
    그린 블랙 바탕 + 반투명 유리 패널 + 라임 액센트,
-   등락은 상승 밝은 민트그린 / 하락 마젠타로 확실히 갈라 보이게 한다.
+   등락은 한국식으로 상승 빨강 / 하락 밝은 파랑으로 갈라 보이게 한다(2026-12-18).
+   경고·진입 금지는 주황이라 상승 빨강과 헷갈리지 않는다.
    ===================================================================== */
 :root {
   --bg: #0A0C0B;
@@ -258,14 +259,17 @@ CSS = """
   --accent-line: rgba(198, 242, 78, .55);
   --gold: var(--accent);                      /* 예전 이름 호환 */
   --gold-soft: var(--accent-soft);
-  --orange: #B6E243;
-  --emerald: #3BE8A0;
-  --rose: #3BE8A0;
+  --orange: #FFB020;                          /* 경고·주의 — 상승 빨강과 구분(2026-12-18) */
+  --warn: #FFB020;                            /* 진입 금지·주의 배지 */
+  --warn-soft: #FFD166;
+  --ok: #34D399;                              /* 정상·통과·본장 실시간(등락색 아님) */
   --text: #EDF4EF;
   --muted: #93A49C;
   --dim: #5E6F67;
-  --up: #3BE8A0;                              /* 상승 — 밝은 민트그린 */
-  --down: #FF4FA3;                            /* 하락 — 마젠타 */
+  --up: #FF4D4D;                              /* 상승·매수 — 빨강(한국식) */
+  --down: #4DA3FF;                            /* 하락·매도 — 밝은 파랑(배경 대비 7.1) */
+  --up-soft: #FF9A9A;                         /* 연한 상승 배지 */
+  --down-soft: #8CC4FF;                       /* 연한 하락 배지 */
   --flat: #93A49C;
   --radius: 16px;
   --radius-lg: 22px;
@@ -717,10 +721,10 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 1.2rem 0 
 .fp-verdict .t { font-weight: 800; font-size: .96rem; color: #D3E2DA; }
 .fp-verdict .a { font-size: .84rem; margin-top: .22rem; color: #D3E2DA; }
 .fp-verdict .n { font-size: .73rem; margin-top: .26rem; color: #74857D; }
-.fp-verdict.low { border-color: #6B2450; background: rgba(255, 79, 163, .10); }
-.fp-verdict.low .t { color: #FF93C9; }
-.fp-verdict.high { border-color: #1F4A3A; background: rgba(59, 232, 160, .10); }
-.fp-verdict.high .t { color: #6BF2BC; }
+.fp-verdict.low { border-color: #2A4C7A; background: rgba(77, 163, 255, .10); }
+.fp-verdict.low .t { color: var(--down-soft); }
+.fp-verdict.high { border-color: #4A2323; background: rgba(255, 77, 77, .10); }
+.fp-verdict.high .t { color: var(--up-soft); }
 .fp-note { color: #74857D; font-size: .75rem; line-height: 1.6; margin-top: .3rem; }
 .fp-note b { color: #93A49C; }
 /* 실시간 차트 위젯 */
@@ -728,10 +732,14 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 1.2rem 0 
 .tv-head .tv-title { font-size: .93rem; font-weight: 800; color: #EDF4EF; }
 .tv-head .tv-live {
   padding: .04rem .42rem; border-radius: 999px; font-size: .62rem; font-weight: 800;
-  background: rgba(59, 232, 160, .16); border: 1px solid #1F4A3A; color: #6BF2BC;
+  background: rgba(198, 242, 78, .14); border: 1px solid #4A6126; color: #DCFBA0;
 }
 .tv-note { color: #74857D; font-size: .73rem; line-height: 1.55; margin: .25rem 0 .9rem 0; }
 .tv-note b { color: #A9B99C; }
+/* 트레이딩뷰 위젯 바로 위 한 줄 — 위젯 색은 임베드 제약으로 못 바꾼다(2026-12-18 합의) */
+.tv-color-note { display: flex; align-items: center; gap: .22rem; font-size: .58rem;
+  font-weight: 650; color: #8A9A92; margin: .06rem 0 .14rem 0; line-height: 1.25;
+  font-variant-numeric: tabular-nums; }
 /* 실시간 차트 헤더 — 좁은 폰에서도 제목은 왼쪽, 🔄·🏷️는 오른쪽 끝에 작게 나란히(한 줄 고정).
    Streamlit은 폰 폭에서 st.columns를 세로로 쌓으므로, 이 헤더 줄만 골라
    (컨테이너 키 fp_chart_head) 다시 가로 한 줄로 되돌린다. */
@@ -769,12 +777,12 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
   font-size: .66rem; font-weight: 800; padding: .02rem .32rem; border-radius: 999px;
   border: 1px solid var(--line); color: #93A49C;
 }
-.fp-gap .g.low { border-color: #6B2450; background: rgba(255, 79, 163, .12); }
-.fp-gap .g.low b { color: #FF93C9; }
-.fp-gap .g.low .st { border-color: #6B2450; background: rgba(255, 79, 163, .16); color: #FF93C9; }
-.fp-gap .g.high { border-color: #1F4A3A; background: rgba(59, 232, 160, .12); }
-.fp-gap .g.high b { color: #6BF2BC; }
-.fp-gap .g.high .st { border-color: #1F4A3A; background: rgba(59, 232, 160, .16); color: #6BF2BC; }
+.fp-gap .g.low { border-color: #2A4C7A; background: rgba(77, 163, 255, .12); }
+.fp-gap .g.low b { color: var(--down-soft); }
+.fp-gap .g.low .st { border-color: #2A4C7A; background: rgba(77, 163, 255, .16); color: var(--down-soft); }
+.fp-gap .g.high { border-color: #4A2323; background: rgba(255, 77, 77, .12); }
+.fp-gap .g.high b { color: var(--up-soft); }
+.fp-gap .g.high .st { border-color: #4A2323; background: rgba(255, 77, 77, .16); color: var(--up-soft); }
 .fp-gap .g.on { border-color: rgba(198, 242, 78, .55); box-shadow: inset 3px 0 0 var(--gold); background: rgba(255,255,255,.07); }
 .fp-gap .g.off { background: rgba(255,255,255,.025); }
 .fp-gap .g.off .t { color: #8FA097; }
@@ -788,9 +796,9 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
   font-size: .79rem; font-weight: 750; line-height: 1.35;
   border: 1px solid var(--line); background: var(--panel); color: #C2D1C9;
 }
-.mes-ev.block { color: #FFB3D4; border-color: #7A2450; background: rgba(255, 79, 163, .16); }
-.mes-ev.today { color: #FFE0A0; border-color: #6B5424; background: rgba(255, 208, 79, .12); }
-.mes-ev.clear { color: #8FE9C2; border-color: #1F4A3A; background: rgba(59, 232, 160, .09); }
+.mes-ev.block { color: #FFC061; border-color: rgba(255, 176, 32, .60); background: rgba(255, 176, 32, .16); }
+.mes-ev.today { color: #FFD166; border-color: rgba(255, 176, 32, .34); background: rgba(255, 176, 32, .10); }
+.mes-ev.clear { color: #34D399; border-color: rgba(52, 211, 153, .38); background: rgba(52, 211, 153, .09); }
 .mes-ev .s { color: #93A49C; font-size: .7rem; font-weight: 600; }
 .quad-pb {
   display: flex; flex-direction: column; gap: .14rem;
@@ -800,8 +808,8 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
 }
 .quad-pb .ln { display: flex; align-items: center; gap: .32rem; flex-wrap: wrap; }
 .quad-pb b { color: #E4FBA6; font-variant-numeric: tabular-nums; }
-.quad-pb .rr-ok { color: #8FE9C2; font-weight: 800; }
-.quad-pb .rr-no { color: #FF9BBF; font-weight: 750; }
+.quad-pb .rr-ok { color: #34D399; font-weight: 800; }
+.quad-pb .rr-no { color: #FFC061; font-weight: 750; }
 .quad-pb .s { color: #74857D; font-size: .63rem; font-weight: 600; }
 .quad-pb .pairs {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem;
@@ -813,15 +821,15 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
   background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06);
   white-space: nowrap; overflow: hidden;
 }
-.quad-pb .pair-c.low { border-color: rgba(255, 118, 173, .45); background: rgba(255, 118, 173, .08); }
-.quad-pb .pair-c.high { border-color: rgba(59, 232, 160, .45); background: rgba(59, 232, 160, .08); }
+.quad-pb .pair-c.low { border-color: rgba(77, 163, 255, .45); background: rgba(77, 163, 255, .08); }
+.quad-pb .pair-c.high { border-color: rgba(255, 77, 77, .45); background: rgba(255, 77, 77, .08); }
 .quad-pb .pair-c .pk { color: #D3E2DA; font-weight: 750; }
 .quad-pb .pair-c .pv { font-variant-numeric: tabular-nums; font-weight: 700; color: #C2D1C9; }
-.quad-pb .pair-c.low .pv { color: #FF9BBF; }
-.quad-pb .pair-c.high .pv { color: #8FE9C2; }
+.quad-pb .pair-c.low .pv { color: var(--down-soft); }
+.quad-pb .pair-c.high .pv { color: var(--up-soft); }
 .quad-pb .pair-c .ps { font-size: .58rem; font-weight: 750; color: #93A49C; }
-.quad-pb .pair-c.low .ps { color: #FF9BBF; }
-.quad-pb .pair-c.high .ps { color: #8FE9C2; }
+.quad-pb .pair-c.low .ps { color: var(--down-soft); }
+.quad-pb .pair-c.high .ps { color: var(--up-soft); }
 .mes-board {
   border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
   padding: .42rem .62rem .46rem .62rem; margin: .05rem 0 .55rem 0;
@@ -859,9 +867,9 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
 .mm-idx-top { display: flex; align-items: center; justify-content: space-between; gap: .3rem; }
 .mm-idx-name { font-size: .78rem; font-weight: 700; color: #D3E2DA; letter-spacing: -0.01em; }
 .mm-badge { font-size: .6rem; font-weight: 800; padding: .06rem .36rem; border-radius: 999px; white-space: nowrap; }
-.mm-badge.up { color: #7AF3C3; background: rgba(59, 232, 160, .14); }
-.mm-badge.down { color: #FF9FCF; background: rgba(255, 79, 163, .14); }
-.mm-badge.flat { color: #AFA0B3; background: rgba(160, 178, 168, .14); }
+.mm-badge.up { color: var(--up-soft); background: rgba(255, 77, 77, .14); }
+.mm-badge.down { color: var(--down-soft); background: rgba(77, 163, 255, .14); }
+.mm-badge.flat { color: #B4C3BB; background: rgba(160, 178, 168, .14); }
 .mm-idx-price { font-size: 1.06rem; font-weight: 800; color: #F4FAF6; margin-top: .3rem; letter-spacing: -0.02em; }
 .mm-idx-pct { font-size: .9rem; font-weight: 800; }
 .mm-idx-note { font-size: .64rem; color: #5E6F67; margin-top: .16rem; line-height: 1.4; }
@@ -900,7 +908,7 @@ div.st-key-fp_chart_head [data-testid="stButton"] button {
 .mm-lead-q.leader { color: #DCFBA0; background: rgba(198, 242, 78, .12); }
 .mm-lead-q.rising { color: #F5C86A; background: rgba(245, 200, 106, .12); }
 .mm-lead-q.rebound { color: #7FB6E8; background: rgba(127, 182, 232, .14); }
-.mm-lead-q.weak { color: #AFA0B3; background: rgba(160, 178, 168, .14); }
+.mm-lead-q.weak { color: #B4C3BB; background: rgba(160, 178, 168, .14); }
 .mm-lead-rs { font-size: .72rem; color: #85968E; margin: .24rem 0 .3rem 0; }
 .mm-lead-rs b { color: #DCE9E2; font-weight: 700; }
 .mm-lead-row {
@@ -992,49 +1000,49 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-verdict { border: 1px solid var(--line); border-radius: 16px; padding: .7rem .8rem .62rem .8rem; margin: .42rem 0 .3rem 0;
   background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.018));
   box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 12px 26px rgba(0,0,0,.28); }
-.tc-verdict.long { border-color: #18382C; background: linear-gradient(180deg, rgba(59, 232, 160, .10), rgba(59, 232, 160, .015)); }
-.tc-verdict.short { border-color: #5E1F47; background: linear-gradient(180deg, rgba(255, 79, 163, .10), rgba(255, 79, 163, .015)); }
+.tc-verdict.long { border-color: #4A2323; background: linear-gradient(180deg, rgba(255, 77, 77, .10), rgba(255, 77, 77, .015)); }
+.tc-verdict.short { border-color: #22364D; background: linear-gradient(180deg, rgba(77, 163, 255, .10), rgba(77, 163, 255, .015)); }
 .tc-verdict.neutral { border-color: #333E39; background: linear-gradient(180deg, rgba(196, 211, 203, .09), rgba(196, 211, 203, .02)); }
 .tc-vd-title { font-size: 1.16rem; font-weight: 850; letter-spacing: -0.02em; line-height: 1.25; }
-.tc-vd-title.long { color: #5FF0B5; }
-.tc-vd-title.short { color: #FF8CC4; }
+.tc-vd-title.long { color: #FF8A8A; }
+.tc-vd-title.short { color: var(--down-soft); }
 .tc-vd-title.neutral { color: #D6E2DA; }
 /* 강도 4(강한 롱·강한 숏)는 진하고 번지게, 3은 밝게 — 한눈에 구분된다 */
-.tc-vd-title.long.s4 { color: #2FE096; font-weight: 900; text-shadow: 0 0 14px rgba(59, 232, 160, .42); }
-.tc-vd-title.short.s4 { color: #FF68B2; font-weight: 900; text-shadow: 0 0 14px rgba(255, 79, 163, .42); }
-.tc-verdict.long.s4 { border-color: #1A6B4A; background: linear-gradient(180deg, rgba(59, 232, 160, .17), rgba(59, 232, 160, .022)); }
-.tc-verdict.short.s4 { border-color: #6B2450; background: linear-gradient(180deg, rgba(255, 79, 163, .17), rgba(255, 79, 163, .022)); }
+.tc-vd-title.long.s4 { color: #FF3B3B; font-weight: 900; text-shadow: 0 0 14px rgba(255, 77, 77, .42); }
+.tc-vd-title.short.s4 { color: var(--down); font-weight: 900; text-shadow: 0 0 14px rgba(77, 163, 255, .42); }
+.tc-verdict.long.s4 { border-color: #8A2F2F; background: linear-gradient(180deg, rgba(255, 77, 77, .17), rgba(255, 77, 77, .022)); }
+.tc-verdict.short.s4 { border-color: #2A4C7A; background: linear-gradient(180deg, rgba(77, 163, 255, .17), rgba(77, 163, 255, .022)); }
 .tc-pips { display: inline-flex; gap: 2px; margin-left: .34rem; vertical-align: middle; }
 .tc-pips i { width: .42rem; height: .42rem; border-radius: 2px; display: inline-block; }
 .tc-vd-score { font-size: .7rem; font-weight: 700; color: #93A49C; margin: .18rem 0 .34rem 0; font-variant-numeric: tabular-nums; }
-.tc-vd-score b.long { color: #66F1BA; }
-.tc-vd-score b.short { color: #FF8CC4; }
+.tc-vd-score b.long { color: var(--up-soft); }
+.tc-vd-score b.short { color: var(--down-soft); }
 .tc-crit { display: flex; align-items: baseline; gap: .38rem; padding: .27rem 0; border-top: 1px solid #1A211E; font-size: .74rem; }
 .tc-crit .k { flex: 0 0 4.9rem; color: #93A49C; font-weight: 700; }
 .tc-crit .v { flex: 1 1 auto; color: #DCE9E2; font-weight: 700; }
 .tc-crit .d { flex: 0 0 auto; color: #85968E; font-size: .68rem; font-variant-numeric: tabular-nums; }
-.tc-crit.long .v { color: #6BF2BC; }
-.tc-crit.short .v { color: #FF92C7; }
+.tc-crit.long .v { color: var(--up-soft); }
+.tc-crit.short .v { color: var(--down-soft); }
 .tc-crit.neutral .v { color: #C4D3CB; }
 .tc-band { font-size: .69rem; color: #93A49C; margin-top: .34rem; }
 .tc-band b { color: #D2E0D9; }
-.tc-band b.warn { color: #C6F24E; }
+.tc-band b.warn { color: var(--warn); }
 .tc-rsi { font-size: .7rem; color: #93A49C; margin-top: .34rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem; font-variant-numeric: tabular-nums; }
 .tc-rsi b { font-size: .78rem; font-weight: 850; color: #C9B6FF; }
 .tc-rsi .x { font-weight: 800; color: #B4C3BB; }
-.tc-rsi.up .x { color: #3BE8A0; }
-.tc-rsi.down .x { color: #FF8AC2; }
+.tc-rsi.up .x { color: var(--up); }
+.tc-rsi.down .x { color: var(--down-soft); }
 .tc-rsi .s { color: #B3C39A; }
 .tc-vd-action { margin-top: .46rem; font-size: .76rem; font-weight: 750; color: #EDF4EF; background: rgba(255, 255, 255, .055); border-radius: 9px; padding: .42rem .55rem; line-height: 1.45; }
 .tc-tf-pair { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .45rem; }
 .tc-tf-chip { font-size: .68rem; font-weight: 800; padding: .2rem .5rem; border-radius: 999px; border: 1px solid var(--line); color: #D2E0D9; background: rgba(255,255,255,.05); }
-.tc-tf-chip.long { color: #6BF2BC; border-color: #18382C; background: rgba(59, 232, 160, .10); }
-.tc-tf-chip.short { color: #FF8CC4; border-color: #5E1F47; background: rgba(255, 79, 163, .10); }
+.tc-tf-chip.long { color: var(--up-soft); border-color: #4A2323; background: rgba(255, 77, 77, .10); }
+.tc-tf-chip.short { color: var(--down-soft); border-color: #22364D; background: rgba(77, 163, 255, .10); }
 .tc-tf-chip.neutral { color: #D6E2DA; border-color: #333E39; background: rgba(196, 211, 203, .08); }
-.tc-tf-chip.long.s4 { color: #CBFBE4; border-color: #1A6B4A; background: rgba(19, 122, 82, .34); }
-.tc-tf-chip.short.s4 { color: #FFD6EB; border-color: #6B2450; background: rgba(122, 42, 92, .34); }
+.tc-tf-chip.long.s4 { color: #FFD6D6; border-color: #8A2F2F; background: rgba(255, 77, 77, .30); }
+.tc-tf-chip.short.s4 { color: #D6E9FF; border-color: #2A4C7A; background: rgba(77, 163, 255, .30); }
 .tc-contrast { font-size: .69rem; color: #96A7A0; margin-top: .3rem; line-height: 1.45; }
-.tc-contrast.long { color: #8FD9B6; }
+.tc-contrast.long { color: #FFB3B3; }
 .tc-contrast.short { color: #9DBBE0; }
 
 /* 롱/숏 스캔표 (주요 지수) */
@@ -1043,13 +1051,13 @@ a.sd-disc-link:hover { text-decoration: underline; }
 .tc-scan td { font-size: .73rem; padding: .34rem .3rem; border-bottom: 1px solid #101614; vertical-align: middle; }
 .tc-scan td.n { font-weight: 800; color: #EDF4EF; white-space: nowrap; }
 .tc-scan .b { font-weight: 800; white-space: nowrap; }
-.tc-scan .b.long { color: #5FF0B5; }
-.tc-scan .b.short { color: #FF8CC4; }
+.tc-scan .b.long { color: #FF8A8A; }
+.tc-scan .b.short { color: var(--down-soft); }
 .tc-scan .b.neutral { color: #D6E2DA; }
-.tc-scan .b.long.s4 { color: #2FE096; }
-.tc-scan .b.short.s4 { color: #FF68B2; }
+.tc-scan .b.long.s4 { color: #FF3B3B; }
+.tc-scan .b.short.s4 { color: var(--down); }
 .tc-scan .s { color: #85968E; font-size: .64rem; font-weight: 600; margin-left: .18rem; }
-.tc-scan .err { color: #66F1BA; font-size: .66rem; }
+.tc-scan .err { color: #FFC061; font-size: .66rem; }
 .tc-scan-sec { color: #74857D; font-size: .66rem; line-height: 1.5; margin-top: .2rem; }
 
 @media (min-width: 700px) {
@@ -1721,11 +1729,11 @@ DASH_TITLES = {
     "S&P 500": ("S&P 500", "SPX"),
     "나스닥 100": ("나스닥 100", "NDX"),
 }
-DASH_UP, DASH_DOWN, DASH_FLAT = "#3BE8A0", "#FF4FA3", "#93A49C"
+DASH_UP, DASH_DOWN, DASH_FLAT = "#FF4D4D", "#4DA3FF", "#93A49C"  # 한국식 등락색
 
 
 def _hero_chart_svg(closes: list[float], dates: list[str], tone: str) -> str:
-    """히어로 카드의 큰 라인 차트 — 당일 등락 부호의 색(상승 민트·하락 마젠타)으로
+    """히어로 카드의 큰 라인 차트 — 당일 등락 부호의 색(상승 빨강·하락 파랑)으로
     얇은 선 + 아래로 사라지는 그라디언트 채움. SVG로 직접 그려 첫 화면이 가볍다."""
     values = [float(v) for v in closes][-40:]
     if len(values) < 2:
@@ -2077,10 +2085,10 @@ def _tc_pair(verdict, timeframe: str, daily, weekly):
 
 
 def _tc_pips(strength) -> str:
-    """강도 미터 네 칸 — 채워진 칸 수가 강도다(4·3·2). 롱 민트그린·숏 마젠타·중립 회색."""
+    """강도 미터 네 칸 — 채워진 칸 수가 강도다(4·3·2). 롱 빨강·숏 파랑·중립 회색."""
     if strength.key == "none":
         return ""
-    color = {"long": "#3BE8A0", "short": "#FF4FA3", "neutral": "#333E39"}[strength.tone]
+    color = {"long": "#FF4D4D", "short": "#4DA3FF", "neutral": "#333E39"}[strength.tone]
     pips = "".join(
         f'<i style="background:{color};opacity:{1.0 if k < strength.level else 0.16}"></i>'
         for k in range(4)
@@ -2188,7 +2196,7 @@ def _tc_help() -> None:
             "**기본 화면은 캔들 + 20선(굵은 라임) + 볼린저 상·하단만 그립니다.** "
             "선이 많으면 폰에서 캔들이 안 보여서, 이평 5·60·120과 일목 전환·기준선은 "
             "**\"상세 선 켜기\"**를 눌렀을 때만 나옵니다. 아래 칸 MACD는 막대 위주라 "
-            "민트그린이면 양전(상승 힘), 마젠타면 음전(힘 약함)으로 바로 읽습니다."
+            "빨강이면 양전(상승 힘), 파랑이면 음전(힘 약함)으로 바로 읽습니다."
         )
         st.markdown(
             "**롱/숏 판정은 네 가지를 세는 방식이고, 개수만큼 강도도 다릅니다.** "
@@ -2204,13 +2212,13 @@ def _tc_help() -> None:
             "- **60선**: 중기 추세 기준. "
             "- **일목 전환(9)·기준(26)**: 전환선이 기준선 위면 매수세 우위, 아래면 조정 압력입니다. "
             "영상 팁대로 후행스팬과 구름대는 쓰지 않습니다. "
-            "- **MACD(12, 26, 9)**: 히스토그램이 0 위(민트그린)면 상승 힘, 아래(마젠타)면 힘 약함. "
+            "- **MACD(12, 26, 9)**: 히스토그램이 0 위(빨강)면 상승 힘, 아래(파랑)면 힘 약함. "
             "- **볼린저 밴드 위치**: 상단 근처면 과열 주의, 중단이면 안착, 하단이면 반등 시도로 읽습니다."
         )
         st.markdown(
             "**맨 아래 RSI(14) 칸**은 트레이딩뷰 기본값(Wilder)으로 계산한 RSI와 그 14기간 "
             "단순이동평균인 **노란 시그널선**입니다. 30·70 점선 사이가 보통 구간이고, "
-            "**RSI가 시그널선을 위로 뚫는 봉에 민트그린 ▲(골든크로스), 아래로 뚫는 봉에 마젠타 ▼(데드크로스)** "
+            "**RSI가 시그널선을 위로 뚫는 봉에 빨강 ▲(골든크로스), 아래로 뚫는 봉에 파랑 ▼(데드크로스)** "
             "를 찍습니다. ▲는 매수 힘이 돌아서는 자리, ▼는 식는 자리로 보고, "
             "특히 RSI가 30 근처에서 올라오는 ▲는 반등 타점으로 더 씩 봅니다."
         )
@@ -2235,8 +2243,8 @@ def render_trend_chart_tab() -> None:
         "3/4면 📈 롱, 2/4면 ⚖ 중립, 1/4면 📉 숏, 0/4면 📉❄️ 강한 숏입니다.\n\n"
         "**기본 차트는 캔들 + 20선(굵은 라임) + 볼린저 상·하단만** 그립니다. "
         "이평 5·60·120과 일목 전환·기준선은 '상세 선 켜기'를 눌렀을 때만 나오고, "
-        "아래 칸 MACD는 막대 위주(민트그린 양전 · 마젠타 음전)입니다.\n\n"
-        "**주봉·일봉·15분봉**을 골라 같은 기준으로 볼 수 있고, RSI(14) 칸의 민트그린 ▲·마젠타 ▼는 "
+        "아래 칸 MACD는 막대 위주(빨강 양전 · 파랑 음전)입니다.\n\n"
+        "**주봉·일봉·15분봉**을 골라 같은 기준으로 볼 수 있고, RSI(14) 칸의 빨강 ▲·파랑 ▼는 "
         "시그널선과의 골든/데드크로스입니다. 해석은 맨 아래 '차트 읽는 법 · 롱/숏 판정'에 모았습니다.",
     )
 
@@ -2749,7 +2757,7 @@ def _render_gap_badge(active: str, compact: bool = False) -> None:
         return
     hint = ("차트에 맞는 페어를 맨 앞·밝게 표시" if active
             else "다우 단독 차트라 세 페어를 참고로만 표시")
-    # 어느 시세로 계산 중인지 — 본장 현물이면 민트그린, 장외 선물이면 노랑
+    # 어느 시세로 계산 중인지 — 본장 현물이면 초록, 장외 선물이면 노랑
     if data.is_realtime_spot:
         mode_note = '<span class="rt-live">🟢 미국 본장 실시간(현물 지수)</span>'
         asof_word = "현재가"
@@ -3256,7 +3264,7 @@ def _mm_help() -> None:
             "**섹션 B · 히트맵**  \n"
             "칸 크기는 시총을 압축한 고정 가중치입니다(가장 큰 칸과 작은 칸의 차이를 7배 안으로 "
             "줄여 작은 대표주 이름도 보이게 했습니다). 색은 고른 기준의 등락률이고 "
-            "민트그린은 상승, 마젠타는 하락, 중립은 다크그레이입니다. "
+            "빨강은 상승, 파랑은 하락, 중립은 다크그레이입니다. "
             "색 범례는 값의 85분위로 잡아 하루 크게 오른 종목 하나가 색을 다 먹지 않게 했습니다. "
             "칸이 작아 이름이 안 보이면 칸을 눌러(탭) 이름·섹터·가격을 확인하세요."
         )
@@ -3381,7 +3389,7 @@ def render_market_body(snap, metric: str, asof_at: str, *, compact: bool = False
     if not compact:
         # 4분할 칸은 히트맵 아래 색 막대(오늘 등락률 -3.3% ~ +3.3%)가 같은 안내를 하므로 뺀다
         md(
-            '<div class="mm-hint">민트그린 = 상승, 마젠타 = 하락, 회색 = 보합 근처. '
+            '<div class="mm-hint">빨강 = 상승, 파랑 = 하락, 회색 = 보합 근처. '
             '칸이 작아 이름이 안 보이면 칸을 눌러 확인하세요.</div>')
 
     if compact:
@@ -3462,8 +3470,8 @@ QUAD_CSS = """
 .q-cap-2 { align-items: flex-start; }
 .q-cap-2 .t { display: flex; flex-direction: column; line-height: 1.2; }
 .q-cap-2 .s { font-size: .55rem; line-height: 1.55; }
-/* 실시간 여부 — 본장 현물은 민트그린, 장외 선물은 라임 */
-.rt-live { color: var(--emerald); font-weight: 750; }
+/* 실시간 여부 — 본장 현물은 초록(정상), 장외 선물은 라임 */
+.rt-live { color: var(--ok); font-weight: 750; }
 .rt-delayed { color: var(--gold); font-weight: 750; }
 /* 실시간 차트 위 괴리율·RSI 배지 — 한 줄(활성 페어 + 짧은 기준 시각) */
 .st-key-quad_badge_quad_top, .st-key-quad_badge_quad_bottom { min-height: 1.35rem; }
@@ -3482,8 +3490,8 @@ QUAD_CSS = """
   box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
   min-width: 0; min-height: 4.3rem; overflow: hidden;
   display: flex; flex-direction: column; justify-content: center; gap: .05rem; }
-.q-tc.long { border-color: #18382C; background: linear-gradient(180deg, rgba(59, 232, 160, .13), rgba(59, 232, 160, .02)); }
-.q-tc.short { border-color: #5E1F47; background: linear-gradient(180deg, rgba(255, 79, 163, .13), rgba(255, 79, 163, .02)); }
+.q-tc.long { border-color: #4A2323; background: linear-gradient(180deg, rgba(255, 77, 77, .13), rgba(255, 77, 77, .02)); }
+.q-tc.short { border-color: #22364D; background: linear-gradient(180deg, rgba(77, 163, 255, .13), rgba(77, 163, 255, .02)); }
 .q-tc.neutral { border-color: #333E39; background: linear-gradient(180deg, rgba(196, 211, 203, .09), rgba(196, 211, 203, .02)); }
 /* 지수명(왼쪽) + 등락률(오른쪽) — 한 줄, 이름이 길면 말줄임 */
 .q-tc .n { display: flex; align-items: baseline; justify-content: space-between; gap: .2rem;
@@ -3504,14 +3512,14 @@ QUAD_CSS = """
 .q-tc .v { font-size: .72rem; font-size: clamp(.46rem, 2.6cqw, .72rem); font-weight: 850;
   white-space: nowrap; display: flex; align-items: center; gap: .16rem; line-height: 1.3; }
 .q-tc .v .ic { flex: 0 0 auto; }
-.q-tc.long .v { color: #5FF0B5; }
-.q-tc.short .v { color: #FF8CC4; }
+.q-tc.long .v { color: #FF8A8A; }
+.q-tc.short .v { color: var(--down-soft); }
 .q-tc.neutral .v { color: #D6E2DA; }
-.q-tc.long.s4 .v { color: #2FE096; }
-.q-tc.short.s4 .v { color: #FF68B2; }
+.q-tc.long.s4 .v { color: #FF3B3B; }
+.q-tc.short.s4 .v { color: var(--down); }
 .q-tc .v .tc-pips { margin-left: .18rem; flex: 0 0 auto; }
 .q-tc .v .tc-pips i { width: .28rem; height: .28rem; }
-.q-tc .e { font-size: .55rem; color: #66F1BA; margin-top: .06rem; white-space: nowrap;
+.q-tc .e { font-size: .55rem; color: #FFC061; margin-top: .06rem; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
 /* 좁은 카드 줄 — 지수명을 짧게(S&P·나스닥), 강도 미터는 감춘다(숫자 n/4가 같은 강도를 말한다) */
 @container (max-width: 430px) {
@@ -3864,6 +3872,8 @@ def _embed_live_chart(choice: str, *, cell: str = "", compact: bool = False,
             _render_gap_badge(TV_CHARTS[choice].get("pair", ""), compact=True)
     else:
         _render_gap_badge(TV_CHARTS[choice].get("pair", ""))
+    # 트레이딩뷰 임베드는 캔들 색을 바꿀 수 없어 앱 등락색(빨강↑·파랑↓)과 반대다 — 한 줄로 알린다
+    md('<div class="tv-color-note">🎨 차트 색은 트레이딩뷰 기본(초록 상승·빨강 하락)</div>')
     _embed_html(
         tradingview_chart_html(TV_CHARTS[choice], chart_reload_count(), shown_legend,
                                cell=cell, compact=compact, interval=interval),
@@ -4141,24 +4151,24 @@ def _render_quad_contract_calc() -> None:
     html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
     *{{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Pretendard",sans-serif}}
     body{{background:transparent;color:#E4EDE8;font-size:12px}}
-    .box{{background:rgba(15,28,22,.88);border:1px solid rgba(59,232,160,.28);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}}
+    .box{{background:rgba(15,22,18,.90);border:1px solid rgba(198,242,78,.26);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}}
     .top{{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}}
     .t-left{{display:flex;align-items:center;gap:6px;flex-wrap:wrap}}
-    .title{{font-weight:800;font-size:12px;color:#8FE9C2;white-space:nowrap}}
-    .atr-btn{{background:rgba(143,233,194,.12);border:1px solid rgba(143,233,194,.3);color:#C8F5DF;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px;cursor:pointer;white-space:nowrap}}
-    .atr-btn:active{{background:rgba(59,232,160,.28)}}
+    .title{{font-weight:800;font-size:12px;color:#D9F87C;white-space:nowrap}}
+    .atr-btn{{background:rgba(198,242,78,.12);border:1px solid rgba(198,242,78,.3);color:#EEFCC8;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px;cursor:pointer;white-space:nowrap}}
+    .atr-btn:active{{background:rgba(198,242,78,.24)}}
     .inputs{{display:grid;grid-template-columns:1.18fr 1.18fr .84fr .8fr;gap:4px}}
-    .fld{{display:flex;align-items:center;gap:3px;background:rgba(7,14,11,.92);border:1px solid rgba(143,233,194,.22);border-radius:6px;padding:5px 6px;min-width:0}}
+    .fld{{display:flex;align-items:center;gap:3px;background:rgba(7,14,11,.92);border:1px solid rgba(198,242,78,.22);border-radius:6px;padding:5px 6px;min-width:0}}
     .fld label{{font-size:10px;color:#8EA398;font-weight:600;white-space:nowrap;flex-shrink:0}}
     .fld input{{width:100%;min-width:0;background:transparent;border:none;color:#E4FBA6;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;outline:none}}
     .fld input::placeholder{{color:rgba(228,251,166,.28);font-weight:500}}
-    .fld:focus-within{{border-color:#3BE8A0}}
-    .badge{{background:rgba(59,232,160,.16);border:1px solid rgba(59,232,160,.45);color:#3BE8A0;font-weight:800;font-size:12px;padding:3px 9px;border-radius:7px;font-variant-numeric:tabular-nums;white-space:nowrap}}
-    .badge.zero{{background:rgba(255,107,127,.14);border-color:rgba(255,107,127,.45);color:#FF9BBF}}
+    .fld:focus-within{{border-color:#C6F24E}}
+    .badge{{background:rgba(198,242,78,.16);border:1px solid rgba(198,242,78,.45);color:#C6F24E;font-weight:800;font-size:12px;padding:3px 9px;border-radius:7px;font-variant-numeric:tabular-nums;white-space:nowrap}}
+    .badge.zero{{background:rgba(255,176,32,.16);border-color:rgba(255,176,32,.5);color:#FFC061}}
     .bot{{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:nowrap}}
     .btns{{display:flex;align-items:center;gap:4px;flex-shrink:0}}
-    .atr-btn{{background:rgba(143,233,194,.12);border:1px solid rgba(143,233,194,.3);color:#C8F5DF;font-size:10px;font-weight:700;padding:3px 7px;border-radius:5px;cursor:pointer;white-space:nowrap}}
-    .atr-btn:active{{background:rgba(59,232,160,.28)}}
+    .atr-btn{{background:rgba(198,242,78,.12);border:1px solid rgba(198,242,78,.3);color:#EEFCC8;font-size:10px;font-weight:700;padding:3px 7px;border-radius:5px;cursor:pointer;white-space:nowrap}}
+    .atr-btn:active{{background:rgba(198,242,78,.24)}}
     .meta{{font-size:10.5px;color:#B7C8BF;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}}
     .meta b{{color:#E4FBA6}}
     </style></head><body>

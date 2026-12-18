@@ -104,6 +104,8 @@ GRID = "#1C2420"
 TEXT = "#EDF4EF"
 MUTED = "#93A49C"
 GOLD = "#C6F24E"
+UP = "#FF4D4D"       # 상승·20일선 위 = 빨강(한국식 등락색)
+DOWN = "#4DA3FF"     # 하락·20일선 아래 = 밝은 파랑
 
 
 # --------------------------------------------------------------------------
@@ -574,7 +576,7 @@ def _spread_chart(dates: Sequence[date], values: np.ndarray, ma: np.ndarray,
     ax.plot(x, values, color=TEXT, linewidth=1.8, label="스프레드", zorder=3)
     ax.plot(x, ma, color=GOLD, linewidth=1.5, linestyle="--", label="20일선", zorder=2)
     ax.fill_between(x, values, ma, where=np.isfinite(ma),
-                    color=GOLD if dev_pct >= 0 else "#FF6AAE", alpha=0.12, zorder=1)
+                    color=UP if dev_pct >= 0 else DOWN, alpha=0.12, zorder=1)
     ax.scatter([x[-1]], [values[-1]], color=GOLD, s=34, zorder=4,
                edgecolors=BG, linewidths=1.2)
 
@@ -605,7 +607,7 @@ def _spread_chart(dates: Sequence[date], values: np.ndarray, ma: np.ndarray,
                  fontproperties=fp_bold, loc="left", pad=8)
     ax.text(1.0, 1.03, f"현재 {values[-1]:.4f} · 괴리 {dev_pct:+.2f}%",
             transform=ax.transAxes, ha="right", va="bottom",
-            color=GOLD if dev_pct >= 0 else "#FF83BE", fontproperties=fp_small)
+            color=UP if dev_pct >= 0 else DOWN, fontproperties=fp_small)
 
     leg = ax.legend(loc="upper left", fontsize=8, frameon=False, ncols=2,
                     prop=fp_small, handlelength=1.6)
