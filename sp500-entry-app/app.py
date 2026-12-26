@@ -393,15 +393,15 @@ TV_OVERRIDES = {
     "mainSeriesProperties.candleStyle.wickDownColor": "#4ea8ff",
 }
 TV_STUDIES = [
-    {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # 20이평선
-    {"id": "MASimple@tv-basicstudies", "inputs": {"length": 60}},   # 60이평선
+    {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # 20이평선 (굵은 금색)
+    {"id": "MAExp@tv-basicstudies", "inputs": {"length": 60}},      # 60지수이평선 (얇은 하늘색)
     {"id": "STD;RSI"},                                                # RSI(14) + 노란 시그널선
 ]
 TV_STUDIES_OVERRIDES = {
     "moving average.ma.color": "#ffd166",
-    "moving average.ma.linewidth": 2,
-    "bollinger bands.upper.color": "#3f7a68",
-    "bollinger bands.lower.color": "#3f7a68",
+    "moving average.ma.linewidth": 3,
+    "moving average exponential.ma.color": "#38bdf8",
+    "moving average exponential.ma.linewidth": 1,
 }
 
 
