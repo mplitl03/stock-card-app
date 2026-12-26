@@ -385,7 +385,7 @@ TV_OVERRIDES = {
 TV_STUDIES = [
     {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # MA(20)
     {"id": "BB@tv-basicstudies", "inputs": {"length": 20, "mult": 2}},  # 볼린저 밴드(20, 2)
-    {"id": "RSI@tv-basicstudies", "inputs": {"length": 14}},        # RSI(14)
+    {"id": "STD;RSI"},                                                # RSI(14) + 노란 시그널선(RSI SMA)
 ]
 TV_STUDIES_OVERRIDES = {
     "moving average.ma.color": "#ffd166",
