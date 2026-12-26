@@ -51,7 +51,7 @@ DEFAULT_SYMBOL = "OANDA:SPX500USD"
 SYMBOLS = {
     "OANDA:SPX500USD": {
         "label": "SPX500USD · 실시간",
-        "note": "OANDA:SPX500USD — S&P 500 24시간 지수 · 무료 위젯 지연 0초(추천) · MA(20) · 볼린저(20,2) · RSI(14)",
+        "note": "OANDA:SPX500USD — S&P 500 24시간 지수 · 무료 위젯 지연 0초(추천) · MA(20·60) · RSI(14)",
     },
     "CME_MINI:MES1!": {
         "label": "MES1! · 선물",
@@ -393,9 +393,9 @@ TV_OVERRIDES = {
     "mainSeriesProperties.candleStyle.wickDownColor": "#4ea8ff",
 }
 TV_STUDIES = [
-    {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # MA(20)
-    {"id": "BB@tv-basicstudies", "inputs": {"length": 20, "mult": 2}},  # 볼린저 밴드(20, 2)
-    {"id": "STD;RSI"},                                                # RSI(14) + 노란 시그널선(RSI SMA)
+    {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},   # 20이평선
+    {"id": "MASimple@tv-basicstudies", "inputs": {"length": 60}},   # 60이평선
+    {"id": "STD;RSI"},                                                # RSI(14) + 노란 시그널선
 ]
 TV_STUDIES_OVERRIDES = {
     "moving average.ma.color": "#ffd166",
@@ -811,7 +811,7 @@ def chart_section() -> None:
     with st.container(key="chartcard"):
         st.markdown(
             clean_html('<div class="card-h"><h2>실시간 TradingView 차트</h2>'
-                       '<span class="chip">MA(20) · 볼린저(20,2) · RSI(14)</span></div>'),
+                       '<span class="chip">MA(20·60) · RSI(14)</span></div>'),
             unsafe_allow_html=True,
         )
         c1, c2 = st.columns([1.45, 1.0], vertical_alignment="bottom")
@@ -840,7 +840,7 @@ def chart_section() -> None:
                     with st.container(key=f"tvpair_{iv}"):
                         st.markdown(
                             clean_html(f'<div class="cpanel-h"><b class="cpanel-t">{TF_TITLE[iv]}</b>'
-                                       f'<span class="cpanel-time">TradingView 실시간 · {esc(sym)} · MA(20) · 볼린저(20,2) · RSI(14)</span></div>'),
+                                       f'<span class="cpanel-time">TradingView 실시간 · {esc(sym)} · MA(20·60) · RSI(14)</span></div>'),
                             unsafe_allow_html=True,
                         )
                         st.iframe(tv_chart_html(sym, iv, cid, compact=True), width="stretch", height=CHART_H)
@@ -848,7 +848,7 @@ def chart_section() -> None:
             iv = intervals[0]
             st.markdown(
                 clean_html(f'<div class="cpanel-h"><b class="cpanel-t">{TF_TITLE[iv]}</b>'
-                           f'<span class="cpanel-time">TradingView 실시간 · {esc(sym)} · MA(20) · 볼린저(20,2) · RSI(14)</span></div>'),
+                           f'<span class="cpanel-time">TradingView 실시간 · {esc(sym)} · MA(20·60) · RSI(14)</span></div>'),
                 unsafe_allow_html=True,
             )
             st.iframe(tv_chart_html(sym, iv, "tv_solo"), width="stretch", height=CHART_H_SOLO)
