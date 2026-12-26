@@ -8,6 +8,9 @@
   하락 파랑 #4ea8ff). 기본 심볼 OANDA:SPX500USD(24시간 실시간 지수) / CME_MINI:MES1!(10분 지연).
 - 자동 갱신: 맨 위 결론(히어로)과 아래 지표 카드만 `@st.fragment(run_every=15)`로 15초마다
   조용히 다시 그린다. 차트 iframe은 fragment 밖에 있어 15초 갱신 때 리로드/깜빡임이 없다.
+  상단 `⚡ 15초 자동` / `⏸️ 홀딩` 토글(session_state auto_refresh)로 자동 갱신을 멈추고
+  (run_every=None 조각으로 교체) 다시 켤 수 있다. `⟳ 새로고침`은 캐시를 비우고 전체
+  rerun으로 위·아래를 한 번에 다시 그리며, 완료 시 토스트와 헤더 `✓ 방금 갱신됨` 배지를 띄운다.
 - 데이터: data.py — Yahoo Finance(MES=F → ES=F) · 표준 라이브러리 yahoo-http 우선,
   yfinance 폴백. 거시 5종·일봉/주봉 5분 캐시, 단기(15m·1h·1m→3m 리샘플·환율) 15초 캐시.
 
@@ -104,7 +107,13 @@ iframe[title="st.iframe"]{display:block; border:1px solid var(--line2) !importan
 [data-testid="stWidgetLabel"] p{font-size:11px !important; font-weight:800; color:var(--muted) !important; margin-bottom:2px;}
 [data-testid="stButtonGroup"] button[role="radio"]{min-height:44px; font-weight:800 !important; border-radius:12px !important; padding:0 12px !important;}
 [data-testid="stButtonGroup"] button[role="radio"] p{font-size:12.5px !important; font-weight:800 !important;}
-.st-key-btn_refresh button{min-height:44px; border-radius:14px !important; border:1px solid var(--line) !important; background:rgba(255,255,255,.04) !important; color:var(--ink) !important; font-weight:800 !important;}
+.st-key-btn_refresh button{min-height:44px; border-radius:14px !important; border:1px solid var(--line) !important; background:rgba(255,255,255,.04) !important; color:var(--ink) !important; font-weight:800 !important; white-space:nowrap !important;}
+.st-key-auto_refresh [data-testid="stButtonGroup"]{gap:4px !important; flex-wrap:nowrap !important;}
+.st-key-auto_refresh button[role="radio"]{min-height:44px !important; border-radius:14px !important; border:1px solid var(--line2) !important; background:rgba(255,255,255,.04) !important; color:var(--ink2) !important; padding:0 8px !important; white-space:nowrap !important;}
+.st-key-auto_refresh button[role="radio"] p{font-size:11.5px !important; font-weight:800 !important; white-space:nowrap !important;}
+.st-key-auto_refresh button[role="radio"][aria-checked="true"]{border-color:rgba(143,233,194,.5) !important; background:rgba(143,233,194,.16) !important;}
+.st-key-auto_refresh button[role="radio"][aria-checked="true"] p{color:var(--mint) !important;}
+.st-key-auto_refresh [data-testid="stWidgetLabel"]{display:none !important;}
 .st-key-seed_reset button{min-height:40px; border-radius:12px !important; border:1px solid var(--line2) !important; background:rgba(255,255,255,.05) !important; color:var(--ink2) !important; font-weight:700 !important; font-size:12px !important;}
 [data-testid="stNumberInput"] input{font-family:var(--mono) !important; font-weight:700 !important; font-size:15px !important;}
 
@@ -119,6 +128,7 @@ iframe[title="st.iframe"]{display:block; border:1px solid var(--line2) !importan
 .brand .sub{margin-top:1px; font-size:11px; color:var(--muted); line-height:1.35;}
 .top-r{display:flex; align-items:center; gap:4px;}
 .mkt{font-size:11px; font-weight:700; padding:4px 8px; border-radius:999px; white-space:nowrap; color:var(--amber); background:rgba(255,209,102,.12); border:1px solid rgba(255,209,102,.32);}
+.refreshed{font-size:11px; font-weight:800; padding:4px 9px; border-radius:999px; white-space:nowrap; color:var(--mint); background:rgba(143,233,194,.2); border:1px solid rgba(143,233,194,.55);}
 .mkt.open{color:var(--mint); background:rgba(143,233,194,.1); border-color:rgba(143,233,194,.34);}
 
 .card{background:var(--glass); border:1px solid var(--line); border-radius:var(--r); padding:12px 12px 11px; box-shadow:var(--sh); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); min-width:0;}
@@ -439,22 +449,24 @@ def tv_chart_html(symbol: str, interval: str, cid: str, compact: bool = False) -
 # ---------------------------------------------------------------------------
 # HTML 렌더러
 # ---------------------------------------------------------------------------
-def header_html(p: dict) -> str:
+def header_html(p: dict, auto: bool = True, just_ts: str | None = None) -> str:
+    mode_txt = "⚡ 15초 자동 갱신" if auto else "⏸️ 자동 갱신 홀딩"
+    badge = f'<span class="refreshed">✓ 방금 갱신됨 ({esc(just_ts)})</span>' if just_ts else ""
     if not p.get("ok"):
         return (
             '<div class="top"><div class="brand"><h1>S&amp;P500 선물 타점</h1>'
-            '<div class="sub">데이터 없음 — 잠시 뒤 ⟳ 새로고침</div></div>'
-            '<div class="top-r"><span class="mkt">데이터 없음</span></div></div>'
+            f'<div class="sub">데이터 없음 — 잠시 뒤 ⟳ 새로고침 · {mode_txt}</div></div>'
+            f'<div class="top-r">{badge}<span class="mkt">데이터 없음</span></div></div>'
         )
     s = p["symbol"]
     ms = p["market_status"]
-    now_txt = datetime.now(KST).strftime("%H:%M:%S")
+    now_txt = just_ts or datetime.now(KST).strftime("%H:%M:%S")
     mkt_cls = "mkt open" if ms["is_open"] else "mkt"
     return (
         '<div class="top"><div class="brand"><h1>S&amp;P500 선물 타점</h1>'
         f'<div class="sub">{esc(s["name"])}({esc(s["code"])}) · {esc(p["as_of_label"])} 기준 · '
-        f'⚡ 15초 자동 갱신 · 화면 갱신 {now_txt} KST</div></div>'
-        f'<div class="top-r"><span class="{mkt_cls}">{esc(ms["label"])}</span></div></div>'
+        f'{mode_txt} · 화면 갱신 {now_txt} KST</div></div>'
+        f'<div class="top-r">{badge}<span class="{mkt_cls}">{esc(ms["label"])}</span></div></div>'
     )
 
 
@@ -676,46 +688,86 @@ def ref_html(p: dict) -> str:
         "+ 거시 방어(VIX ≤20%p +5 · 60~80%p −5 · ≥80%p −10, SKEW·MOVE ≥80%p 각 −2.5, DXY·미10년물 ≥80%p 각 −5) → 0~100 클램프</div>"
         '<div class="ref-row"><b>5구간</b>80↑ 무조건 롱 · 60~79 롱 위주 · 41~59 관망 · 21~40 숏 위주 · 20↓ 무조건 숏</div>'
         '<div class="ref-row"><b>OCO</b>손절 = 15m ATR(14) 1배(10~14p 제한) · 1차 익절 1:1 · 2차 익절 1:2 · 본전 이동 없음</div>'
-        f'<div class="ref-row"><b>데이터</b>Yahoo Finance {esc(ticker)} · 엔진 {esc(engine)} · 거시·일봉 5분 캐시 · 단기 15초 자동 갱신</div>'
+        f'<div class="ref-row"><b>데이터</b>Yahoo Finance {esc(ticker)} · 엔진 {esc(engine)} · 거시·일봉 5분 캐시 · 단기 15초 캐시</div>'
         '<div class="ref-row"><b>차트</b>TradingView 실시간 위젯 — 기본 OANDA:SPX500USD(24시간 지수, 지연 0초) · '
         "CME_MINI:MES1!(선물, 무료 위젯 10분 지연)</div>"
         f"{rsi_line}</section>"
     )
 
 
-def foot_html(p: dict) -> str:
+def foot_html(p: dict, auto: bool = True) -> str:
     if not p.get("ok"):
         return ""
     errs = p.get("errors") or []
     err_note = (" · 일부 누락: " + " / ".join(str(e) for e in errs)) if errs else ""
+    auto_txt = "상단 15초 자동 갱신" if auto else "상단 자동 갱신 홀딩"
     return (
         '<footer class="foot">'
         f'<b>데이터 기준</b> {esc(p.get("as_of_label") or "—")} ({esc(p.get("as_of_date") or "")} 마감 · 15분봉 마지막 봉 종료 기준) · '
         f'출처 Yahoo Finance ({esc((p.get("symbol") or {}).get("ticker", "MES=F"))}) · 거시·일봉 5분 캐시 · '
-        "상단 15초 자동 갱신(⟳ 수동 새로고침)" + esc(err_note) +
-        "<br>본 화면은 참고용이며 투자 판단과 책임은 본인에게 있습니다."
-        "</footer>"
+        + auto_txt + "(⟳ 전체 새로고침 · ⚡/⏸️ 전환)" + esc(err_note)
+        + "<br>본 화면은 참고용이며 투자 판단과 책임은 본인에게 있습니다."
+        + "</footer>"
     )
 
 
 # ---------------------------------------------------------------------------
 # 조각(fragment) — 15초 자동 갱신. 차트 iframe은 여기 밖에 있어 리로드되지 않는다.
+#
+# @st.fragment(run_every=...)의 인자는 런타임에 바뀌지 않으므로, 전체 렌더링은
+# _render_top() / _render_info() 일반 함수로 두고 자동/홀딩 두 쌍의 조각으로 나눠 부른다.
+# ⚡ 15초 자동 = run_every=15 · ⏸️ 홀딩 = run_every=None (자동 갱신 완전 정지).
 # ---------------------------------------------------------------------------
-@st.fragment(run_every=REFRESH_SEC)
-def top_fragment() -> None:
+def _render_top(auto: bool) -> None:
+    # ⟳ 새로고침 직후의 전체 rerun에서만 1회 — 토스트 + 헤더 초록 배지
+    just_ts = st.session_state.pop("just_refreshed_at", None)
+    if just_ts:
+        st.toast(f"전체 시세·판정 갱신 완료 ({just_ts} KST)", icon="✅")
     p = current_payload()
-    c1, c2 = st.columns([5.0, 1.25], vertical_alignment="center")
+    c1, c2 = st.columns([4.3, 2.1], vertical_alignment="center")
     with c1:
-        st.markdown(clean_html(header_html(p)), unsafe_allow_html=True)
+        st.markdown(clean_html(header_html(p, auto=auto, just_ts=just_ts)), unsafe_allow_html=True)
     with c2:
-        st.button("⟳ 새로고침", key="btn_refresh", width="stretch",
-                  help="거시·일봉·단기 시세를 지금 바로 새로 받아옵니다",
-                  on_click=st.cache_data.clear)
+        with st.container(horizontal=True, vertical_alignment="center", gap="small", key="topctrl"):
+            if st.button("⟳ 새로고침", key="btn_refresh", width="stretch",
+                         help="위·아래 전체(시세·판정·지표)를 지금 바로 새로 받아옵니다"):
+                st.cache_data.clear()
+                st.session_state["just_refreshed_at"] = datetime.now(KST).strftime("%H:%M:%S")
+                st.rerun()  # 전체 rerun — top·info 조각 모두 즉시 갱신
+            auto_now = st.segmented_control(
+                "자동 갱신", [True, False], key="auto_refresh",
+                format_func=lambda v: "⚡ 15초 자동" if v else "⏸️ 홀딩",
+                selection_mode="single", required=True, width="stretch",
+                label_visibility="collapsed",
+                help="⚡ 15초 자동 = 15초마다 위·아래 갱신 · ⏸️ 홀딩 = 자동 갱신 정지",
+            )
+    if auto_now is not None and bool(auto_now) != bool(auto):
+        # 토글을 누르면 조각 종류가 바뀌어야 하므로 앱 전체를 다시 그린다
+        st.rerun()
     st.markdown(clean_html(hero_html(p)), unsafe_allow_html=True)
 
 
 @st.fragment(run_every=REFRESH_SEC)
-def info_fragment() -> None:
+def top_fragment_auto() -> None:
+    _render_top(True)
+
+
+@st.fragment(run_every=None)
+def top_fragment_hold() -> None:
+    _render_top(False)
+
+
+@st.fragment(run_every=REFRESH_SEC)
+def info_fragment_auto() -> None:
+    _render_info(True)
+
+
+@st.fragment(run_every=None)
+def info_fragment_hold() -> None:
+    _render_info(False)
+
+
+def _render_info(auto: bool) -> None:
     p = current_payload()
 
     c1, c2, c3 = st.columns(3)
@@ -744,7 +796,7 @@ def info_fragment() -> None:
     with c5:
         st.markdown(clean_html(ref_html(p)), unsafe_allow_html=True)
 
-    st.markdown(clean_html(foot_html(p)), unsafe_allow_html=True)
+    st.markdown(clean_html(foot_html(p, auto=auto)), unsafe_allow_html=True)
 
 
 def _reset_seed() -> None:
@@ -816,10 +868,18 @@ def main() -> None:
         st.session_state["seed_bal"] = DEFAULT_BALANCE
     if "seed_stop" not in st.session_state:
         st.session_state["seed_stop"] = DEFAULT_STOPLINE
+    st.session_state.setdefault("auto_refresh", True)   # ⚡ 15초 자동(True) / ⏸️ 홀딩(False)
 
-    top_fragment()
+    auto = bool(st.session_state.get("auto_refresh", True))
+    if auto:
+        top_fragment_auto()
+    else:
+        top_fragment_hold()
     chart_section()
-    info_fragment()
+    if auto:
+        info_fragment_auto()
+    else:
+        info_fragment_hold()
 
 
 main()
