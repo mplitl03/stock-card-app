@@ -37,7 +37,8 @@ from sp500_html_util import clean_html
 
 KST = ZoneInfo("Asia/Seoul")
 REFRESH_SEC = 15           # 상단 지표 자동 갱신 주기(초) — @st.fragment(run_every)
-CHART_H = 460              # 3m·15m 차트 iframe 높이(px)
+CHART_H = 460              # 3m·15m 차트 iframe 높이(px) — 데스크톱(가로 2열)
+CHART_H_MOBILE = 292       # 3m·15m 모바일(<768px) 차트 iframe 높이(px) — 두 차트가 390×844 한 화면에
 CHART_H_SOLO = 560         # 1h·1D 단독 차트 iframe 높이(px)
 
 DEFAULT_BALANCE = int(D.DEFAULT_SEED["balance"])
@@ -244,6 +245,27 @@ iframe[title="st.iframe"]{display:block; border:1px solid var(--line2) !importan
 }
 """
 
+# ---------- 폰(<768px): 3m·15m 두 차트가 스크롤 없이 한 화면에 ----------
+# 차트 iframe은 Streamlit이 정한 px 높이(460)를 그대로 쓰므로, 폰 폭에서는 차트 칸
+# (tvpair_3·tvpair_15) 안의 iframe과 그 상자 높이만 CHART_H_MOBILE로 바꿔 끼운다.
+# 데스크톱(≥768px)은 460px 그대로다.
+CSS += f"""
+@media (max-width:767px){{
+.st-key-chartcard{{padding:8px 8px 7px !important;}}
+.st-key-chartcard [data-testid="stVerticalBlock"]{{gap:.28rem !important;}}
+.st-key-chartcard [data-testid="stHorizontalBlock"]{{gap:.28rem !important;}}
+.st-key-chartcard .card-h{{margin-bottom:1px;}}
+.st-key-chartcard .card-h h2, .st-key-chartcard .card-h > div{{height:auto !important; min-height:0 !important; padding:0 !important; line-height:1.25 !important;}}
+.st-key-chartcard [data-testid="stWidgetLabel"]{{display:none !important;}}
+.st-key-chartcard [data-testid="stButtonGroup"] button[role="radio"]{{min-height:38px !important;}}
+.st-key-chartcard .tv-note{{font-size:9.5px; line-height:1.35;}}
+.st-key-tvpair_3, .st-key-tvpair_15{{gap:.1rem !important;}}
+.st-key-tvpair_3 .cpanel-h, .st-key-tvpair_15 .cpanel-h{{margin:0 2px 1px;}}
+.st-key-tvpair_3 [data-testid="stElementContainer"]:has(> iframe), .st-key-tvpair_15 [data-testid="stElementContainer"]:has(> iframe){{height:{CHART_H_MOBILE}px !important; min-height:{CHART_H_MOBILE}px !important; flex:0 0 {CHART_H_MOBILE}px !important;}}
+.st-key-tvpair_3 iframe[title="st.iframe"], .st-key-tvpair_15 iframe[title="st.iframe"]{{height:{CHART_H_MOBILE}px !important; min-height:{CHART_H_MOBILE}px !important;}}
+}}
+"""
+
 
 # ---------------------------------------------------------------------------
 # 표시 도우미
@@ -373,8 +395,14 @@ TV_STUDIES_OVERRIDES = {
 }
 
 
-def tv_chart_html(symbol: str, interval: str, cid: str) -> str:
-    """TradingView tv.js 위젯 한 개를 담은 iframe 문서."""
+def tv_chart_html(symbol: str, interval: str, cid: str, compact: bool = False) -> str:
+    """TradingView tv.js 위젯 한 개를 담은 iframe 문서.
+
+    compact=True(3m·15m 동시 보기): 위 봉 툴바·범례·거래량·아래 기간 막대를 접어
+    좁은 폰 화면(292px)에서도 캔들 + MA/BB + RSI가 모두 보이게 한다.
+    봉은 3분봉·15분봉 고정이라 상단 봉 선택 바가 필요 없고, 범례는 캔들을 가린다.
+    compact=False(1h·일봉 단독): 기존처럼 툴바·기간 막대를 둔다.
+    """
     widget = {
         "container_id": cid,
         "autosize": True,
@@ -386,7 +414,10 @@ def tv_chart_html(symbol: str, interval: str, cid: str) -> str:
         "locale": "kr",
         "hide_side_toolbar": True,
         "allow_symbol_change": False,
-        "withdateranges": True,
+        "hide_top_toolbar": compact,
+        "hide_legend": compact,
+        "hide_volume": compact,
+        "withdateranges": not compact,
         "details": False,
         "enable_publishing": False,
         "toolbar_bg": "#071410",
@@ -753,12 +784,14 @@ def chart_section() -> None:
             a, b = st.columns(2)
             for col, iv, cid in ((a, intervals[0], "tv_3m"), (b, intervals[1], "tv_15m")):
                 with col:
-                    st.markdown(
-                        clean_html(f'<div class="cpanel-h"><b class="cpanel-t">{TF_TITLE[iv]}</b>'
-                                   f'<span class="cpanel-time">TradingView 실시간 · {esc(sym)} · MA(20) · 볼린저(20,2) · RSI(14)</span></div>'),
-                        unsafe_allow_html=True,
-                    )
-                    st.iframe(tv_chart_html(sym, iv, cid), width="stretch", height=CHART_H)
+                    # 칸 키(tvpair_3·tvpair_15) — 폰 폭 미디어쿼리가 이 칸의 iframe 높이만 바꾼다
+                    with st.container(key=f"tvpair_{iv}"):
+                        st.markdown(
+                            clean_html(f'<div class="cpanel-h"><b class="cpanel-t">{TF_TITLE[iv]}</b>'
+                                       f'<span class="cpanel-time">TradingView 실시간 · {esc(sym)} · MA(20) · 볼린저(20,2) · RSI(14)</span></div>'),
+                            unsafe_allow_html=True,
+                        )
+                        st.iframe(tv_chart_html(sym, iv, cid, compact=True), width="stretch", height=CHART_H)
         else:
             iv = intervals[0]
             st.markdown(
